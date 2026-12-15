@@ -1,7 +1,7 @@
- 
-import { NextRequest, NextResponse } from "next/server";
+ import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
   try {
@@ -22,12 +22,19 @@ export async function GET(request: NextRequest) {
 
     if (!url || !serviceKey || !anonKey) {
       return NextResponse.json(
-        { error: "Server configuration incomplete." },
+        {
+          error: "Server configuration incomplete.",
+          diagnostic: {
+            supabase_url: !!url,
+            service_role_key: !!serviceKey,
+            anon_key: !!anonKey,
+          },
+        },
         { status: 500 }
       );
     }
 
-    // Validate the user's session with the public project key.
+    // Verify the user's session.
     const authResponse = await fetch(`${url}/auth/v1/user`, {
       headers: {
         apikey: anonKey,
@@ -52,7 +59,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Use service role only for the protected server-side queue RPC.
+    // Retrieve this user's queue.
     const queueResponse = await fetch(
       `${url}/rest/v1/rpc/get_my_arbitrage_queue`,
       {
@@ -72,9 +79,29 @@ export async function GET(request: NextRequest) {
     const result = await queueResponse.json().catch(() => null);
 
     if (!queueResponse.ok) {
+      const diagnostic =
+        result && typeof result === "object" ? result : {};
+
       return NextResponse.json(
-        { error: "Unable to retrieve queue status.", details: result },
-        { status: 500 }
+        {
+          error: "Unable to retrieve queue status.",
+          diagnostic: {
+            http_status: queueResponse.status,
+            code:
+              typeof diagnostic.code === "string"
+                ? diagnostic.code
+                : null,
+            message:
+              typeof diagnostic.message === "string"
+                ? diagnostic.message
+                : "Queue database request failed.",
+            hint:
+              typeof diagnostic.hint === "string"
+                ? diagnostic.hint
+                : null,
+          },
+        },
+        { status: 502 }
       );
     }
 
