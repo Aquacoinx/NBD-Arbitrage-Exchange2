@@ -17,18 +17,21 @@ export async function POST(request: Request) {
       ?.replace(/^Bearer\s+/i, "");
 
     const url = process.env.SUPABASE_URL?.replace(/\/$/, "");
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const secretKey = process.env.SUPABASE_SECRET_KEY;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
     if (!token) {
       return reply({ error: "Please sign in." }, 401);
     }
 
-    if (!url || !serviceKey || !anonKey) {
-      return reply({ error: "Server configuration incomplete." }, 500);
+    if (!url || !secretKey || !anonKey) {
+      return reply(
+        { error: "Server configuration incomplete." },
+        500
+      );
     }
 
-    // Validate user session.
+    // Validate the user's login session.
     const auth = await fetch(`${url}/auth/v1/user`, {
       headers: {
         apikey: anonKey,
@@ -81,16 +84,19 @@ export async function POST(request: Request) {
       idempotencyKey.length < 12 ||
       idempotencyKey.length > 128
     ) {
-      return reply({ error: "A unique request key is required." }, 400);
+      return reply(
+        { error: "A unique request key is required." },
+        400
+      );
     }
 
+    // Submit the request to the database queue.
     const result = await fetch(
       `${url}/rest/v1/rpc/enqueue_arbitrage_trade`,
       {
         method: "POST",
         headers: {
-          apikey: serviceKey,
-          Authorization: `Bearer ${serviceKey}`,
+          apikey: secretKey,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -108,8 +114,14 @@ export async function POST(request: Request) {
 
     if (!result.ok) {
       return reply(
-        { error: data.message || "Unable to enter the trade queue." },
-        400
+        {
+          error: data.message || "Unable to enter the trade queue.",
+          diagnostic: {
+            http_status: result.status,
+            code: data.code || null,
+          },
+        },
+        502
       );
     }
 
