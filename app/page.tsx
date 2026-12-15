@@ -8,8 +8,18 @@ import {
 } from "lucide-react";
 
 const markets = [
-  { name: "Solana", pair: "NBD / USDC", network: "Solana", note: "Liquidity and Jupiter swap route require verification." },
-  { name: "Robinhood Chain", pair: "NBD / USDG", network: "Chain ID 4663", note: "Liquidity and EVM swap route require verification." }
+  {
+    name: "Solana",
+    pair: "NBD / USDC",
+    network: "Solana",
+    note: "Liquidity and Jupiter swap route require verification."
+  },
+  {
+    name: "Robinhood Chain",
+    pair: "NBD / USDG",
+    network: "Chain ID 4663",
+    note: "Liquidity and EVM swap route require verification."
+  }
 ];
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -55,11 +65,17 @@ export default function Home() {
   const [queueError, setQueueError] = useState("");
   const [queueData, setQueueData] = useState<unknown>(null);
 
+  const [marketFeedLoading, setMarketFeedLoading] = useState(false);
+  const [marketFeedError, setMarketFeedError] = useState("");
+  const [marketFeedData, setMarketFeedData] = useState<any>(null);
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem(SESSION_KEY);
+
       if (saved) {
         const session = JSON.parse(saved);
+
         if (session.access_token && session.email) {
           setSignedInEmail(session.email);
         }
@@ -74,7 +90,9 @@ export default function Home() {
     const b = Number(buyPrice);
     const s = Number(sellPrice);
 
-    if (!a || !b || !s || a <= 0 || b <= 0 || s <= 0) return null;
+    if (!a || !b || !s || a <= 0 || b <= 0 || s <= 0) {
+      return null;
+    }
 
     const gross = ((s - b) / b) * 100;
 
@@ -167,6 +185,7 @@ export default function Home() {
       setSignedInEmail(session.email);
       setPassword("");
       setConfirmPassword("");
+
       setAuthMessage(
         mode === "signup"
           ? "Account created and signed in."
@@ -224,6 +243,58 @@ export default function Home() {
     }
   }
 
+  async function refreshMarketFeed() {
+    setMarketFeedLoading(true);
+    setMarketFeedError("");
+    setMarketFeedData(null);
+
+    try {
+      if (!SUPABASE_URL || !SUPABASE_KEY) {
+        throw new Error("Supabase connection is not configured.");
+      }
+
+      const saved = localStorage.getItem(SESSION_KEY);
+      const session = saved ? JSON.parse(saved) : null;
+
+      if (!session?.access_token) {
+        throw new Error("Please sign in before refreshing market data.");
+      }
+
+      const response = await fetch(
+        `${SUPABASE_URL}/functions/v1/nbd-arbitrage-market-feed`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${session.access_token}`
+          },
+          body: JSON.stringify({})
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+          data.message ||
+          `Market feed request failed (${response.status}).`
+        );
+      }
+
+      setMarketFeedData(data);
+    } catch (error) {
+      setMarketFeedError(
+        error instanceof Error
+          ? error.message
+          : "Unable to retrieve market data."
+      );
+    } finally {
+      setMarketFeedLoading(false);
+    }
+  }
+
   function signOut() {
     localStorage.removeItem(SESSION_KEY);
     setSignedInEmail("");
@@ -231,6 +302,8 @@ export default function Home() {
     setConfirmPassword("");
     setQueueData(null);
     setQueueError("");
+    setMarketFeedData(null);
+    setMarketFeedError("");
     setAuthError("");
     setAuthMessage("You have signed out.");
   }
@@ -246,6 +319,7 @@ export default function Home() {
             <b>NBD</b>
             <span>ARBITRAGE EXCHANGE</span>
           </div>
+
           <button
             className="close-menu"
             onClick={() => setMenuOpen(false)}
@@ -281,6 +355,7 @@ export default function Home() {
               <small>Live trading disabled</small>
             </span>
           </div>
+
           <small className="version">NBD Exchange · Development</small>
         </div>
       </aside>
@@ -328,6 +403,7 @@ export default function Home() {
                 on Solana and Robinhood Chain.
               </p>
             </div>
+
             <div className="welcome-icon">
               <ArrowLeftRight size={52} />
             </div>
@@ -448,6 +524,7 @@ export default function Home() {
                   <label style={{ ...labelStyle, marginTop: 14 }}>
                     Password
                   </label>
+
                   <input
                     type="password"
                     required
@@ -467,6 +544,7 @@ export default function Home() {
                     <label style={{ ...labelStyle, marginTop: 14 }}>
                       Confirm password
                     </label>
+
                     <input
                       type="password"
                       required
@@ -513,6 +591,7 @@ export default function Home() {
                     {mode === "signup"
                       ? <UserPlus size={16} />
                       : <LogIn size={16} />}
+
                     {authLoading
                       ? "Please wait..."
                       : mode === "signup"
@@ -643,6 +722,7 @@ export default function Home() {
               <span className="eyebrow">MARKET STATUS</span>
               <h3>Supported markets</h3>
             </div>
+
             <button className="text-btn" onClick={() => setActive("Markets")}>
               View markets →
             </button>
@@ -674,6 +754,110 @@ export default function Home() {
               swap routes are confirmed.
             </p>
           </div>
+
+          <section style={{
+            background: "#111c2c",
+            border: "1px solid #263a53",
+            borderRadius: 14,
+            padding: 20,
+            margin: "20px 0"
+          }}>
+            <div style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 12,
+              flexWrap: "wrap"
+            }}>
+              <div>
+                <span className="eyebrow blue">LIVE DATA COLLECTION</span>
+                <h3 style={{ margin: "7px 0" }}>Market feed</h3>
+                <p style={{
+                  color: "#9eafc3",
+                  fontSize: 13,
+                  margin: 0
+                }}>
+                  Retrieve available public market prices and liquidity data.
+                </p>
+              </div>
+
+              <button
+                className="primary-btn"
+                onClick={refreshMarketFeed}
+                disabled={marketFeedLoading}
+              >
+                <RefreshCw size={16} />
+                {marketFeedLoading ? "Refreshing..." : "Refresh market data"}
+              </button>
+            </div>
+
+            {!signedInEmail && (
+              <p style={{
+                color: "#e5bd70",
+                fontSize: 13,
+                marginTop: 14
+              }}>
+                Sign in on the Overview page before refreshing market data.
+              </p>
+            )}
+
+            {marketFeedError && (
+              <p role="alert" style={{
+                color: "#ff8585",
+                fontSize: 13,
+                marginTop: 16
+              }}>
+                {marketFeedError}
+              </p>
+            )}
+
+            {marketFeedData && (
+              <div style={{ marginTop: 18 }}>
+                <div style={{
+                  background: "#091321",
+                  borderRadius: 9,
+                  padding: 14,
+                  marginBottom: 12
+                }}>
+                  <b style={{ color: "#36c98f" }}>
+                    Feed request completed
+                  </b>
+
+                  <p style={{
+                    color: "#c9d8e8",
+                    fontSize: 13,
+                    margin: "8px 0 0"
+                  }}>
+                    Snapshots saved: {
+                      marketFeedData.snapshots_saved ?? "Not reported"
+                    }
+                  </p>
+                </div>
+
+                <pre style={{
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                  background: "#091321",
+                  borderRadius: 9,
+                  padding: 14,
+                  color: "#c9d8e8",
+                  fontSize: 12,
+                  maxHeight: 350,
+                  overflowY: "auto"
+                }}>
+                  {JSON.stringify(marketFeedData, null, 2)}
+                </pre>
+              </div>
+            )}
+
+            <p style={{
+              color: "#8295aa",
+              fontSize: 12,
+              marginTop: 14
+            }}>
+              Market data collection only. This does not enable or execute trades.
+            </p>
+          </section>
 
           <div className="market-grid">
             {markets.map(m => (
@@ -707,6 +891,7 @@ export default function Home() {
                   inputMode="decimal"
                 />
               </label>
+
               <label>
                 Buy price
                 <input
@@ -715,6 +900,7 @@ export default function Home() {
                   inputMode="decimal"
                 />
               </label>
+
               <label>
                 Sell price
                 <input
@@ -730,10 +916,12 @@ export default function Home() {
                 <span>Estimated gross spread</span>
                 <b>{estimate ? estimate.gross.toFixed(2) + "%" : "—"}</b>
               </div>
+
               <div>
                 <span>Estimated net spread*</span>
                 <b>{estimate ? estimate.net.toFixed(2) + "%" : "—"}</b>
               </div>
+
               <div>
                 <span>Estimated net amount*</span>
                 <b>{estimate ? "$" + estimate.value.toFixed(2) : "—"}</b>
@@ -765,6 +953,7 @@ export default function Home() {
             <div className="automation-icon">
               <LockKeyhole size={26} />
             </div>
+
             <div>
               <h3>Automated trading is disabled</h3>
               <p>
@@ -773,6 +962,7 @@ export default function Home() {
                 risk limits and settlement recovery are implemented
                 and verified.
               </p>
+
               <span className="pill warning">
                 OFF · Default safety setting
               </span>
@@ -818,6 +1008,7 @@ function MarketCard({
         <div className="coin-icon">
           {market.name === "Solana" ? "S" : "R"}
         </div>
+
         <span className="pill warning">Not verified</span>
       </div>
 
