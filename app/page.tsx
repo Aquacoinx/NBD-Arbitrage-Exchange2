@@ -28,6 +28,13 @@ const inputStyle: React.CSSProperties = {
   outline: "none"
 };
 
+const labelStyle: React.CSSProperties = {
+  display: "block",
+  color: "#c5d2e1",
+  fontSize: 13,
+  marginBottom: 7
+};
+
 export default function Home() {
   const [active, setActive] = useState("Overview");
   const [amount, setAmount] = useState("100");
@@ -574,20 +581,44 @@ export default function Home() {
                 </p>
               )}
 
-              {queueData !== null && (
-                <pre style={{
-                  whiteSpace: "pre-wrap",
-                  overflowWrap: "anywhere",
-                  background: "#091321",
-                  borderRadius: 9,
-                  padding: 14,
-                  color: "#c9d8e8",
-                  fontSize: 12,
-                  marginTop: 14
-                }}>
-                  {JSON.stringify(queueData, null, 2)}
-                </pre>
-              )}
+              {queueData !== null && (() => {
+                const queue = queueData as any;
+                const hasRequest = queue && typeof queue === "object" &&
+                  (Array.isArray(queue)
+                    ? queue.length > 0
+                    : Object.keys(queue).length > 0);
+
+                return hasRequest ? (
+                  <pre style={{
+                    whiteSpace: "pre-wrap",
+                    overflowWrap: "anywhere",
+                    background: "#091321",
+                    borderRadius: 9,
+                    padding: 14,
+                    color: "#c9d8e8",
+                    fontSize: 12,
+                    marginTop: 14
+                  }}>
+                    {JSON.stringify(queue, null, 2)}
+                  </pre>
+                ) : (
+                  <div role="status" style={{
+                    background: "#091321",
+                    border: "1px solid #263a53",
+                    borderRadius: 9,
+                    padding: 16,
+                    marginTop: 14,
+                    color: "#c9d8e8"
+                  }}>
+                    <b style={{ display: "block", marginBottom: 6 }}>
+                      No queue requests yet
+                    </b>
+                    <span style={{ color: "#9eafc3", fontSize: 13 }}>
+                      You have not submitted an arbitrage request. Both supported wallets must be registered before you can join the development queue.
+                    </span>
+                  </div>
+                );
+              })()}
 
               <p style={{
                 color: "#8295aa",
@@ -757,13 +788,6 @@ export default function Home() {
     </main>
   );
 }
-
-const labelStyle: React.CSSProperties = {
-  display: "block",
-  color: "#c5d2e1",
-  fontSize: 13,
-  marginBottom: 7
-};
 
 function Stat({
   label,
