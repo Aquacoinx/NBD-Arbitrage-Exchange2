@@ -1,4 +1,5 @@
- import { NextRequest, NextResponse } from "next/server";
+ 
+import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -17,16 +18,16 @@ export async function GET(request: NextRequest) {
     }
 
     const url = process.env.SUPABASE_URL?.replace(/\/$/, "");
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const secretKey = process.env.SUPABASE_SECRET_KEY;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-    if (!url || !serviceKey || !anonKey) {
+    if (!url || !secretKey || !anonKey) {
       return NextResponse.json(
         {
           error: "Server configuration incomplete.",
           diagnostic: {
             supabase_url: !!url,
-            service_role_key: !!serviceKey,
+            secret_key: !!secretKey,
             anon_key: !!anonKey,
           },
         },
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Verify the user's session.
+    // Verify the user's login session.
     const authResponse = await fetch(`${url}/auth/v1/user`, {
       headers: {
         apikey: anonKey,
@@ -59,14 +60,13 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Retrieve this user's queue.
+    // Retrieve this user's queue using the server-side secret key.
     const queueResponse = await fetch(
       `${url}/rest/v1/rpc/get_my_arbitrage_queue`,
       {
         method: "POST",
         headers: {
-          apikey: serviceKey,
-          Authorization: `Bearer ${serviceKey}`,
+          apikey: secretKey,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
