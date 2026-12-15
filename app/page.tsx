@@ -308,6 +308,23 @@ export default function Home() {
     setAuthMessage("You have signed out.");
   }
 
+  const feedResult = marketFeedData?.result ?? marketFeedData;
+
+  const solanaQuotesPassed =
+    feedResult?.pool_identity_verified === true &&
+    feedResult?.market_registry_matches === true &&
+    (feedResult?.jupiter?.two_way_quote_verified === true ||
+      feedResult?.two_way_quote_verified === true) &&
+    Number(
+      feedResult?.successful_two_way_test_sizes ??
+      feedResult?.jupiter?.successful_two_way_test_sizes ??
+      0
+    ) > 0;
+
+  const solanaVerificationNote = solanaQuotesPassed
+    ? "Jupiter buy and sell quotes passed at tested sizes. Independent liquidity measurement is still pending."
+    : "Pool identity, market registry and two-way quote checks are awaiting a successful verification run.";
+
   const nav = ["Overview", "Markets", "Trade", "Automation"];
 
   return (
@@ -730,7 +747,12 @@ export default function Home() {
 
           <div className="market-grid">
             {markets.map(m => (
-              <MarketCard key={m.name} market={m} />
+              <MarketCard
+                key={m.name}
+                market={m}
+                verificationLabel={m.name === "Solana" && solanaQuotesPassed ? "Quotes verified · liquidity pending" : "Not verified"}
+                note={m.name === "Solana" ? solanaVerificationNote : m.note}
+              />
             ))}
           </div>
 
@@ -861,7 +883,12 @@ export default function Home() {
 
           <div className="market-grid">
             {markets.map(m => (
-              <MarketCard key={m.name} market={m} />
+              <MarketCard
+                key={m.name}
+                market={m}
+                verificationLabel={m.name === "Solana" && solanaQuotesPassed ? "Quotes verified · liquidity pending" : "Not verified"}
+                note={m.name === "Solana" ? solanaVerificationNote : m.note}
+              />
             ))}
           </div>
         </>}
@@ -998,9 +1025,13 @@ function Stat({
 }
 
 function MarketCard({
-  market
+  market,
+  verificationLabel,
+  note
 }: {
-  market: typeof markets[number]
+  market: typeof markets[number];
+  verificationLabel: string;
+  note: string;
 }) {
   return (
     <article className="market-card">
@@ -1009,7 +1040,7 @@ function MarketCard({
           {market.name === "Solana" ? "S" : "R"}
         </div>
 
-        <span className="pill warning">Not verified</span>
+        <span className="pill warning">{verificationLabel}</span>
       </div>
 
       <h3>{market.pair}</h3>
@@ -1017,7 +1048,7 @@ function MarketCard({
 
       <div className="market-note">
         <LockKeyhole size={15} />
-        {market.note}
+        {note}
       </div>
 
       <div className="market-foot">
