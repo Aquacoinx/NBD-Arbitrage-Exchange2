@@ -69,22 +69,24 @@ export async function POST(request: Request) {
       return reply({ error: "A unique request key is required." }, 400);
     }
 
-    const result = await fetch(`${url}/rest/v1/rpc/enqueue_trade`, {
-      method: "POST",
-      headers: {
-        apikey: secretKey,
-        "Content-Type": "application/json",
-        "Content-Profile": "arbitrage",
-      },
-      body: JSON.stringify({
-        p_user_id: user.id,
-        p_direction: direction,
-        p_amount_usd: amount,
-        p_idempotency_key: idempotencyKey,
-        p_wallet_id: walletId,
-      }),
-      cache: "no-store",
-    });
+    const result = await fetch(
+      `${url}/rest/v1/rpc/enqueue_arbitrage_trade`,
+      {
+        method: "POST",
+        headers: {
+          apikey: secretKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          p_user_id: user.id,
+          p_direction: direction,
+          p_amount_usd: amount,
+          p_idempotency_key: idempotencyKey,
+          p_wallet_id: walletId,
+        }),
+        cache: "no-store",
+      }
+    );
 
     const data = await result.json().catch(() => ({}));
 
