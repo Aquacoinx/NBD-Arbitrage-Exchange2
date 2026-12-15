@@ -1,51 +1,60 @@
+ 
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
-    const authHeader = request.headers.get("authorization");
+    const token = request.headers
+      .get("authorization")
+      ?.replace(/^Bearer\s+/i, "");
 
-    if (!authHeader?.startsWith("Bearer ")) {
+    if (!token) {
       return NextResponse.json(
-        { error: "Authentication required" },
+        { error: "Authentication required. Please sign in." },
         { status: 401 }
       );
     }
 
-    const token = authHeader.slice(7);
-    const supabaseUrl = process.env.SUPABASE_URL;
+    const url = process.env.SUPABASE_URL?.replace(/\/$/, "");
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-    if (!supabaseUrl || !serviceKey) {
+    if (!url || !serviceKey || !anonKey) {
       return NextResponse.json(
-        { error: "Server configuration incomplete" },
+        { error: "Server configuration incomplete." },
         { status: 500 }
       );
     }
 
-    const authResponse = await fetch(
-      `${supabaseUrl}/auth/v1/user`,
-      {
-        headers: {
-          apikey: serviceKey,
-          Authorization: `Bearer ${token}`,
-        },
-        cache: "no-store",
-      }
-    );
+    // Validate the user's session with the public project key.
+    const authResponse = await fetch(`${url}/auth/v1/user`, {
+      headers: {
+        apikey: anonKey,
+        Authorization: `Bearer ${token}`,
+      },
+      cache: "no-store",
+    });
 
     if (!authResponse.ok) {
       return NextResponse.json(
-        { error: "Invalid or expired session" },
+        { error: "Session expired. Please sign out and sign in again." },
         { status: 401 }
       );
     }
 
     const user = await authResponse.json();
 
+    if (!user?.id) {
+      return NextResponse.json(
+        { error: "Unable to verify account." },
+        { status: 401 }
+      );
+    }
+
+    // Use service role only for the protected server-side queue RPC.
     const queueResponse = await fetch(
-      `${supabaseUrl}/rest/v1/rpc/get_my_arbitrage_queue`,
+      `${url}/rest/v1/rpc/get_my_arbitrage_queue`,
       {
         method: "POST",
         headers: {
@@ -60,11 +69,11 @@ export async function GET(request: NextRequest) {
       }
     );
 
-    const result = await queueResponse.json();
+    const result = await queueResponse.json().catch(() => null);
 
     if (!queueResponse.ok) {
       return NextResponse.json(
-        { error: "Unable to retrieve queue status" },
+        { error: "Unable to retrieve queue status.", details: result },
         { status: 500 }
       );
     }
@@ -75,7 +84,7 @@ export async function GET(request: NextRequest) {
     });
   } catch {
     return NextResponse.json(
-      { error: "Unexpected server error" },
+      { error: "Unexpected server error." },
       { status: 500 }
     );
   }
