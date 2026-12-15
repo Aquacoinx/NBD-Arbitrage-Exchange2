@@ -1,10 +1,20 @@
  
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type CSSProperties } from "react";
 import {
-  Activity, ArrowLeftRight, ArrowDownUp, ShieldCheck, TrendingUp,
-  RefreshCw, LockKeyhole, Menu, X, LogIn, LogOut, UserPlus
+  Activity,
+  ArrowLeftRight,
+  ArrowDownUp,
+  ShieldCheck,
+  TrendingUp,
+  RefreshCw,
+  LockKeyhole,
+  Menu,
+  X,
+  LogIn,
+  LogOut,
+  UserPlus
 } from "lucide-react";
 
 const markets = [
@@ -26,7 +36,7 @@ const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const SESSION_KEY = "nbd_exchange_session";
 
-const inputStyle: React.CSSProperties = {
+const inputStyle: CSSProperties = {
   width: "100%",
   boxSizing: "border-box",
   padding: "13px 14px",
@@ -38,7 +48,7 @@ const inputStyle: React.CSSProperties = {
   outline: "none"
 };
 
-const labelStyle: React.CSSProperties = {
+const labelStyle: CSSProperties = {
   display: "block",
   color: "#c5d2e1",
   fontSize: 13,
@@ -226,9 +236,7 @@ export default function Home() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          data.error || "Unable to retrieve queue status."
-        );
+        throw new Error(data.error || "Unable to retrieve queue status.");
       }
 
       setQueueData(data.queue ?? data);
@@ -313,8 +321,10 @@ export default function Home() {
   const solanaQuotesPassed =
     feedResult?.pool_identity_verified === true &&
     feedResult?.market_registry_matches === true &&
-    (feedResult?.jupiter?.two_way_quote_verified === true ||
-      feedResult?.two_way_quote_verified === true) &&
+    (
+      feedResult?.jupiter?.two_way_quote_verified === true ||
+      feedResult?.two_way_quote_verified === true
+    ) &&
     Number(
       feedResult?.successful_two_way_test_sizes ??
       feedResult?.jupiter?.successful_two_way_test_sizes ??
@@ -750,7 +760,11 @@ export default function Home() {
               <MarketCard
                 key={m.name}
                 market={m}
-                verificationLabel={m.name === "Solana" && solanaQuotesPassed ? "Quotes verified · liquidity pending" : "Not verified"}
+                verificationLabel={
+                  m.name === "Solana" && solanaQuotesPassed
+                    ? "Quotes verified · liquidity pending"
+                    : "Not verified"
+                }
                 note={m.name === "Solana" ? solanaVerificationNote : m.note}
               />
             ))}
@@ -886,7 +900,11 @@ export default function Home() {
               <MarketCard
                 key={m.name}
                 market={m}
-                verificationLabel={m.name === "Solana" && solanaQuotesPassed ? "Quotes verified · liquidity pending" : "Not verified"}
+                verificationLabel={
+                  m.name === "Solana" && solanaQuotesPassed
+                    ? "Quotes verified · liquidity pending"
+                    : "Not verified"
+                }
                 note={m.name === "Solana" ? solanaVerificationNote : m.note}
               />
             ))}
