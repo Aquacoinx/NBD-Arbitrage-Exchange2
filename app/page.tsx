@@ -1,13 +1,20 @@
-
+ 
 "use client";
 
-import { useMemo, useState } from "react";
-import { Activity, ArrowLeftRight, ArrowDownUp, ShieldCheck, Wallet, TrendingUp, RefreshCw, LockKeyhole, Menu, X } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Activity, ArrowLeftRight, ArrowDownUp, ShieldCheck, Wallet,
+  TrendingUp, RefreshCw, LockKeyhole, Menu, X, LogIn, LogOut
+} from "lucide-react";
 
 const markets = [
   { name: "Solana", pair: "NBD / USDC", network: "Solana", note: "Liquidity and Jupiter swap route require verification." },
   { name: "Robinhood Chain", pair: "NBD / USDG", network: "Chain ID 4663", note: "Liquidity and EVM swap route require verification." }
 ];
+
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const SESSION_KEY = "nbd_exchange_session";
 
 export default function Home() {
   const [active, setActive] = useState("Overview");
@@ -16,12 +23,92 @@ export default function Home() {
   const [sellPrice, setSellPrice] = useState("0.011");
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [signedInEmail, setSignedInEmail] = useState("");
+  const [accessToken, setAccessToken] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(SESSION_KEY);
+      if (saved) {
+        const session = JSON.parse(saved);
+        if (session.access_token && session.email) {
+          setAccessToken(session.access_token);
+          setSignedInEmail(session.email);
+        }
+      }
+    } catch {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  }, []);
+
   const estimate = useMemo(() => {
     const a = Number(amount), b = Number(buyPrice), s = Number(sellPrice);
     if (!a || !b || !s || a <= 0 || b <= 0 || s <= 0) return null;
     const gross = ((s - b) / b) * 100;
-    return { gross, net: gross - 0.5, value: a * ((s-b)/b) - a*0.005 };
+    return { gross, net: gross - 0.5, value: a * ((s - b) / b) - a * 0.005 };
   }, [amount, buyPrice, sellPrice]);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError("");
+    setAuthMessage("");
+
+    if (!SUPABASE_URL || !SUPABASE_KEY) {
+      setAuthError("Sign-in is not configured. Check the public Supabase environment variables in Vercel.");
+      return;
+    }
+
+    setAuthLoading(true);
+
+    try {
+      const response = await fetch(
+        `${SUPABASE_URL}/auth/v1/token?grant_type=password`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_KEY
+          },
+          body: JSON.stringify({ email: email.trim(), password })
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.msg || data.message || data.error_description || data.error || "Sign-in failed. Check your email and password.");
+      }
+
+      const session = {
+        access_token: data.access_token,
+        email: data.user?.email || email.trim()
+      };
+
+      setAccessToken(session.access_token);
+      setSignedInEmail(session.email);
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      setPassword("");
+      setAuthMessage("You're signed in successfully.");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Unable to sign in. Please try again.");
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  function signOut() {
+    setAccessToken("");
+    setSignedInEmail("");
+    setPassword("");
+    setAuthError("");
+    setAuthMessage("You have signed out.");
+    localStorage.removeItem(SESSION_KEY);
+  }
 
   const nav = ["Overview", "Markets", "Trade", "Automation"];
 
@@ -33,16 +120,25 @@ export default function Home() {
           <div><b>NBD</b><span>ARBITRAGE EXCHANGE</span></div>
           <button className="close-menu" onClick={() => setMenuOpen(false)}><X size={18}/></button>
         </div>
+
         <div className="nav-label">WORKSPACE</div>
         {nav.map(item => (
-          <button key={item} className={active === item ? "nav-item selected" : "nav-item"}
+          <button key={item}
+            className={active === item ? "nav-item selected" : "nav-item"}
             onClick={() => { setActive(item); setMenuOpen(false); }}>
-            {item === "Overview" ? <Activity size={17}/> : item === "Markets" ? <ArrowLeftRight size={17}/> : item === "Trade" ? <ArrowDownUp size={17}/> : <RefreshCw size={17}/>}
+            {item === "Overview" ? <Activity size={17}/> :
+             item === "Markets" ? <ArrowLeftRight size={17}/> :
+             item === "Trade" ? <ArrowDownUp size={17}/> :
+             <RefreshCw size={17}/>}
             {item}
           </button>
         ))}
+
         <div className="sidebar-bottom">
-          <div className="secure"><ShieldCheck size={17}/><span><b>Safety mode</b><small>Live trading disabled</small></span></div>
+          <div className="secure">
+            <ShieldCheck size={17}/>
+            <span><b>Safety mode</b><small>Live trading disabled</small></span>
+          </div>
           <small className="version">NBD Exchange · Development</small>
         </div>
       </aside>
@@ -50,38 +146,117 @@ export default function Home() {
       <section className="main">
         <header className="topbar">
           <button className="menu-btn" onClick={() => setMenuOpen(true)}><Menu size={20}/></button>
-          <div><span className="eyebrow">NBD ECOSYSTEM / EXCHANGE</span><h1>{active}</h1></div>
-          <div className="top-right"><span className="status-dot"/> DEVELOPMENT MODE <button className="wallet-btn" disabled><Wallet size={16}/> Connect wallet</button></div>
+          <div>
+            <span className="eyebrow">NBD ECOSYSTEM / EXCHANGE</span>
+            <h1>{active}</h1>
+          </div>
+          <div className="top-right">
+            <span className="status-dot"/> DEVELOPMENT MODE
+            {signedInEmail ? (
+              <button className="wallet-btn" onClick={signOut}><LogOut size={16}/> Sign out</button>
+            ) : (
+              <a className="wallet-btn" href="#account"><LogIn size={16}/> Sign in</a>
+            )}
+          </div>
         </header>
 
         {active === "Overview" && <>
           <section className="welcome">
-            <div><span className="eyebrow blue">CROSS-CHAIN MARKETPLACE</span>
+            <div>
+              <span className="eyebrow blue">CROSS-CHAIN MARKETPLACE</span>
               <h2>Find the spread.<br/><em>Check the risk.</em></h2>
               <p>Monitor potential price differences between NBD markets on Solana and Robinhood Chain.</p>
             </div>
             <div className="welcome-icon"><ArrowLeftRight size={52}/></div>
           </section>
+
+          <section id="account" style={{
+            background: "#111c2c", border: "1px solid #263a53",
+            borderRadius: 14, padding: 22, margin: "22px 0"
+          }}>
+            {signedInEmail ? (
+              <div>
+                <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+                  <ShieldCheck color="#36c98f" size={23}/>
+                  <h3 style={{margin:0}}>You're signed in</h3>
+                </div>
+                <p style={{color:"#b7c5d6",margin:"8px 0"}}>{signedInEmail}</p>
+                <p style={{color:"#8fa2b9",fontSize:13}}>Your email session is active on this device.</p>
+                <button className="primary-btn" onClick={signOut}><LogOut size={16}/> Sign out</button>
+              </div>
+            ) : (
+              <div style={{maxWidth:440}}>
+                <span className="eyebrow blue">ACCOUNT ACCESS</span>
+                <h3 style={{fontSize:22,margin:"8px 0"}}>Sign in to NBD Exchange</h3>
+                <p style={{color:"#9eafc3",fontSize:14,marginBottom:18}}>
+                  Sign in with the email and password you registered with.
+                </p>
+                <form onSubmit={signIn}>
+                  <label style={{display:"block",color:"#c5d2e1",fontSize:13,marginBottom:7}}>Email address</label>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    style={inputStyle}
+                  />
+                  <label style={{display:"block",color:"#c5d2e1",fontSize:13,margin:"14px 0 7px"}}>Password</label>
+                  <input
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    style={inputStyle}
+                  />
+                  {authError && <p style={{color:"#ff7777",fontSize:13,marginTop:12}}>{authError}</p>}
+                  {authMessage && <p style={{color:"#36c98f",fontSize:13,marginTop:12}}>{authMessage}</p>}
+                  <button className="primary-btn" type="submit" disabled={authLoading} style={{marginTop:18,width:"100%"}}>
+                    <LogIn size={16}/> {authLoading ? "Signing in..." : "Sign in"}
+                  </button>
+                </form>
+              </div>
+            )}
+          </section>
+
           <div className="stats-grid">
             <Stat label="Markets monitored" value="2" sub="Both awaiting verification"/>
             <Stat label="Platform fee" value="0.25%" sub="Per executed trade"/>
             <Stat label="Target net spread" value="1.5%" sub="Minimum pre-trade target"/>
             <Stat label="Automated trading" value="OFF" sub="Disabled by default"/>
           </div>
-          <div className="section-head"><div><span className="eyebrow">MARKET STATUS</span><h3>Supported markets</h3></div>
+
+          <div className="section-head">
+            <div><span className="eyebrow">MARKET STATUS</span><h3>Supported markets</h3></div>
             <button className="text-btn" onClick={() => setActive("Markets")}>View markets →</button>
           </div>
           <div className="market-grid">{markets.map(m => <MarketCard key={m.name} market={m}/>)}</div>
-          <div className="notice"><ShieldCheck size={20}/><div><b>Trading protection is active</b><p>No live orders can be submitted. Markets must pass liquidity, route, pricing and settlement checks before trading is enabled.</p></div></div>
+
+          <div className="notice">
+            <ShieldCheck size={20}/>
+            <div>
+              <b>Trading protection is active</b>
+              <p>No live orders can be submitted. Markets must pass liquidity, route, pricing and settlement checks before trading is enabled.</p>
+            </div>
+          </div>
         </>}
 
         {active === "Markets" && <>
-          <div className="page-intro"><h2>Market monitor</h2><p>Markets remain disabled until live liquidity and executable swap routes are confirmed.</p></div>
+          <div className="page-intro">
+            <h2>Market monitor</h2>
+            <p>Markets remain disabled until live liquidity and executable swap routes are confirmed.</p>
+          </div>
           <div className="market-grid">{markets.map(m => <MarketCard key={m.name} market={m}/>)}</div>
         </>}
 
         {active === "Trade" && <>
-          <div className="page-intro"><h2>Profit estimator</h2><p>Estimate a hypothetical spread. This does not fetch live prices or place orders.</p></div>
+          <div className="page-intro">
+            <h2>Profit estimator</h2>
+            <p>Estimate a hypothetical spread. This does not fetch live prices or place orders.</p>
+          </div>
           <div className="calculator">
             <div className="calc-title"><TrendingUp size={20}/><b>Manual trade calculator</b><span className="pill warning">Simulation only</span></div>
             <div className="fields">
@@ -100,27 +275,48 @@ export default function Home() {
         </>}
 
         {active === "Automation" && <>
-          <div className="page-intro"><h2>Automation controls</h2><p>Automated execution is not available until integrations and safeguards are tested.</p></div>
+          <div className="page-intro">
+            <h2>Automation controls</h2>
+            <p>Automated execution is not available until integrations and safeguards are tested.</p>
+          </div>
           <div className="automation-card">
             <div className="automation-icon"><LockKeyhole size={26}/></div>
-            <div><h3>Automated trading is disabled</h3><p>Bot execution, wallet permissions and live order routing are not connected. This control will remain off until risk limits and settlement recovery are implemented and verified.</p><span className="pill warning">OFF · Default safety setting</span></div>
+            <div>
+              <h3>Automated trading is disabled</h3>
+              <p>Bot execution, wallet permissions and live order routing are not connected. This control will remain off until risk limits and settlement recovery are implemented and verified.</p>
+              <span className="pill warning">OFF · Default safety setting</span>
+            </div>
           </div>
         </>}
+
         <footer>© 2026 NBD Arbitrage Exchange <span>Trading involves risk. Returns are not guaranteed.</span></footer>
       </section>
     </main>
   );
 }
 
+const inputStyle: React.CSSProperties = {
+  width: "100%", boxSizing: "border-box", padding: "13px 14px",
+  borderRadius: 8, border: "1px solid #354b64",
+  background: "#0b1421", color: "#ffffff", fontSize: 15,
+  outline: "none"
+};
+
 function Stat({label, value, sub}: {label:string; value:string; sub:string}) {
   return <div className="stat-card"><span>{label}</span><strong>{value}</strong><small>{sub}</small></div>;
 }
 
 function MarketCard({market}: {market: typeof markets[number]}) {
-  return <article className="market-card">
-    <div className="market-top"><div className="coin-icon">{market.name === "Solana" ? "S" : "R"}</div><span className="pill warning">Not verified</span></div>
-    <h3>{market.pair}</h3><p>{market.name} · {market.network}</p>
-    <div className="market-note"><LockKeyhole size={15}/>{market.note}</div>
-    <div className="market-foot"><span>Market status</span><b>Disabled</b></div>
-  </article>;
+  return (
+    <article className="market-card">
+      <div className="market-top">
+        <div className="coin-icon">{market.name === "Solana" ? "S" : "R"}</div>
+        <span className="pill warning">Not verified</span>
+      </div>
+      <h3>{market.pair}</h3>
+      <p>{market.name} · {market.network}</p>
+      <div className="market-note"><LockKeyhole size={15}/>{market.note}</div>
+      <div className="market-foot"><span>Market status</span><b>Disabled</b></div>
+    </article>
+  );
 }
