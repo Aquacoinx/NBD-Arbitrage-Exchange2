@@ -25,45 +25,27 @@ type Verdict = "WAITING" | "BELOW TARGET" | "10–20% NET PROFIT" | "ABOVE TARGE
 export default function Home() {
   const [active, setActive] = useState("Overview");
   const [menuOpen, setMenuOpen] = useState(false);
-
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [signedInEmail, setSignedInEmail] = useState("");
+  const [signedIn, setSignedIn] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState("");
   const [authMessage, setAuthMessage] = useState("");
-
-  const [queueLoading, setQueueLoading] = useState(false);
-  const [queueError, setQueueError] = useState("");
-  const [queueStatus, setQueueStatus] = useState("");
-
-  const [marketFeedLoading, setMarketFeedLoading] = useState(false);
-  const [marketFeedError, setMarketFeedError] = useState("");
-  const [marketFeedData, setMarketFeedData] = useState<any>(null);
+  const [marketLoading, setMarketLoading] = useState(false);
+  const [marketError, setMarketError] = useState("");
+  const [marketData, setMarketData] = useState<any>(null);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem(SESSION_KEY);
-      if (saved) {
-        const session = JSON.parse(saved);
-        if (session.access_token && session.email) {
-          setSignedInEmail(session.email);
-        }
-      }
+      const session = saved ? JSON.parse(saved) : null;
+      setSignedIn(Boolean(session?.access_token));
     } catch {
       localStorage.removeItem(SESSION_KEY);
     }
   }, []);
-
-  function changeMode(next: "signin" | "signup") {
-    setMode(next);
-    setAuthError("");
-    setAuthMessage("");
-    setPassword("");
-    setConfirmPassword("");
-  }
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -71,17 +53,17 @@ export default function Home() {
     setAuthMessage("");
 
     if (!SUPABASE_URL || !SUPABASE_KEY) {
-      setAuthError("Account access is not configured.");
+      setAuthError("Account access is unavailable.");
       return;
     }
 
     if (mode === "signup") {
       if (password.length < 8) {
-        setAuthError("Use a password with at least 8 characters.");
+        setAuthError("Password must contain at least 8 characters.");
         return;
       }
       if (password !== confirmPassword) {
-        setAuthError("Your passwords do not match.");
+        setAuthError("Passwords do not match.");
         return;
       }
     }
@@ -99,21 +81,15 @@ export default function Home() {
           "Content-Type": "application/json",
           apikey: SUPABASE_KEY
         },
-        body: JSON.stringify({
-          email: email.trim(),
-          password
-        })
+        body: JSON.stringify({ email: email.trim(), password })
       });
 
       const data = await response.json();
 
       if (!response.ok) {
         throw new Error(
-          data.msg ||
-          data.message ||
-          data.error_description ||
-          data.error ||
-          "Account request failed."
+          data.msg || data.message || data.error_description ||
+          data.error || "Account request failed."
         );
       }
 
@@ -121,7 +97,7 @@ export default function Home() {
         setMode("signin");
         setPassword("");
         setConfirmPassword("");
-        setAuthMessage("Account created. Check your email to verify your account.");
+        setAuthMessage("Account created. Check your email to verify it.");
         return;
       }
 
@@ -129,38 +105,40 @@ export default function Home() {
         throw new Error("Verify your email, then sign in.");
       }
 
-      const session = {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({
         access_token: data.access_token,
         email: data.user?.email || email.trim()
-      };
+      }));
 
-      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-      setSignedInEmail(session.email);
+      setSignedIn(true);
       setPassword("");
       setConfirmPassword("");
-      setAuthMessage("You're signed in successfully.");
+      setAuthMessage("Account connected successfully.");
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : "Account access failed.");
+      setAuthError(error instanceof Error ? error.message : "Sign-in failed.");
     } finally {
       setAuthLoading(false);
     }
   }
 
+  function signOut() {
+    localStorage.removeItem(SESSION_KEY);
+    setSignedIn(false);
+    setMarketData(null);
+    setMarketError("");
+    setAuthMessage("You have signed out.");
+  }
+
   async function refreshMarketFeed() {
-    setMarketFeedLoading(true);
-    setMarketFeedError("");
-    setMarketFeedData(null);
+    setMarketLoading(true);
+    setMarketError("");
 
     try {
-      if (!SUPABASE_URL || !SUPABASE_KEY) {
-        throw new Error("Supabase connection is not configured.");
-      }
-
       const saved = localStorage.getItem(SESSION_KEY);
       const session = saved ? JSON.parse(saved) : null;
 
       if (!session?.access_token) {
-        throw new Error("Please sign in before refreshing market data.");
+        throw new Error("Please sign in first.");
       }
 
       const response = await fetch(
@@ -169,7 +147,7 @@ export default function Home() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            apikey: SUPABASE_KEY,
+            apikey: SUPABASE_KEY!,
             Authorization: `Bearer ${session.access_token}`
           },
           body: JSON.stringify({})
@@ -179,73 +157,18 @@ export default function Home() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || data.message || "Market feed request failed.");
+        throw new Error(data.error || data.message || "Market refresh failed.");
       }
 
-      setMarketFeedData(data);
+      setMarketData(data);
     } catch (error) {
-      setMarketFeedError(
-        error instanceof Error ? error.message : "Unable to retrieve market data."
-      );
+      setMarketError(error instanceof Error ? error.message : "Unable to refresh.");
     } finally {
-      setMarketFeedLoading(false);
+      setMarketLoading(false);
     }
   }
 
-  async function checkQueueStatus() {
-    setQueueLoading(true);
-    setQueueError("");
-    setQueueStatus("");
-
-    try {
-      const saved = localStorage.getItem(SESSION_KEY);
-      const session = saved ? JSON.parse(saved) : null;
-
-      if (!session?.access_token) {
-        throw new Error("Please sign in again.");
-      }
-
-      const response = await fetch("/api/queue/status", {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${session.access_token}`
-        },
-        cache: "no-store"
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Unable to retrieve queue status.");
-      }
-
-      const queue = data.queue ?? data;
-      const item = Array.isArray(queue) ? queue[0] : queue;
-      setQueueStatus(item?.status || "No pending requests");
-    } catch (error) {
-      setQueueError(error instanceof Error ? error.message : "Queue status failed.");
-    } finally {
-      setQueueLoading(false);
-    }
-  }
-
-  function signOut() {
-    localStorage.removeItem(SESSION_KEY);
-    setSignedInEmail("");
-    setPassword("");
-    setConfirmPassword("");
-    setQueueStatus("");
-    setQueueError("");
-    setMarketFeedData(null);
-    setMarketFeedError("");
-    setAuthError("");
-    setAuthMessage("You have signed out.");
-  }
-
-  // Never show a profit signal from a single-chain quote.
-  // The feed must explicitly confirm both routes, settlement,
-  // and the complete-cycle result after all configured fees.
-  const feed = marketFeedData?.result ?? marketFeedData;
+  const feed = marketData?.result ?? marketData;
 
   const completeCycleVerified =
     feed?.complete_cycle_verified === true &&
@@ -267,18 +190,18 @@ export default function Home() {
         ? "10–20% NET PROFIT"
         : "ABOVE TARGET";
 
-  const verdictDescription: Record<Verdict, string> = {
-    "WAITING": "A complete, verified route across both chains is not available yet.",
-    "BELOW TARGET": "The verified complete-cycle return is below the required target.",
-    "10–20% NET PROFIT": "The verified complete-cycle return is within the target range after configured fees.",
-    "ABOVE TARGET": "The return is above the target range. Manual review is required."
-  };
-
   const verdictColor: Record<Verdict, string> = {
     "WAITING": "#e5bd70",
     "BELOW TARGET": "#ff8585",
     "10–20% NET PROFIT": "#36c98f",
     "ABOVE TARGET": "#e5bd70"
+  };
+
+  const verdictDescription: Record<Verdict, string> = {
+    "WAITING": "No verified complete arbitrage opportunity yet.",
+    "BELOW TARGET": "The verified opportunity is below the target.",
+    "10–20% NET PROFIT": "The verified opportunity meets the net profit target.",
+    "ABOVE TARGET": "Opportunity requires manual review."
   };
 
   const nav = ["Overview", "Markets", "Trade", "Automation"];
@@ -324,7 +247,6 @@ export default function Home() {
               <small>Live trading disabled</small>
             </span>
           </div>
-          <small className="version">NBD Exchange · Development</small>
         </div>
       </aside>
 
@@ -341,8 +263,7 @@ export default function Home() {
 
           <div className="top-right">
             <span className="status-dot" />
-            DEVELOPMENT MODE
-            {signedInEmail ? (
+            {signedIn ? (
               <button className="wallet-btn" onClick={signOut}>
                 <LogOut size={16} /> Sign out
               </button>
@@ -364,8 +285,7 @@ export default function Home() {
                   <em>Check the risk.</em>
                 </h2>
                 <p>
-                  Monitor the complete NBD arbitrage cycle between Solana
-                  and Robinhood Chain.
+                  Monitor NBD markets across Solana and Robinhood Chain.
                 </p>
               </div>
               <div className="welcome-icon">
@@ -373,47 +293,35 @@ export default function Home() {
               </div>
             </section>
 
-            <section
-              id="account"
-              style={{
-                background: "#111c2c",
-                border: "1px solid #263a53",
-                borderRadius: 14,
-                padding: 22,
-                margin: "22px 0",
-                scrollMarginTop: 20
-              }}
-            >
-              {signedInEmail ? (
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <ShieldCheck color="#36c98f" size={23} />
-                    <h3 style={{ margin: 0 }}>You're signed in</h3>
-                  </div>
-                  <p style={{ color: "#b7c5d6" }}>{signedInEmail}</p>
-                  <button className="primary-btn" onClick={signOut}>
-                    <LogOut size={16} /> Sign out
-                  </button>
+            <section id="account" className="account-card">
+              {signedIn ? (
+                <div className="account-connected">
+                  <ShieldCheck color="#36c98f" size={23} />
+                  <b>Account connected</b>
                 </div>
               ) : (
-                <div style={{ maxWidth: 440, width: "100%" }}>
+                <div className="auth-panel">
                   <span className="eyebrow blue">ACCOUNT ACCESS</span>
-                  <h3 style={{ fontSize: 22 }}>
-                    {mode === "signin" ? "Sign in to NBD Exchange" : "Create your NBD account"}
-                  </h3>
+                  <h3>{mode === "signin" ? "Sign in to NBD Exchange" : "Create your account"}</h3>
 
-                  <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
+                  <div className="auth-tabs">
                     <button
-                      type="button"
                       className={mode === "signin" ? "primary-btn" : "wallet-btn"}
-                      onClick={() => changeMode("signin")}
+                      onClick={() => {
+                        setMode("signin");
+                        setAuthError("");
+                        setAuthMessage("");
+                      }}
                     >
                       <LogIn size={16} /> Sign in
                     </button>
                     <button
-                      type="button"
                       className={mode === "signup" ? "primary-btn" : "wallet-btn"}
-                      onClick={() => changeMode("signup")}
+                      onClick={() => {
+                        setMode("signup");
+                        setAuthError("");
+                        setAuthMessage("");
+                      }}
                     >
                       <UserPlus size={16} /> Create account
                     </button>
@@ -445,17 +353,14 @@ export default function Home() {
 
                     {mode === "signup" && (
                       <>
-                        <label style={{ ...labelStyle, marginTop: 14 }}>
-                          Confirm password
-                        </label>
+                        <label style={{ ...labelStyle, marginTop: 14 }}>Confirm password</label>
                         <input
                           type="password"
                           required
                           minLength={8}
-                          autoComplete="new-password"
                           value={confirmPassword}
                           onChange={e => setConfirmPassword(e.target.value)}
-                          placeholder="Enter your password again"
+                          placeholder="Confirm password"
                           style={inputStyle}
                         />
                       </>
@@ -474,126 +379,62 @@ export default function Home() {
                         mode === "signup" ? "Create account" : "Sign in"}
                     </button>
                   </form>
-                  <p style={{ color: "#8295aa", fontSize: 12, marginTop: 14 }}>
-                    Live trading is disabled.
-                  </p>
                 </div>
               )}
             </section>
 
-            <section style={{
-              background: "#111c2c",
-              border: "1px solid #263a53",
-              borderRadius: 14,
-              padding: 22,
-              margin: "22px 0"
-            }}>
+            <section className="content-card">
               <span className="eyebrow blue">ARBITRAGE SIGNAL</span>
-              <h3 style={{ margin: "8px 0 18px" }}>Complete-cycle result</h3>
+              <h3>Complete-cycle result</h3>
 
-              <div style={{
-                background: "#091321",
-                border: `1px solid ${verdictColor[verdict]}`,
-                borderRadius: 12,
-                padding: "28px 18px",
-                textAlign: "center"
-              }}>
-                <div style={{
-                  color: verdictColor[verdict],
-                  fontSize: 27,
-                  fontWeight: 800,
-                  letterSpacing: 0.3
-                }}>
+              <div className="signal-box" style={{ borderColor: verdictColor[verdict] }}>
+                <div style={{ color: verdictColor[verdict] }} className="signal-value">
                   {verdict}
                 </div>
-                <p style={{ color: "#b7c5d6", margin: "12px 0 0", fontSize: 14 }}>
-                  {verdictDescription[verdict]}
-                </p>
+                <p>{verdictDescription[verdict]}</p>
               </div>
 
-              <div style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 12,
-                flexWrap: "wrap",
-                marginTop: 18
-              }}>
-                <span style={{ color: "#9eafc3", fontSize: 13 }}>
-                  {signedInEmail
-                    ? "Refresh to check the latest market data."
-                    : "Sign in to refresh market data."}
+              <div className="refresh-row">
+                <span>
+                  {signedIn ? "Check the latest market data." : "Sign in to refresh market data."}
                 </span>
                 <button
                   className="primary-btn"
                   onClick={refreshMarketFeed}
-                  disabled={!signedInEmail || marketFeedLoading}
+                  disabled={!signedIn || marketLoading}
                 >
                   <RefreshCw size={16} />
-                  {marketFeedLoading ? "Checking..." : "Refresh signal"}
+                  {marketLoading ? "Checking..." : "Refresh signal"}
                 </button>
               </div>
 
-              {marketFeedError && (
-                <p role="alert" style={{ color: "#ff8585", fontSize: 13 }}>
-                  {marketFeedError}
-                </p>
-              )}
-
-              {marketFeedData && (
-                <p role="status" style={{ color: "#9eafc3", fontSize: 12 }}>
-                  Market feed refreshed. The signal is based only on verified
-                  complete-cycle data.
-                </p>
-              )}
+              {marketError && <p role="alert" className="error-text">{marketError}</p>}
             </section>
 
-            {signedInEmail && (
-              <section style={{
-                background: "#111c2c",
-                border: "1px solid #263a53",
-                borderRadius: 14,
-                padding: 20,
-                margin: "18px 0"
-              }}>
-                <span className="eyebrow blue">YOUR ACTIVITY</span>
-                <h3 style={{ margin: "7px 0" }}>Arbitrage queue status</h3>
-                <button
-                  className="primary-btn"
-                  onClick={checkQueueStatus}
-                  disabled={queueLoading}
-                >
-                  <RefreshCw size={16} />
-                  {queueLoading ? "Checking..." : "Check my queue"}
-                </button>
-                {queueError && <p role="alert" style={{ color: "#ff8585" }}>{queueError}</p>}
-                {queueStatus && (
-                  <p role="status" style={{ color: "#c9d8e8" }}>
-                    Request status: {queueStatus}
-                  </p>
-                )}
-                <p style={{ color: "#8295aa", fontSize: 12 }}>
-                  Queue requests are monitored in development mode. This does not execute trades.
-                </p>
-              </section>
-            )}
+            <h2 className="section-heading">Connected markets</h2>
+            <div className="market-grid">
+              <MarketCard
+                name="Solana"
+                pair="NBD / USDC"
+                status="Monitoring"
+              />
+              <MarketCard
+                name="Robinhood Chain"
+                pair="NBB / USDG"
+                status="Monitoring"
+              />
+            </div>
 
             <div className="stats-grid">
               <Stat label="Markets monitored" value="2" sub="Solana and Robinhood Chain" />
-              <Stat label="Net profit target" value="10–20%" sub="After configured fees" />
-              <Stat label="Solana fee assumption" value="2%" sub="Applied internally" />
-              <Stat label="Robinhood fee assumption" value="4%" sub="Applied internally" />
+              <Stat label="Net profit target" value="10–20%" sub="After all costs" />
             </div>
 
             <div className="notice">
               <ShieldCheck size={20} />
               <div>
                 <b>Trading protection is active</b>
-                <p>
-                  Live orders, automated execution and wallet trading permissions
-                  remain disabled. A complete cycle requires verified routes
-                  and settlement on both chains.
-                </p>
+                <p>Live orders and automated execution remain disabled.</p>
               </div>
             </div>
           </>
@@ -602,60 +443,22 @@ export default function Home() {
         {active === "Markets" && (
           <>
             <div className="page-intro">
-              <h2>Market monitor</h2>
-              <p>Both markets must be verified before a complete-cycle signal can appear.</p>
+              <h2>Connected markets</h2>
+              <p>Monitor both NBD trading pairs.</p>
             </div>
-
-            <section style={{
-              background: "#111c2c",
-              border: "1px solid #263a53",
-              borderRadius: 14,
-              padding: 20,
-              margin: "20px 0"
-            }}>
-              <span className="eyebrow blue">MARKET DATA</span>
-              <h3>Complete-cycle verification</h3>
-              <div style={{
-                background: "#091321",
-                borderRadius: 9,
-                padding: 18,
-                margin: "14px 0"
-              }}>
-                <b style={{ color: verdictColor[verdict] }}>{verdict}</b>
-                <p style={{ color: "#b7c5d6", fontSize: 13 }}>
-                  {verdictDescription[verdict]}
-                </p>
-              </div>
-              <button
-                className="primary-btn"
-                onClick={refreshMarketFeed}
-                disabled={!signedInEmail || marketFeedLoading}
-              >
-                <RefreshCw size={16} />
-                {marketFeedLoading ? "Refreshing..." : "Refresh market data"}
-              </button>
-              {!signedInEmail && (
-                <p style={{ color: "#e5bd70", fontSize: 13 }}>
-                  Sign in on the Overview page first.
-                </p>
-              )}
-              {marketFeedError && (
-                <p role="alert" style={{ color: "#ff8585" }}>{marketFeedError}</p>
-              )}
-            </section>
-
             <div className="market-grid">
-              <MarketCard
-                name="Solana"
-                pair="NBD / USDC"
-                status="Quotes verified · liquidity pending"
-              />
-              <MarketCard
-                name="Robinhood Chain"
-                pair="NBD / USDG"
-                status="Not verified"
-              />
+              <MarketCard name="Solana" pair="NBD / USDC" status="Monitoring" />
+              <MarketCard name="Robinhood Chain" pair="NBB / USDG" status="Monitoring" />
             </div>
+            <button
+              className="primary-btn"
+              onClick={refreshMarketFeed}
+              disabled={!signedIn || marketLoading}
+            >
+              <RefreshCw size={16} />
+              {marketLoading ? "Checking..." : "Refresh market data"}
+            </button>
+            {marketError && <p className="error-text">{marketError}</p>}
           </>
         )}
 
@@ -663,38 +466,24 @@ export default function Home() {
           <>
             <div className="page-intro">
               <h2>Arbitrage signal</h2>
-              <p>Only a verified complete-cycle result can qualify for the target.</p>
+              <p>Only verified complete-cycle opportunities qualify.</p>
             </div>
-            <section style={{
-              background: "#111c2c",
-              border: "1px solid #263a53",
-              borderRadius: 14,
-              padding: 22,
-              marginTop: 20
-            }}>
-              <div style={{
-                background: "#091321",
-                border: `1px solid ${verdictColor[verdict]}`,
-                borderRadius: 12,
-                padding: 28,
-                textAlign: "center"
-              }}>
-                <h2 style={{ color: verdictColor[verdict] }}>{verdict}</h2>
-                <p style={{ color: "#b7c5d6" }}>{verdictDescription[verdict]}</p>
+            <section className="content-card">
+              <div className="signal-box" style={{ borderColor: verdictColor[verdict] }}>
+                <div style={{ color: verdictColor[verdict] }} className="signal-value">
+                  {verdict}
+                </div>
+                <p>{verdictDescription[verdict]}</p>
               </div>
               <button
                 className="primary-btn"
                 onClick={refreshMarketFeed}
-                disabled={!signedInEmail || marketFeedLoading}
-                style={{ marginTop: 18 }}
+                disabled={!signedIn || marketLoading}
               >
                 <RefreshCw size={16} />
-                {marketFeedLoading ? "Checking..." : "Refresh signal"}
+                {marketLoading ? "Checking..." : "Refresh signal"}
               </button>
-              {marketFeedError && <p role="alert">{marketFeedError}</p>}
-              <p style={{ color: "#8295aa", fontSize: 12, marginTop: 14 }}>
-                Live trading is unavailable. No orders are placed.
-              </p>
+              <p className="muted-text">Live trading is disabled. No orders are placed.</p>
             </section>
           </>
         )}
@@ -711,11 +500,8 @@ export default function Home() {
               </div>
               <div>
                 <h3>Automated trading is disabled</h3>
-                <p>
-                  Bot execution, wallet permissions and live order routing
-                  are not connected. This safety setting remains off.
-                </p>
-                <span className="pill warning">OFF · Default safety setting</span>
+                <p>Bot execution, wallet permissions and live order routing remain off.</p>
+                <span className="pill warning">OFF · Safety setting</span>
               </div>
             </div>
           </>
@@ -759,10 +545,10 @@ function MarketCard({ name, pair, status }: {
       <p>{name}</p>
       <div className="market-note">
         <LockKeyhole size={15} />
-        Complete-cycle verification required.
+        Awaiting verified trading routes.
       </div>
       <div className="market-foot">
-        <span>Market status</span>
+        <span>Trading</span>
         <b>Disabled</b>
       </div>
     </article>
