@@ -13,29 +13,55 @@ import {
   X,
   LogIn,
   LogOut,
-  UserPlus
+  UserPlus,
+  AlertTriangle
 } from "lucide-react";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const SESSION_KEY = "nbd_exchange_session";
 
-type Verdict = "WAITING" | "BELOW TARGET" | "10–20% NET PROFIT" | "ABOVE TARGET";
+// Trading assumptions. These are used for the strategy;
+// fee calculations are not exposed as public dashboard figures.
+const SOLANA_FEE_PERCENT = 2;
+const ROBINHOOD_FEE_PERCENT = 4;
+const MINIMUM_NET_TARGET = 10;
+const MAXIMUM_NET_TARGET = 20;
+
+type Verdict =
+  | "WAITING"
+  | "BELOW TARGET"
+  | "10–20% NET PROFIT"
+  | "ABOVE TARGET";
+
+type MarketDataState = {
+  solana: any;
+  robinhood: any;
+  checkedAt: string;
+};
+
+function unwrap(data: any) {
+  return data?.result ?? data?.data ?? data;
+}
 
 export default function Home() {
   const [active, setActive] = useState("Overview");
   const [menuOpen, setMenuOpen] = useState(false);
+
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+
   const [signedIn, setSignedIn] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState("");
   const [authMessage, setAuthMessage] = useState("");
+
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState("");
-  const [marketData, setMarketData] = useState<any>(null);
+  const [marketData, setMarketData] =
+    useState<MarketDataState | null>(null);
 
   useEffect(() => {
     try {
@@ -53,7 +79,7 @@ export default function Home() {
     setAuthMessage("");
 
     if (!SUPABASE_URL || !SUPABASE_KEY) {
-      setAuthError("Account access is unavailable.");
+      setAuthError("Account access is unavailable. Check Supabase configuration.");
       return;
     }
 
@@ -62,6 +88,7 @@ export default function Home() {
         setAuthError("Password must contain at least 8 characters.");
         return;
       }
+
       if (password !== confirmPassword) {
         setAuthError("Passwords do not match.");
         return;
@@ -71,9 +98,10 @@ export default function Home() {
     setAuthLoading(true);
 
     try {
-      const endpoint = mode === "signup"
-        ? `${SUPABASE_URL}/auth/v1/signup`
-        : `${SUPABASE_URL}/auth/v1/token?grant_type=password`;
+      const endpoint =
+        mode === "signup"
+          ? `${SUPABASE_URL}/auth/v1/signup`
+          : `${SUPABASE_URL}/auth/v1/token?grant_type=password`;
 
       const response = await fetch(endpoint, {
         method: "POST",
@@ -81,15 +109,21 @@ export default function Home() {
           "Content-Type": "application/json",
           apikey: SUPABASE_KEY
         },
-        body: JSON.stringify({ email: email.trim(), password })
+        body: JSON.stringify({
+          email: email.trim(),
+          password
+        })
       });
 
       const data = await response.json();
 
       if (!response.ok) {
         throw new Error(
-          data.msg || data.message || data.error_description ||
-          data.error || "Account request failed."
+          data.msg ||
+          data.message ||
+          data.error_description ||
+          data.error ||
+          "Account request failed."
         );
       }
 
@@ -105,17 +139,22 @@ export default function Home() {
         throw new Error("Verify your email, then sign in.");
       }
 
-      localStorage.setItem(SESSION_KEY, JSON.stringify({
-        access_token: data.access_token,
-        email: data.user?.email || email.trim()
-      }));
+      localStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({
+          access_token: data.access_token,
+          email: data.user?.email || email.trim()
+        })
+      );
 
       setSignedIn(true);
       setPassword("");
       setConfirmPassword("");
       setAuthMessage("Account connected successfully.");
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : "Sign-in failed.");
+      setAuthError(
+        error instanceof Error ? error.message : "Sign-in failed."
+      );
     } finally {
       setAuthLoading(false);
     }
@@ -130,6 +169,11 @@ export default function Home() {
   }
 
   async function refreshMarketFeed() {
+    if (!SUPABASE_URL || !SUPABASE_KEY) {
+      setMarketError("Supabase configuration is missing.");
+      return;
+    }
+
     setMarketLoading(true);
     setMarketError("");
 
@@ -141,68 +185,166 @@ export default function Home() {
         throw new Error("Please sign in first.");
       }
 
-      const response = await fetch(
-        `${SUPABASE_URL}/functions/v1/nbd-arbitrage-market-feed`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            apikey: SUPABASE_KEY!,
-            Authorization: `Bearer ${session.access_token}`
-          },
-          body: JSON.stringify({})
-        }
-      );
+      // Both independent markets are checked.
+      // Neither market is treated as the other token.
+      const [solanaResponse, robinhoodResponse] = await Promise.all([
+        fetch(
+          `${SUPABASE_URL}/functions/v1/nbd-arbitrage-market-feed`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: SUPABASE_KEY,
+              Authorization: `Bearer ${session.access_token}`
+            },
+            body: JSON.stringify({
+              solana_fee_percent: SOLANA_FEE_PERCENT,
+              robinhood_fee_percent: ROBINHOOD_FEE_PERCENT
+            }),
+            cache: "no-store"
+          }
+        ),
 
-      const data = await response.json();
+        fetch(
+          `${SUPABASE_URL}/functions/v1/robinhood-pons-token-check`,
+          {
+            method: "GET",
+            headers: {
+              apikey: SUPABASE_KEY
+            },
+            cache: "no-store"
+          }
+        )
+      ]);
 
-      if (!response.ok) {
-        throw new Error(data.error || data.message || "Market refresh failed.");
+      const [solanaData, robinhoodData] = await Promise.all([
+        solanaResponse.json(),
+        robinhoodResponse.json()
+      ]);
+
+      if (!solanaResponse.ok) {
+        throw new Error(
+          solanaData.error ||
+          solanaData.message ||
+          "Solana market feed failed."
+        );
       }
 
-      setMarketData(data);
+      if (!robinhoodResponse.ok || robinhoodData.ok !== true) {
+        throw new Error(
+          robinhoodData.error ||
+          "Robinhood market diagnostic failed."
+        );
+      }
+
+      setMarketData({
+        solana: unwrap(solanaData),
+        robinhood: unwrap(robinhoodData),
+        checkedAt: new Date().toISOString()
+      });
     } catch (error) {
-      setMarketError(error instanceof Error ? error.message : "Unable to refresh.");
+      setMarketError(
+        error instanceof Error
+          ? error.message
+          : "Unable to refresh market data."
+      );
     } finally {
       setMarketLoading(false);
     }
   }
 
-  const feed = marketData?.result ?? marketData;
+  const solana = marketData?.solana ?? null;
+  const robinhood = marketData?.robinhood ?? null;
 
+  const robinhoodMonitor =
+    robinhood?.robinhood_route_monitor ?? null;
+
+  const robinhoodQuotes =
+    robinhood?.robinhood_curve_quotes ?? null;
+
+  const robinhoodMetrics =
+    robinhood?.curve_metrics ?? null;
+
+  const solanaFeedReceived =
+    solana?.ok === true;
+
+  const robinhoodFeedReceived =
+    robinhood?.ok === true;
+
+  const solanaRouteVerified =
+    solana?.solana_route_verified === true;
+
+  const robinhoodRouteVerified =
+    robinhood?.robinhood_route_verified === true ||
+    robinhoodMonitor?.executable_route_verified === true;
+
+  const settlementVerified =
+    solana?.settlement_verified === true;
+
+  // A feed response is not proof of an executable trade.
+  // Require an explicit server-verified complete cycle.
   const completeCycleVerified =
-    feed?.complete_cycle_verified === true &&
-    feed?.solana_route_verified === true &&
-    feed?.robinhood_route_verified === true &&
-    feed?.settlement_verified === true &&
-    typeof feed?.complete_cycle_net_return_pct === "number" &&
-    Number.isFinite(feed.complete_cycle_net_return_pct);
+    solana?.complete_cycle_verified === true &&
+    solanaRouteVerified &&
+    robinhoodRouteVerified &&
+    settlementVerified &&
+    typeof solana.complete_cycle_net_return_pct === "number" &&
+    Number.isFinite(solana.complete_cycle_net_return_pct);
 
   const netReturn = completeCycleVerified
-    ? feed.complete_cycle_net_return_pct
+    ? solana.complete_cycle_net_return_pct
     : null;
 
   const verdict: Verdict = !completeCycleVerified
     ? "WAITING"
-    : netReturn! < 10
+    : netReturn! < MINIMUM_NET_TARGET
       ? "BELOW TARGET"
-      : netReturn! <= 20
+      : netReturn! <= MAXIMUM_NET_TARGET
         ? "10–20% NET PROFIT"
         : "ABOVE TARGET";
 
   const verdictColor: Record<Verdict, string> = {
-    "WAITING": "#e5bd70",
+    WAITING: "#e5bd70",
     "BELOW TARGET": "#ff8585",
     "10–20% NET PROFIT": "#36c98f",
     "ABOVE TARGET": "#e5bd70"
   };
 
   const verdictDescription: Record<Verdict, string> = {
-    "WAITING": "No verified complete arbitrage opportunity yet.",
-    "BELOW TARGET": "The verified opportunity is below the target.",
-    "10–20% NET PROFIT": "The verified opportunity meets the net profit target.",
-    "ABOVE TARGET": "Opportunity requires manual review."
+    WAITING:
+      "No verified complete arbitrage cycle is available. Do not trade on an estimated spread.",
+    "BELOW TARGET":
+      "The verified complete-cycle return is below the minimum target.",
+    "10–20% NET PROFIT":
+      "The verified complete-cycle return meets the target.",
+    "ABOVE TARGET":
+      "The opportunity exceeds the target and requires manual review."
   };
+
+  const robinhoodLiquidityBlocked =
+    robinhoodQuotes?.status ===
+    "not_executable_real_usdg_reserve_too_low";
+
+  const robinhoodStatus =
+    !robinhoodFeedReceived
+      ? "NOT CHECKED"
+      : robinhoodLiquidityBlocked
+        ? "LIQUIDITY BLOCKED"
+        : robinhoodMonitor?.executable_route_verified
+          ? "ROUTE VERIFIED"
+          : robinhoodMonitor?.status || "WAITING";
+
+  const robinhoodReason =
+    robinhoodQuotes?.reason ||
+    robinhoodMonitor?.reason ||
+    "Waiting for verified real liquidity and an executable two-way route.";
+
+  const solanaStatus =
+    !solanaFeedReceived
+      ? "NOT CHECKED"
+      : solanaRouteVerified
+        ? "ROUTE VERIFIED"
+        : "FEED RECEIVED";
 
   const nav = ["Overview", "Markets", "Trade", "Automation"];
 
@@ -215,7 +357,11 @@ export default function Home() {
             <b>NBD</b>
             <span>ARBITRAGE EXCHANGE</span>
           </div>
-          <button className="close-menu" onClick={() => setMenuOpen(false)}>
+          <button
+            className="close-menu"
+            onClick={() => setMenuOpen(false)}
+            aria-label="Close menu"
+          >
             <X size={18} />
           </button>
         </div>
@@ -225,16 +371,20 @@ export default function Home() {
         {nav.map(item => (
           <button
             key={item}
-            className={active === item ? "nav-item selected" : "nav-item"}
+            className={
+              active === item
+                ? "nav-item selected"
+                : "nav-item"
+            }
             onClick={() => {
               setActive(item);
               setMenuOpen(false);
             }}
           >
             {item === "Overview" ? <Activity size={17} /> :
-             item === "Markets" ? <ArrowLeftRight size={17} /> :
-             item === "Trade" ? <ArrowDownUp size={17} /> :
-             <RefreshCw size={17} />}
+              item === "Markets" ? <ArrowLeftRight size={17} /> :
+                item === "Trade" ? <ArrowDownUp size={17} /> :
+                  <RefreshCw size={17} />}
             {item}
           </button>
         ))}
@@ -252,7 +402,11 @@ export default function Home() {
 
       <section className="main">
         <header className="topbar">
-          <button className="menu-btn" onClick={() => setMenuOpen(true)}>
+          <button
+            className="menu-btn"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Open menu"
+          >
             <Menu size={20} />
           </button>
 
@@ -279,13 +433,16 @@ export default function Home() {
           <>
             <section className="welcome">
               <div>
-                <span className="eyebrow blue">CROSS-CHAIN ARBITRAGE</span>
+                <span className="eyebrow blue">
+                  CROSS-CHAIN ARBITRAGE
+                </span>
                 <h2>
                   Find the spread.<br />
                   <em>Check the risk.</em>
                 </h2>
                 <p>
-                  Monitor NBD markets across Solana and Robinhood Chain.
+                  Monitor the independent NBD and NBB markets
+                  across Solana and Robinhood Chain.
                 </p>
               </div>
               <div className="welcome-icon">
@@ -302,11 +459,19 @@ export default function Home() {
               ) : (
                 <div className="auth-panel">
                   <span className="eyebrow blue">ACCOUNT ACCESS</span>
-                  <h3>{mode === "signin" ? "Sign in to NBD Exchange" : "Create your account"}</h3>
+                  <h3>
+                    {mode === "signin"
+                      ? "Sign in to NBD Exchange"
+                      : "Create your account"}
+                  </h3>
 
                   <div className="auth-tabs">
                     <button
-                      className={mode === "signin" ? "primary-btn" : "wallet-btn"}
+                      className={
+                        mode === "signin"
+                          ? "primary-btn"
+                          : "wallet-btn"
+                      }
                       onClick={() => {
                         setMode("signin");
                         setAuthError("");
@@ -315,8 +480,13 @@ export default function Home() {
                     >
                       <LogIn size={16} /> Sign in
                     </button>
+
                     <button
-                      className={mode === "signup" ? "primary-btn" : "wallet-btn"}
+                      className={
+                        mode === "signup"
+                          ? "primary-btn"
+                          : "wallet-btn"
+                      }
                       onClick={() => {
                         setMode("signup");
                         setAuthError("");
@@ -339,12 +509,23 @@ export default function Home() {
                       style={inputStyle}
                     />
 
-                    <label style={{ ...labelStyle, marginTop: 14 }}>Password</label>
+                    <label
+                      style={{
+                        ...labelStyle,
+                        marginTop: 14
+                      }}
+                    >
+                      Password
+                    </label>
                     <input
                       type="password"
                       required
                       minLength={8}
-                      autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                      autoComplete={
+                        mode === "signup"
+                          ? "new-password"
+                          : "current-password"
+                      }
                       value={password}
                       onChange={e => setPassword(e.target.value)}
                       placeholder="Enter your password"
@@ -353,30 +534,55 @@ export default function Home() {
 
                     {mode === "signup" && (
                       <>
-                        <label style={{ ...labelStyle, marginTop: 14 }}>Confirm password</label>
+                        <label
+                          style={{
+                            ...labelStyle,
+                            marginTop: 14
+                          }}
+                        >
+                          Confirm password
+                        </label>
                         <input
                           type="password"
                           required
                           minLength={8}
                           value={confirmPassword}
-                          onChange={e => setConfirmPassword(e.target.value)}
-                          placeholder="Confirm password"
+                          onChange={e =>
+                            setConfirmPassword(e.target.value)
+                          }
+                          placeholder="Confirm your password"
                           style={inputStyle}
                         />
                       </>
                     )}
 
-                    {authError && <p role="alert" style={{ color: "#ff7777" }}>{authError}</p>}
-                    {authMessage && <p role="status" style={{ color: "#36c98f" }}>{authMessage}</p>}
+                    {authError && (
+                      <p role="alert" style={{ color: "#ff7777" }}>
+                        {authError}
+                      </p>
+                    )}
+
+                    {authMessage && (
+                      <p role="status" style={{ color: "#36c98f" }}>
+                        {authMessage}
+                      </p>
+                    )}
 
                     <button
                       className="primary-btn"
                       type="submit"
                       disabled={authLoading}
-                      style={{ marginTop: 18, width: "100%", justifyContent: "center" }}
+                      style={{
+                        marginTop: 18,
+                        width: "100%",
+                        justifyContent: "center"
+                      }}
                     >
-                      {authLoading ? "Please wait..." :
-                        mode === "signup" ? "Create account" : "Sign in"}
+                      {authLoading
+                        ? "Please wait..."
+                        : mode === "signup"
+                          ? "Create account"
+                          : "Sign in"}
                     </button>
                   </form>
                 </div>
@@ -384,19 +590,34 @@ export default function Home() {
             </section>
 
             <section className="content-card">
-              <span className="eyebrow blue">ARBITRAGE SIGNAL</span>
+              <span className="eyebrow blue">
+                ARBITRAGE SIGNAL
+              </span>
               <h3>Complete-cycle result</h3>
 
-              <div className="signal-box" style={{ borderColor: verdictColor[verdict] }}>
-                <div style={{ color: verdictColor[verdict] }} className="signal-value">
+              <div
+                className="signal-box"
+                style={{ borderColor: verdictColor[verdict] }}
+              >
+                <div
+                  style={{ color: verdictColor[verdict] }}
+                  className="signal-value"
+                >
                   {verdict}
                 </div>
                 <p>{verdictDescription[verdict]}</p>
+                {completeCycleVerified && (
+                  <strong>
+                    Verified net return: {netReturn!.toFixed(2)}%
+                  </strong>
+                )}
               </div>
 
               <div className="refresh-row">
                 <span>
-                  {signedIn ? "Check the latest market data." : "Sign in to refresh market data."}
+                  {signedIn
+                    ? "Check both markets and their diagnostics."
+                    : "Sign in to refresh market data."}
                 </span>
                 <button
                   className="primary-btn"
@@ -404,11 +625,30 @@ export default function Home() {
                   disabled={!signedIn || marketLoading}
                 >
                   <RefreshCw size={16} />
-                  {marketLoading ? "Checking..." : "Refresh signal"}
+                  {marketLoading ? "Checking..." : "Refresh markets"}
                 </button>
               </div>
 
-              {marketError && <p role="alert" className="error-text">{marketError}</p>}
+              {marketError && (
+                <p role="alert" className="error-text">
+                  {marketError}
+                </p>
+              )}
+
+              <MarketDiagnostics
+                solanaReceived={solanaFeedReceived}
+                solanaStatus={solanaStatus}
+                solanaRouteVerified={solanaRouteVerified}
+                robinhoodReceived={robinhoodFeedReceived}
+                robinhoodStatus={robinhoodStatus}
+                robinhoodRouteVerified={robinhoodRouteVerified}
+                robinhoodLiquidityBlocked={robinhoodLiquidityBlocked}
+                robinhoodReason={robinhoodReason}
+                realReserve={
+                  robinhoodMetrics?.real_quote_reserve?.formatted
+                }
+                checkedAt={marketData?.checkedAt}
+              />
             </section>
 
             <h2 className="section-heading">Connected markets</h2>
@@ -416,25 +656,38 @@ export default function Home() {
               <MarketCard
                 name="Solana"
                 pair="NBD / USDC"
-                status="Monitoring"
+                status={solanaStatus}
+                verified={solanaRouteVerified}
               />
               <MarketCard
                 name="Robinhood Chain"
                 pair="NBB / USDG"
-                status="Monitoring"
+                status={robinhoodStatus}
+                verified={robinhoodRouteVerified}
               />
             </div>
 
             <div className="stats-grid">
-              <Stat label="Markets monitored" value="2" sub="Solana and Robinhood Chain" />
-              <Stat label="Net profit target" value="10–20%" sub="After all costs" />
+              <Stat
+                label="Markets monitored"
+                value="2"
+                sub="Two independent tokens and markets"
+              />
+              <Stat
+                label="Net profit target"
+                value="10–20%"
+                sub="After transaction costs"
+              />
             </div>
 
             <div className="notice">
               <ShieldCheck size={20} />
               <div>
                 <b>Trading protection is active</b>
-                <p>Live orders and automated execution remain disabled.</p>
+                <p>
+                  Live orders, wallet signing and automated execution
+                  remain disabled.
+                </p>
               </div>
             </div>
           </>
@@ -444,21 +697,60 @@ export default function Home() {
           <>
             <div className="page-intro">
               <h2>Connected markets</h2>
-              <p>Monitor both NBD trading pairs.</p>
+              <p>
+                Compare the separate NBD/USDC and NBB/USDG markets.
+              </p>
             </div>
+
             <div className="market-grid">
-              <MarketCard name="Solana" pair="NBD / USDC" status="Monitoring" />
-              <MarketCard name="Robinhood Chain" pair="NBB / USDG" status="Monitoring" />
+              <MarketCard
+                name="Solana"
+                pair="NBD / USDC"
+                status={solanaStatus}
+                verified={solanaRouteVerified}
+              />
+              <MarketCard
+                name="Robinhood Chain"
+                pair="NBB / USDG"
+                status={robinhoodStatus}
+                verified={robinhoodRouteVerified}
+              />
             </div>
-            <button
-              className="primary-btn"
-              onClick={refreshMarketFeed}
-              disabled={!signedIn || marketLoading}
-            >
-              <RefreshCw size={16} />
-              {marketLoading ? "Checking..." : "Refresh market data"}
-            </button>
-            {marketError && <p className="error-text">{marketError}</p>}
+
+            <section className="content-card">
+              <span className="eyebrow blue">MARKET DIAGNOSTICS</span>
+              <h3>Independent route verification</h3>
+
+              <button
+                className="primary-btn"
+                onClick={refreshMarketFeed}
+                disabled={!signedIn || marketLoading}
+              >
+                <RefreshCw size={16} />
+                {marketLoading ? "Checking..." : "Refresh both markets"}
+              </button>
+
+              {marketError && (
+                <p role="alert" className="error-text">
+                  {marketError}
+                </p>
+              )}
+
+              <MarketDiagnostics
+                solanaReceived={solanaFeedReceived}
+                solanaStatus={solanaStatus}
+                solanaRouteVerified={solanaRouteVerified}
+                robinhoodReceived={robinhoodFeedReceived}
+                robinhoodStatus={robinhoodStatus}
+                robinhoodRouteVerified={robinhoodRouteVerified}
+                robinhoodLiquidityBlocked={robinhoodLiquidityBlocked}
+                robinhoodReason={robinhoodReason}
+                realReserve={
+                  robinhoodMetrics?.real_quote_reserve?.formatted
+                }
+                checkedAt={marketData?.checkedAt}
+              />
+            </section>
           </>
         )}
 
@@ -466,15 +758,31 @@ export default function Home() {
           <>
             <div className="page-intro">
               <h2>Arbitrage signal</h2>
-              <p>Only verified complete-cycle opportunities qualify.</p>
+              <p>
+                Buy the cheaper asset and sell the more expensive asset
+                only when both directions and settlement are verified.
+              </p>
             </div>
+
             <section className="content-card">
-              <div className="signal-box" style={{ borderColor: verdictColor[verdict] }}>
-                <div style={{ color: verdictColor[verdict] }} className="signal-value">
+              <div
+                className="signal-box"
+                style={{ borderColor: verdictColor[verdict] }}
+              >
+                <div
+                  style={{ color: verdictColor[verdict] }}
+                  className="signal-value"
+                >
                   {verdict}
                 </div>
                 <p>{verdictDescription[verdict]}</p>
+                {completeCycleVerified && (
+                  <strong>
+                    Verified net return: {netReturn!.toFixed(2)}%
+                  </strong>
+                )}
               </div>
+
               <button
                 className="primary-btn"
                 onClick={refreshMarketFeed}
@@ -483,7 +791,18 @@ export default function Home() {
                 <RefreshCw size={16} />
                 {marketLoading ? "Checking..." : "Refresh signal"}
               </button>
-              <p className="muted-text">Live trading is disabled. No orders are placed.</p>
+
+              {marketError && (
+                <p role="alert" className="error-text">
+                  {marketError}
+                </p>
+              )}
+
+              <p className="muted-text">
+                The two tokens are separate assets. No bridge,
+                automatic conversion or same-token assumption is made.
+                Live trading is disabled. No orders are placed.
+              </p>
             </section>
           </>
         )}
@@ -494,14 +813,20 @@ export default function Home() {
               <h2>Automation controls</h2>
               <p>Automated execution is disabled.</p>
             </div>
+
             <div className="automation-card">
               <div className="automation-icon">
                 <LockKeyhole size={26} />
               </div>
               <div>
                 <h3>Automated trading is disabled</h3>
-                <p>Bot execution, wallet permissions and live order routing remain off.</p>
-                <span className="pill warning">OFF · Safety setting</span>
+                <p>
+                  Bot execution, wallet permissions, approvals
+                  and live order routing remain off.
+                </p>
+                <span className="pill warning">
+                  OFF · Safety setting
+                </span>
               </div>
             </div>
           </>
@@ -516,7 +841,157 @@ export default function Home() {
   );
 }
 
-function Stat({ label, value, sub }: {
+function MarketDiagnostics({
+  solanaReceived,
+  solanaStatus,
+  solanaRouteVerified,
+  robinhoodReceived,
+  robinhoodStatus,
+  robinhoodRouteVerified,
+  robinhoodLiquidityBlocked,
+  robinhoodReason,
+  realReserve,
+  checkedAt
+}: {
+  solanaReceived: boolean;
+  solanaStatus: string;
+  solanaRouteVerified: boolean;
+  robinhoodReceived: boolean;
+  robinhoodStatus: string;
+  robinhoodRouteVerified: boolean;
+  robinhoodLiquidityBlocked: boolean;
+  robinhoodReason: string;
+  realReserve?: string;
+  checkedAt?: string;
+}) {
+  return (
+    <div style={{
+      marginTop: 22,
+      borderTop: "1px solid #26384d",
+      paddingTop: 16
+    }}>
+      <span className="eyebrow blue">
+        LIVE MARKET DIAGNOSTICS
+      </span>
+
+      <DiagnosticRow
+        title="Solana · NBD / USDC"
+        status={solanaStatus}
+        received={solanaReceived}
+        verified={solanaRouteVerified}
+        description={
+          solanaRouteVerified
+            ? "Solana route explicitly verified by the market feed."
+            : solanaReceived
+              ? "Feed received. Executable route is not yet confirmed."
+              : "No successful Solana market check yet."
+        }
+      />
+
+      <DiagnosticRow
+        title="Robinhood · NBB / USDG"
+        status={robinhoodStatus}
+        received={robinhoodReceived}
+        verified={robinhoodRouteVerified}
+        description={
+          robinhoodLiquidityBlocked
+            ? "Real USDG reserve is insufficient. Virtual reserves cannot be used as executable liquidity."
+            : robinhoodReason
+        }
+      />
+
+      {realReserve !== undefined && (
+        <p className="muted-text" style={{ marginTop: 8 }}>
+          Robinhood real USDG reserve: {realReserve}
+        </p>
+      )}
+
+      <div
+        className="signal-box"
+        style={{
+          borderColor:
+            solanaRouteVerified && robinhoodRouteVerified
+              ? "#36c98f"
+              : "#e5bd70",
+          marginTop: 14
+        }}
+      >
+        <div
+          className="signal-value"
+          style={{
+            color:
+              solanaRouteVerified && robinhoodRouteVerified
+                ? "#36c98f"
+                : "#e5bd70"
+          }}
+        >
+          {solanaRouteVerified && robinhoodRouteVerified
+            ? "ROUTES VERIFIED"
+            : "WAITING"}
+        </div>
+        <p>
+          {solanaRouteVerified && robinhoodRouteVerified
+            ? "Both individual routes report verification. Complete-cycle settlement must still be verified before a profit signal."
+            : "No arbitrage signal until both markets have executable routes and verified settlement."}
+        </p>
+      </div>
+
+      {checkedAt && (
+        <small className="muted-text" style={{ display: "block", marginTop: 12 }}>
+          Last check: {new Date(checkedAt).toLocaleString()}
+        </small>
+      )}
+    </div>
+  );
+}
+
+function DiagnosticRow({
+  title,
+  status,
+  received,
+  verified,
+  description
+}: {
+  title: string;
+  status: string;
+  received: boolean;
+  verified: boolean;
+  description: string;
+}) {
+  return (
+    <div style={{
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "flex-start",
+      gap: 12,
+      padding: "14px 0",
+      borderBottom: "1px solid #26384d"
+    }}>
+      <div style={{ minWidth: 0 }}>
+        <b>{title}</b>
+        <p className="muted-text" style={{ marginTop: 5 }}>
+          {description}
+        </p>
+      </div>
+      <span
+        className="pill"
+        style={{
+          flexShrink: 0,
+          color: verified ? "#36c98f" : "#e5bd70",
+          borderColor: verified ? "#36c98f" : "#e5bd70"
+        }}
+      >
+        {verified ? "Verified" : received ? status : "Not checked"}
+      </span>
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  sub
+}: {
   label: string;
   value: string;
   sub: string;
@@ -530,23 +1005,46 @@ function Stat({ label, value, sub }: {
   );
 }
 
-function MarketCard({ name, pair, status }: {
+function MarketCard({
+  name,
+  pair,
+  status,
+  verified
+}: {
   name: string;
   pair: string;
   status: string;
+  verified: boolean;
 }) {
   return (
     <article className="market-card">
       <div className="market-top">
-        <div className="coin-icon">{name === "Solana" ? "S" : "R"}</div>
-        <span className="pill warning">{status}</span>
+        <div className="coin-icon">
+          {name === "Solana" ? "S" : "R"}
+        </div>
+        <span
+          className="pill"
+          style={{
+            color: verified ? "#36c98f" : "#e5bd70",
+            borderColor: verified ? "#36c98f" : "#e5bd70"
+          }}
+        >
+          {status}
+        </span>
       </div>
+
       <h3>{pair}</h3>
       <p>{name}</p>
+
       <div className="market-note">
-        <LockKeyhole size={15} />
-        Awaiting verified trading routes.
+        {verified
+          ? <ShieldCheck size={15} />
+          : <AlertTriangle size={15} />}
+        {verified
+          ? "Route verification reported."
+          : "Awaiting executable route verification."}
       </div>
+
       <div className="market-foot">
         <span>Trading</span>
         <b>Disabled</b>
