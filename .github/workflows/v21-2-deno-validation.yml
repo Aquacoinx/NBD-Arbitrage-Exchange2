@@ -1,0 +1,59 @@
+name: v21.2 Deno and Node validation
+
+on:
+  push:
+    branches:
+      - audit/v21.2-preservation-candidate
+    paths:
+      - ".github/workflows/v21-2-deno-validation.yml"
+      - "candidate/v21.2-pons-fail-closed/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v21-2-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Type-check and run acceptance suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: candidate/v21.2-pons-fail-closed
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Verify package checksums
+        run: sha256sum -c SHA256SUMS
+
+      - name: Strict Deno type-check
+        run: deno check --no-config --no-lock index.ts audit-core.ts fee-contract.ts
+
+      - name: Run Node acceptance suites
+        run: |
+          node --experimental-strip-types audit-core.node.test.mjs
+          node --experimental-strip-types audit-v21.test.mjs
+          node --experimental-strip-types fee-contract.test.mjs
+          node --experimental-strip-types static-safety.test.mjs
+          node --experimental-strip-types pons-platform-fee-fail-closed.test.mjs
+
+      - name: Run Deno acceptance suites
+        run: |
+          deno run --no-config --no-lock --allow-read audit-core.node.test.mjs
+          deno run --no-config --no-lock --allow-read audit-v21.test.mjs
+          deno run --no-config --no-lock --allow-read fee-contract.test.mjs
+          deno run --no-config --no-lock --allow-read static-safety.test.mjs
+          deno run --no-config --no-lock --allow-read pons-platform-fee-fail-closed.test.mjs
