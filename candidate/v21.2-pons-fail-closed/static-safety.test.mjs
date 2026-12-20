@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
+assert.equal(source.includes('/functions/v1/pons-v2-fee-verification-pipeline'), false, 'unsafe Pons v66 endpoint must not be called');
+assert.equal(source.includes('ponsChecks'), false, 'no live Pons verification map');
+assert.equal(/method\s*:\s*["'](?:POST|PATCH|PUT|DELETE)["']/i.test(source), false, 'audit must not issue mutating HTTP methods');
+assert.equal(source.includes('Deno.serve'), true, 'Edge Function entrypoint retained');
+assert.equal((source.match(/fetch\(/g) ?? []).length, 2, 'only two outbound fetch sites are present');
+assert.equal((source.match(/method:"GET"/g) ?? []).length, 2, 'both outbound fetch sites are explicit GET');
+for (const flag of ['trading_enabled:false','signing_enabled:false','broadcasting_enabled:false','swaps_enabled:false','transfers_enabled:false','payouts_enabled:false','pnl_eligible:false','profitability_eligible:false']) assert.equal(source.includes(flag), true, `${flag} stays false`);
+console.log('PASS: 14 static read-only safety assertions.');
