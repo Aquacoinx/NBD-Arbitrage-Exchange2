@@ -41,13 +41,19 @@ The current CI workflow runs:
 
 A successful isolated PostgreSQL run is not a substitute for a full production schema clone or a production migration rehearsal.
 
+## Safety-control verification (production source read only)
+
+- The active v20 audit source is GET-only and returns `read_only: true` with `trading_enabled`, `approvals_enabled`, `signing_enabled`, `broadcasting_enabled`, `transfers_enabled`, `payouts_enabled`, and `funds_moved` all explicitly false.
+- The v20 audit response does not expose a `swaps_enabled` field. This is a reporting gap; it is not represented as a verified false setting. The audit handler itself rejects non-GET requests, so this function cannot execute swaps.
+- The active v14 receipt reader is an evidence reader/writer only: GET reads receipts; POST records/finalizes fee evidence through the controlled evidence RPC contract. It does not contain a swap/execution route. Its returned receipt evidence marks `execution_enabled`, `signing_enabled`, `broadcasting_enabled`, and `funds_moved` false.
+- Neither source exposes a global `swaps_enabled` control. Therefore this review verifies that these two functions cannot initiate swaps, but does not claim a project-wide swap switch was inspected.
+- A read-only production catalog query returned no candidate RPC functions. No production migration was applied.
+
 ## Rollback plan (not executed)
 
-1. Keep deployed v20 active unless a separately approved integration is completed.
-2. If the v20 audit source patch is later deployed and must be reverted, restore the exact original v20 source identified by SHA-256 above, then verify the function is ACTIVE and its read-only controls remain false.
-3. If the reader patch is later deployed and must be reverted, restore the exact deployed reader v14 source identified by SHA-256 above. Its legacy direct fee-table writes remain blocked by the existing `service_role` ACL, so POST fee recording will fail closed until a reviewed writer is restored.
-4. Do not delete fee evidence during rollback. Keep the RPC functions and uniqueness indexes until all callers are confirmed reverted. Only remove the RPC functions/indexes in a separate reviewed rollback migration after confirming there are no dependent callers and no evidence rows whose uniqueness relies on those indexes.
-5. Do not enable signing, broadcasting, swaps, transfers, approvals, payouts, or funds movement during validation or rollback.
+See [`ROLLBACK.md`](./ROLLBACK.md) for the exact-source restore procedure, verified production baseline hashes, stop conditions, and database safeguards. No speculative DROP migration is included: the candidate RPCs are not deployed, and the prior idempotency-index definition must not be guessed.
+
+The rollback policy preserves all fee-evidence rows and keeps any future RPC/index objects until all callers are confirmed reverted. No signing, broadcasting, swaps, transfers, approvals, payouts, or funds movement may be enabled during validation or rollback.
 
 ## Release gate
 
