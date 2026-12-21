@@ -160,7 +160,7 @@ insert into arbitrage.cycle_leg_accounting(
   1, 'robinhood', 'NBB', '0x0000000000000000000000000000000000000001',
   '1111111111111111111111111111111111111111111111111111111111111111',
   '2222222222222222222222222222222222222222222222222222222222222222',
-  '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
 );
 
 -- Additional fixture row for the Solana case-sensitivity rejection test.
@@ -225,7 +225,7 @@ insert into arbitrage.relay_webhook_inbox(
  '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
  'request.status.updated','success',792703809,4663,
  '["2222222222222222222222222222222222222222222222222222222222222222"]',
- '["0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]',
+ '["0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"]',
  repeat('f',64),now(),1797850000000
 );
 
@@ -373,7 +373,7 @@ begin
     'leg_id', '22222222-2222-4222-8222-222222222222',
     'fee_category', 'relay_fee', 'fee_asset', 'USDC',
     'fee_amount', '0.25', 'fee_value_usd', '0.25',
-    'transaction_hash', '0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+    'transaction_hash', '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     'evidence_source', 'relay_requests_v3_authenticated_api',
     'evidence_reference', '{"relay_request_id":"test-cross-chain"}',
     'evidence_digest', repeat('d', 64), 'valuation_source', 'test-fixture',
