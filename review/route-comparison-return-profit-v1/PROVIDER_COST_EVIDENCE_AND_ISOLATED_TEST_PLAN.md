@@ -143,3 +143,16 @@ Both source files read RELAY_API_KEY from the Supabase secret store and call Rel
 A third function, nbd-relay-sequential-cycle-evaluator v5, does capture a partial Relay fee breakdown but, on successful cross-chain quotes, writes a quote snapshot through store_relay_quote_snapshot using the service role. It is not a strictly read-only diagnostic and must not be invoked for this task without a separate review/approval of that database write.
 
 The available connected Supabase controls in this session allow listing and reading function source, but do not expose a safe Edge Function invocation action. No live quote was invoked. The two quote-only functions are the best existing starting point, but their fixed amounts and incomplete fee evidence mean the actual all-in Relay cost remains unestablished. The next implementation should be a dedicated quote-only diagnostic that accepts controlled exact input amounts, calls both directions, captures the complete sanitized v3 response fields (including fee currency, all fee components, quoted/actual sponsorship, originGas, requestId, TTL/quote timing, input/output identities), and performs no database writes or transaction construction. It should be run only in an isolated test environment with the existing secret available; do not expose or copy the secret.
+
+
+## Dedicated matched-direction Relay probe implementation
+
+Added candidate function source at relay-matched-direction-cost-probe/index.ts. It accepts two caller-supplied positive raw exact-input amounts:
+- nbd_amount_raw for Solana NBD → Robinhood NBB.
+- nbb_amount_raw for Robinhood NBB → Solana NBD.
+
+The caller must select amounts representing the same independently verified USD notional using fresh independent NBD/USD and NBB/USD references. The probe deliberately does not assume equal token units or calculate a false parity. Both Relay v3 exact-input requests are issued concurrently and independently.
+
+The sanitized result captures request ID, HTTP status, input/output chain and token identities, raw input/output amounts, quote time/TTL if Relay supplies it, fee currency, swap/execution/platform/app/sponsored components, quoted and actual fee components, quoted and actual sponsorship allocations, origin gas and its currency/payer when supplied, rate and price impact. It does not return Relay steps or transaction payloads and contains no Supabase/database credential access or database write path. It never claims net profitability.
+
+Added a Deno contract test and extended the existing CI workflow to type-check the new probe and run its contract test. The workflow result has not yet been observed; no passing status is claimed. The probe has not been deployed or invoked, and no Relay credential was exposed. Next verify the candidate CI run, then only run this probe in a genuinely isolated no-cost environment with the existing Relay secret available. Production quote probes are not to be modified or invoked for this candidate test.
