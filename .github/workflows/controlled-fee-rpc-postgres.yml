@@ -44,6 +44,8 @@ jobs:
         run: deno check --node-modules-dir=auto review/controlled-rpc-reader-v15/index.ts
       - name: Type-check prepared v20 audit source
         run: deno check --node-modules-dir=auto review/controlled-rpc-reader-v15/round-cycle-realized-pnl-audit.v20.index.ts
+      - name: Run v20 audit compatibility regression tests
+        run: deno test review/controlled-rpc-reader-v15/round-cycle-realized-pnl-audit.compat.test.ts
       - name: Run reader runtime integration tests
         run: deno test --allow-env --allow-net review/controlled-rpc-reader-v15/reader.runtime.integration.test.ts
       - name: Prepare isolated PostgreSQL schema and RPCs
