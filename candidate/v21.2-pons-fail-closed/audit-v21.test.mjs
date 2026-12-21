@@ -74,5 +74,8 @@ const invalidValuationReference = JSON.stringify({...detail,valuation_at:'invali
 const invalidValuationRow = {...row,evidence_reference:invalidValuationReference,
   evidence_digest:await persistedEvidenceDigest(invalidValuationReference)};
 assert.equal((await dflowTransferFeeEvidence([invalidValuationRow],leg,applicability)).status,'INVALID_DFLOW_TRANSFER_FEE_EVIDENCE','invalid valuation timestamp must reject even with a matching digest');
+const changedValuationReference = JSON.stringify({...detail,valuation_at:'2026-12-19T00:00:00.000Z'});
+const changedValuationRow = {...row,evidence_reference:changedValuationReference};
+assert.equal((await dflowTransferFeeEvidence([changedValuationRow],leg,applicability)).status,'INVALID_DFLOW_TRANSFER_FEE_EVIDENCE','changing valuation_at without recomputing the persisted evidence digest must reject');
 assert.equal(((await dflowTransferFeeEvidence([{...row,evidence_digest:'e'.repeat(64)}],leg,applicability))).status,'INVALID_DFLOW_TRANSFER_FEE_EVIDENCE','fee digest substitution must reject');
-console.log('PASS: 26 v21 DFlow applicability, payload-digest binding and accounting assertions.');
+console.log('PASS: 27 v21 DFlow applicability, payload-digest binding and accounting assertions.');

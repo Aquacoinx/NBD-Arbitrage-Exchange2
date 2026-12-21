@@ -6,10 +6,10 @@
 
 - Function: `round-cycle-realized-pnl-audit`
 - Live source inspected: v20
-- Live source SHA-256: `98c9511c4ab8e2332be5ada1381487868c4006725f0efa96cc5c6831f1764ccc`
+- Live v20 Supabase ezbr_sha256 metadata: `98c9511c4ab8e2332be5ada1381487868c4006725f0efa96cc5c6831f1764ccc`
 - Live source length: 45,078 characters
-- Candidate source: `index.ts`, revision `21.2-no-live-pons-dflow-aware`
-- The v20 source remains deployed and can be re-fetched through the connected Supabase service. Before any future deployment, re-fetch it, verify the exact SHA above, and archive that complete source as the rollback artifact. This package intentionally does not claim that the complete v20 rollback source is bundled.
+- Candidate source: `index.ts`, revision `21.2-v20-reporting-merged`
+- The v20 source remains deployed and can be re-fetched through the connected Supabase service. Before any future deployment, re-fetch the live v20 source and compare its source-file SHA-256 against the preserved rollback source hash `7e3520f82a3d21fff6600d41f45d75b002b322885840e9e8514f3caf56f4788d`. The exact v20 source is preserved at `../../rollback/v20-dashboard-export/source/index.ts`, SHA-256 `7e3520f82a3d21fff6600d41f45d75b002b322885840e9e8514f3caf56f4788d`, and was compared character-for-character with the source retrieved from Supabase.
 
 ## v21.2 changes
 
@@ -53,9 +53,9 @@ Executed successfully in this package:
 - Node syntax checks for `index.ts`, `audit-core.ts` and `fee-contract.ts` using Node's TypeScript strip mode.
 - Strict TypeScript check of the complete Edge Function and pure modules using the local Deno declaration shim.
 - 18 existing audit-core regression assertions.
-- 23 DFlow audit-consumer assertions, including canonical evidence-digest recomputation and tamper rejection.
-- 18 DFlow shared fee-contract assertions.
-- 14 static read-only safety assertions, including no Pons v66 endpoint call, no mutating HTTP method, exactly two explicit GET fetch sites and all execution/P&L controls false.
+- 27 DFlow audit-consumer assertions, including canonical evidence-digest recomputation and tamper rejection.
+- 21 DFlow shared fee-contract assertions.
+- 43 static read-only safety assertions, including no Pons v66 endpoint call, no mutating HTTP method, exactly two explicit GET fetch sites and all execution/P&L controls false.
 
 These are local deterministic and static checks. They are **not** a Deno deployment test, live Supabase integration test, live provider payload test, or production writer test.
 
@@ -66,8 +66,8 @@ These are local deterministic and static checks. They are **not** a Deno deploym
 - DFlow fee applicability must be explicitly evidenced per transaction; absent rows are not accepted as proof of zero.
 - No deployed Jupiter/Pons provider-fee persistence writers have been identified. Those legs remain blocked until receipt-proven rows and independent fee semantics exist.
 - Pons v66 remains excluded because of its internal persistence side effects.
-- The complete v20 rollback source must be re-fetched and archived before any future deployment.
-- No Deno runtime or live Edge Function test was run.
+- The v20 rollback source is preserved and compared; re-fetch and re-verify the live v20 source before any future deployment.
+- Deno strict type-check passed; the Edge Function runtime, isolated PostgreSQL trigger runtime, and live Supabase integration tests remain outstanding.
 
 **Decision: do not deploy.** A complete evidence audit is not profitability approval and does not authorize execution.
 
@@ -97,8 +97,8 @@ These are local deterministic and static checks. They are **not** a Deno deploym
 - Other provider fee checks remain unchanged. This does not establish a Pons fee writer or prove any Pons fee amount.
 - The Pons v66 verifier remains excluded; do not invoke it for capture because its deployed source has database persistence side effects despite its read-only response label.
 - Added `pons-platform-fee-fail-closed.test.mjs` for static policy assertions.
-- Re-ran all four existing Node suites and the new focused Pons policy suite successfully: 76 assertions total (18 + 23 + 18 + 14 + 3).
-- Deno runtime and real Supabase gateway tests remain unrun. No migration or production deployment was performed.
+- Re-ran all four existing Node suites and the new focused Pons policy suite successfully: 112 assertions total (18 + 27 + 21 + 43 + 3).
+- Deno type-check and local test suites passed. Edge Function runtime and isolated PostgreSQL trigger integration tests remain outstanding. No migration or production deployment was performed.
 
 
 ## v20 reporting compatibility restored — v21.2 consolidated candidate
