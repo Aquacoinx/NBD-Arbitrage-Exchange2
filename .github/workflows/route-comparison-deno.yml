@@ -38,5 +38,5 @@ jobs:
             review/route-comparison-return-profit-v1/relay-matched-direction-cost-probe/index.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/index.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/evidence-adapter.test.ts \
-            review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts \\
+            review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/evaluator-mint-config.test.ts
