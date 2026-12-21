@@ -1,0 +1,31 @@
+--- a/index.ts
++++ b/index.ts
+@@ -177,1 +177,10 @@
+-        const expectedTransactionHashes = [...new Set([l.tx_hash,l.source_tx_hash,l.destination_tx_hash].filter(Boolean).map((h:any)=>String(h).toLowerCase()))];
++        const expectedTransactionHashes = [
++          { chain: String(l.from_chain ?? "").toLowerCase(), hash: l.tx_hash },
++          { chain: String(l.from_chain ?? "").toLowerCase(), hash: l.source_tx_hash },
++          { chain: String(l.to_chain ?? "").toLowerCase(), hash: l.destination_tx_hash }
++        ].filter((entry: any, index: number, all: any[]) =>
++          !!entry.hash && all.findIndex((candidate: any) =>
++            candidate.chain === entry.chain &&
++            sameChainHash(entry.chain, String(candidate.hash), String(entry.hash))
++          ) === index
++        );
+@@ -254,3 +263,13 @@
+-        const gasFeeHashes = new Set(verifiedNativeGasFees.map((f:any)=>String(f.transaction_hash).toLowerCase()));
+-        const nativeGasFeesComplete = expectedTransactionHashes.length>0 && expectedTransactionHashes.every((h:string)=>gasFeeHashes.has(h));
+-        const nativeGasCostUsd = nativeGasFeesComplete ? verifiedNativeGasFees.filter((f:any)=>expectedTransactionHashes.includes(String(f.transaction_hash).toLowerCase())).reduce((a:number,f:any)=>a+Number(f.fee_value_usd),0) : null;
++        const nativeGasFeesComplete = expectedTransactionHashes.length > 0 &&
++          expectedTransactionHashes.every((expected: any) =>
++            verifiedNativeGasFees.some((f: any) =>
++              sameChainHash(expected.chain, String(f.transaction_hash ?? ""), String(expected.hash))
++            )
++          );
++        const nativeGasCostUsd = nativeGasFeesComplete
++          ? verifiedNativeGasFees.filter((f: any) =>
++              expectedTransactionHashes.some((expected: any) =>
++                sameChainHash(expected.chain, String(f.transaction_hash ?? ""), String(expected.hash))
++              )
++            ).reduce((a: number, f: any) => a + Number(f.fee_value_usd), 0)
++          : null;
