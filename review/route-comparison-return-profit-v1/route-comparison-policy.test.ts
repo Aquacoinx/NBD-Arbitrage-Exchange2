@@ -1,4 +1,5 @@
-import { assertEquals, assertFalse, assertTrue } from "jsr:@std/assert@1";
+/// <reference lib="deno.ns" />
+import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
 import { assessInternal, assessRelay, calculateReturnReward, compareRoutes } from "./route-comparison-policy.ts";
 
 Deno.test("Relay included fees are not separately deducted; missing gas/sponsorship blocks route", () => {
@@ -10,7 +11,7 @@ Deno.test("Relay included fees are not separately deducted; missing gas/sponsors
     originGasCurrencyVerified: true, sponsorshipSemanticsVerified: false,
   }, 1);
   assertFalse(result.eligible);
-  assertTrue(result.blockers.includes("fee_sponsorship_semantics_unverified"));
+  assert(result.blockers.includes("fee_sponsorship_semantics_unverified"));
   assertEquals(result.separatelyPayableCostsUsd, 0.01);
 });
 
@@ -22,8 +23,8 @@ Deno.test("internal route rejects assumed fees and stale/non-independent prices"
     actualChargesVerified: false, actualChargePercent: null,
   });
   assertFalse(result.eligible);
-  assertTrue(result.blockers.includes("independent_fresh_market_references_missing"));
-  assertTrue(result.blockers.includes("actual_transfer_and_settlement_charges_unverified"));
+  assert(result.blockers.includes("independent_fresh_market_references_missing"));
+  assert(result.blockers.includes("actual_transfer_and_settlement_charges_unverified"));
 });
 
 Deno.test("return reward is added in NBD and requires independently verified positive net funding", () => {
@@ -34,7 +35,7 @@ Deno.test("return reward is added in NBD and requires independently verified pos
   });
   assertEquals(result.rewardNbd, 3_000);
   assertEquals(result.participantReturnNbd, 103_000);
-  assertTrue(result.funded);
+  assert(result.funded);
   assertEquals(result.systemNetAfterRewardUsd, 0.47);
 });
 
@@ -45,7 +46,7 @@ Deno.test("no projected quote surplus can fund the return reward", () => {
     realizedProfitIndependentlyVerified: false,
   });
   assertFalse(result.funded);
-  assertTrue(result.blockers.includes("verified_realized_profit_missing"));
+  assert(result.blockers.includes("verified_realized_profit_missing"));
 });
 
 Deno.test("route comparison selects the higher verified net value only when both routes qualify", () => {
