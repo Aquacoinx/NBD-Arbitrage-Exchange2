@@ -1,18 +1,19 @@
 # Controlled reader v15 replacement assessment
 
-**Decision: NOT READY FOR REPLACEMENT.** Production v14 remains active. This is a source and test assessment only; no reader deployment or replacement was performed.
+**Decision: NOT READY FOR REPLACEMENT.** Production v14 remains active. This is a source and isolated-test assessment only; no reader deployment or replacement was performed.
 
 ## 1. Exact deployed baseline and rollback
 
 - Live function: `transaction-settlement-evidence-reader`, ACTIVE v14.
 - Live source hash reported by Supabase: `7cdc26038448749164cb813e2a84e5257443460744c45e731f37a178464920c3`.
-- The retrieved v14 `index.ts` was preserved byte-for-byte at `rollback/transaction-settlement-evidence-reader-v14.index.ts`.
+- The retrieved v14 `index.ts` is preserved at `rollback/transaction-settlement-evidence-reader-v14.index.ts`; its preserved source length is 49,938 characters.
 - Rollback runbook: `ROLLBACK.md`.
 - Production audit v20 remains untouched.
+- The additive controlled RPC migration remains installed in production. No rollback/drop migration is included or authorized.
 
 ## 2. Complete-source comparison
 
-The retrieved deployed v14 source is 666 lines / 49,938 characters. Candidate v15 source is 702 lines / 52,851 characters.
+The retrieved deployed v14 source is 666 lines / 49,938 characters. Candidate v15 source is 702 lines / 52,851 characters (before the test-only RPC URL overrides described below).
 
 ### Preserved route/behavior surface
 - Same function slug and JWT verification expectation (`verify_jwt=true` on deployed v14).
@@ -25,33 +26,55 @@ The retrieved deployed v14 source is 666 lines / 49,938 characters. Candidate v1
 - No swap, signing, broadcasting, transfer, or payout execution path was added.
 
 ### Material candidate changes
-- Adds the shared `rpc` / `feeEvidenceRpc` path to write/finalize fee evidence through the newly installed controlled database RPCs instead of direct REST table writes.
+- Adds the shared `feeEvidenceRpc` path to record/finalize fee evidence through the controlled database RPCs instead of direct REST table writes.
 - Adds chain-aware transaction-hash comparison: Solana signatures remain case-sensitive; Robinhood/EVM hashes compare case-insensitively.
 - Adds Relay source-hash selection that checks the actual signed webhook hash candidates instead of trusting a stale coalesced source hash.
 - Adds checks and persistence of raw receipt evidence/digests; controlled RPC finalization accepts only native execution-fee and Relay-fee categories. DFlow and legacy platform-fee evidence remain excluded from this RPC path.
+- Adds environment-overridable Solana RPC and Coinbase historical-price base URLs for deterministic isolated tests. Production defaults remain the existing public RPC and Coinbase endpoints.
 - The separate v20 audit matcher patch is not part of the reader replacement itself and must be reviewed as a separate change.
 
 ## 3. Compatibility and regression evidence
 
-- Latest candidate CI run `50814948639` passed reader contract assertions, Deno type-check, v20 audit type-check, reader runtime integration tests, and isolated PostgreSQL RPC acceptance tests.
-- Production RPCs were separately exercised in rollback-only database transactions: first insert, idempotent replay, digest conflict, verified finalization, forbidden status downgrade, JWT-role rejection, direct table-write denial, and EVM hash case-insensitive replay all behaved as expected. Test rows were rolled back.
-- Candidate runtime tests use mocked HTTP/RPC/PostgREST responses. They prove the candidate's request construction and response handling, not a live Edge Function-to-PostgREST HTTP round trip.
-- DFlow is not routed through the new controlled RPC path; it remains separate and must not be treated as verified by these reader tests.
+Latest complete candidate CI run: [50822096027](https://github.com/Aquacoinx/NBD-Arbitrage-Exchange2/actions/runs/50822096027) — **SUCCESS**.
 
-## 4. Live HTTP integration gap — still open
+The run passed:
+- Reader contract assertions.
+- Candidate reader Deno type-check.
+- Prepared v20 audit source Deno type-check.
+- Reader runtime integration tests.
+- Isolated PostgreSQL schema/RPC acceptance setup.
+- Local PostgREST startup and readiness.
+- Actual Deno reader HTTP-to-PostgREST integration test.
 
-A real HTTP test of candidate v15 requires candidate code to be running behind an Edge Function URL. The only currently deployed reader slug is v14. Replacing that slug would violate the explicit no-replacement boundary; deploying a second temporary function would create a new production endpoint and require cleanup/authorization. No such deployment was made, and no live candidate HTTP result is claimed.
+The isolated HTTP test exercised:
+- Missing authorization and malformed request rejection.
+- DB-backed cycle-leg lookup and unlinked-hash rejection.
+- POST admin-password rejection.
+- Successful `record_receipt_fee` through the real `record_execution_fee_evidence` RPC.
+- Persisted native SOL fee evidence in pending status, with USD value still zero/unvalued.
+- Idempotent replay without a duplicate row.
+- Historical SOL fee valuation using a deterministic Coinbase candle fixture.
+- Successful `finalize_execution_fee_evidence` RPC and persisted verified status, valuation fields, evidence reference, and updated digest.
+- Execution/signing/broadcasting/funds-moved flags remaining false.
 
-To close this gap safely, the next controlled test must use an isolated non-production Supabase project or a separately approved temporary canary function with a distinct slug, JWT verification enabled, synthetic cycle/leg fixtures, actual PostgREST RPC calls, and cleanup verification. Do not use production v14 as a test target and do not deploy over it.
+The HTTP path was a real local Deno handler → local PostgREST → isolated PostgreSQL round trip. Chain receipt and historical-price responses were deterministic local fixtures. This is not a deployed Supabase Edge Function canary and does not claim live mainnet receipt verification.
+
+The PostgreSQL acceptance suite separately tests ACL/RLS, first insert, replay, digest conflict, unauthorized JWT role, status-regression rejection, EVM case-insensitive replay, Solana case-sensitive linkage, DFlow immutability, and exclusion of DFlow/legacy platform-fee categories from controlled finalization. Production RPC checks were previously exercised in rollback-only transactions; those synthetic test transactions were rolled back.
+
+## 4. Remaining compatibility gaps
+
+- The actual HTTP test now proves the receipt-fee record and historical-finalize RPC paths. It does not yet exercise the two Relay POST actions (`record_relay_actual_platform_fee` and `reconcile_relay_platform_fee_debit`) through HTTP.
+- Add an explicit OPTIONS HTTP assertion and compare GET/OPTIONS/JWT response behavior with the preserved v14 contract.
+- DFlow remains a separate evidence path and must not be treated as verified by the new reader RPC tests.
+- No live candidate Supabase Edge Function endpoint was deployed; production v14 was not used as a test target.
 
 ## 5. Release gate
 
-**Blocked pending live HTTP integration evidence.** Before considering replacement:
-1. Run the isolated/canary HTTP test described above.
-2. Confirm the GET response schema and OPTIONS/JWT behavior against v14 fixtures.
-3. Exercise each write action against the real RPCs through HTTP, including replay and rejection cases.
-4. Confirm no DFlow route or legacy platform-fee category can enter the controlled RPC path.
-5. Reconfirm the preserved v14 hash and all safety flags.
-6. Obtain separate explicit approval before deploying candidate v15 to the production reader slug.
+**Still blocked from production replacement.** Before considering replacement:
+1. Complete HTTP integration coverage for both Relay POST actions, including their relevant replay/rejection cases.
+2. Add and pass explicit OPTIONS and v14 GET/JWT compatibility assertions.
+3. Reconfirm the preserved v14 source hash and all production safety flags.
+4. Complete the separate v20 audit compatibility review; do not conflate it with the reader replacement.
+5. Obtain separate explicit approval before deploying candidate v15 to the production reader slug.
 
 No production reader replacement, audit deployment, migration rollback, or trading action is authorized by this assessment.
