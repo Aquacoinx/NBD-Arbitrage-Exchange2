@@ -30,12 +30,22 @@ Read-only candidate. No signing, approvals, swaps, transfers, payouts, reservati
 
 Candidate source: `round-cycle-live-six-leg-preflight/index.ts`, copied from deployed v36 SHA `46fc9bacefa53b3e20183d20ad434769f926f235fa068b4d7d7aea470849c5a3`.
 
-- The candidate now calls Relay `/quote/v3` for the NBD→NBB and NBB→NBD directions and checks exact destination chain/token identity.
-- It calls the existing internal quote function in both directions using the exact same raw input amount as the corresponding Relay quote (6-decimal NBD and 18-decimal NBB conversion handled explicitly).
-- The candidate exposes both route alternatives side by side. Relay remains ineligible until fee inclusion, sponsorship and separately payable origin gas are independently verified. Internal remains ineligible because v1 still reports assumed 2%/4% output fees rather than verified actual charges. No route is selected.
-- The reward calculation uses the NBB→NBD quote output as NBD principal, computes the additional 2–5% reward in raw NBD units, and reports principal plus reward separately. Funding requires a matching settled `round_trip_accounting.round_trip_key`, positive realized PnL, a fresh independent NBD/USD reference, and reconciled settlement receipts attached to both recorded cycle IDs. It does not use unrelated profitable records.
-- The current database read returned zero rows in both accounting and settlement tables. The generated preflight key therefore has no matching realized accounting record and reward funding remains blocked.
-- The source remains a candidate-only copy; deployed v36 is unchanged and no production function was replaced or deployed.
+- Relay v3 exact-input quotes are requested for NBD→NBB and NBB→NBD. Raw output amounts are validated as decimal integers and destination chain/token identity is checked against the requested asset.
+- The internal central-wallet quote service is called in both directions with the exact same raw input amounts as the corresponding Relay quotes (6-decimal NBD and 18-decimal NBB input formatting).
+- The market quality gate remains fail-closed for eligibility, but the candidate continues collecting provider quotes as read-only diagnostics when market evidence is insufficient. It returns `BLOCKED_MARKET_ACTIVITY_DIAGNOSTIC_QUOTES_COLLECTED`; no route is selected and profitability remains unverified.
+- Relay remains ineligible until fee inclusion, sponsorship and separately payable origin gas are independently verified. Internal remains ineligible because v1 still reports assumed 2%/4% output fees rather than verified actual charges. The candidate explicitly does not deduct those assumptions as verified charges.
+- Platform subsidy sizing is disabled in this candidate. The return-leg Jupiter quote uses only the NBD amount returned by the NBB→NBD leg; no central-wallet top-up is added.
+- The participant's 2–5% return is computed as additional NBD on the NBB→NBD return leg, separately from principal. Funding requires a matching settled `round_trip_accounting.round_trip_key`, positive realized PnL, a fresh independent NBD/USD reference, and reconciled settlement receipts attached to both recorded cycle IDs. The system must remain positive after the reward. No reward is issued.
+- The reward lookup is scoped to the generated round-trip key. The current database has zero round-trip accounting records and zero settlement reconciliation records, so reward funding remains blocked.
+- The original GET-only contract and v36 response fields are retained; candidate response fields are additive. All trading, signing, broadcasting, approvals, swaps, transfers, payouts, ledger writes and funds movement remain disabled.
+- The candidate market-reference collector is a no-op because the existing collector writes observations. The candidate only reads the latest stored market-reference snapshot.
 
-### Test status
-A Deno contract test file now covers exact-size route comparison, Relay destination identity, fail-closed route eligibility, round-trip-scoped settlement evidence, raw-unit reward calculation and disabled execution controls. Deno is not installed in the current execution environment, so these tests and the six-leg runtime regression suite have **not** been run. The latest commit has no associated GitHub Actions workflow run. No tests are claimed as passed.
+### Test and compatibility status
+The GitHub Actions run for candidate commit `0e816df5bd10d138452acc882f40af0186cc3974` completed successfully:
+
+- Deno type-check of the complete six-leg candidate: passed.
+- Deno route policy tests: passed.
+- Six-leg integration contract tests: passed.
+- Total: **11 passed, 0 failed**.
+
+These are static/contract and type-check tests. They do not constitute a live provider end-to-end run of the candidate function. No live candidate function was deployed or invoked. Production v36 remains active and unchanged.
