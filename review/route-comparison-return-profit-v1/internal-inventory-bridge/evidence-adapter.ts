@@ -57,7 +57,7 @@ function inventoryFor(rows: PersistedInventoryRow[], asset: Asset, reservation: 
   const snapshotReservedRaw = asset === "NBD" ? reservation?.nbdReservedRaw : reservation?.nbbReservedRaw;
   const reservationAge = reservation ? (nowMs - Date.parse(reservation.observedAt)) / 1000 : Infinity;
   const reservationFresh = !!reservation && reservation.independentlyVerified && !!reservation.evidenceId &&
-    /^\\d+$/.test(snapshotReservedRaw ?? "") && Number.isFinite(Date.parse(reservation.observedAt)) &&
+    /^\d+$/.test(snapshotReservedRaw ?? "") && Number.isFinite(Date.parse(reservation.observedAt)) &&
     reservationAge >= 0 && reservationAge <= maxAgeSeconds && snapshotReservedRaw === reservedRaw;
   return {
     asset, chainId: expected.chainId, tokenAddress: row.token_address, decimals,
