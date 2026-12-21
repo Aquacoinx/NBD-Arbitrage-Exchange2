@@ -94,9 +94,12 @@ jobs:
           done
           deno run --allow-env --allow-net --node-modules-dir=auto review/controlled-rpc-reader-v15/index.ts > /tmp/reader-http.log 2>&1 &
           echo $! > /tmp/reader-http.pid
+          sed 's/Deno.serve(async (req: Request) => {/Deno.serve({ port: 8001 }, async (req: Request) => {/' review/controlled-rpc-reader-v15/rollback/transaction-settlement-evidence-reader-v14.index.ts > /tmp/reader-v14-compat.ts
+          deno run --allow-env --allow-net --node-modules-dir=auto /tmp/reader-v14-compat.ts > /tmp/reader-v14-http.log 2>&1 &
+          echo $! > /tmp/reader-v14-http.pid
           for i in $(seq 1 30); do
-            if curl -sS -o /dev/null http://127.0.0.1:8000/; then break; fi
+            if curl -sS -o /dev/null http://127.0.0.1:8000/ && curl -sS -o /dev/null http://127.0.0.1:8001/; then break; fi
             sleep 1
           done
           node review/controlled-rpc-reader-v15/reader.http.integration.test.mjs
-          kill "$(cat /tmp/reader-http.pid)" "$(cat /tmp/reader-rpc-fixture.pid)" "$(cat /tmp/reader-coinbase-fixture.pid)" || true
+          kill "$(cat /tmp/reader-http.pid)" "$(cat /tmp/reader-v14-http.pid)" "$(cat /tmp/reader-rpc-fixture.pid)" "$(cat /tmp/reader-coinbase-fixture.pid)" || true
