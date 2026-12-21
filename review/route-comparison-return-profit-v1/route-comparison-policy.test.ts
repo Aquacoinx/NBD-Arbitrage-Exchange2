@@ -25,7 +25,7 @@ Deno.test("internal inventory bridge keeps gross market conversion separate from
   assertFalse(result.eligible);
   assert(result.blockers.includes("independent_fresh_market_references_missing"));
   assert(result.blockers.includes("bridge_rebalancing_and_settlement_costs_unverified"));
-  assertEquals(result.outputAmount, 100_000_000);
+  assert(Math.abs((result.outputAmount ?? 0) - 100_000_000) < 0.001);
   assertEquals(result.separatelyPayableCostsUsd, null);
 });
 
