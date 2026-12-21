@@ -121,7 +121,7 @@ try {
 
     const ledgerRows = await tx`
       select a.id::text as account_id, a.chain, a.asset_symbol, a.wallet_address, a.token_address,
-        a.token_decimals, a.reserved_raw::text, a.spendable_enabled,
+        a.token_decimals, a.reserved_raw::text, a.pending_raw::text, a.spendable_enabled,
         a.reconciliation_status as account_status,
         s.id::text as snapshot_id, s.observed_at::text as snapshot_observed_at,
         s.finality_confirmed, s.reconciliation_status as snapshot_status,
@@ -183,7 +183,7 @@ try {
     !!r && r.finality_confirmed === true &&
     ((r.chain === "solana" && r.asset_symbol === "NBD" && r.wallet_address === candidate.wallets?.solana && r.token_address === ASSETS.NBD.address && r.token_decimals === ASSETS.NBD.decimals) ||
      (r.chain === "robinhood" && r.asset_symbol === "NBB" && String(r.wallet_address).toLowerCase() === String(candidate.wallets?.robinhood).toLowerCase() && String(r.token_address).toLowerCase() === ASSETS.NBB.address.toLowerCase() && r.token_decimals === ASSETS.NBB.decimals)) &&
-    r.account_status === "matched" && r.spendable_enabled === true &&
+    r.account_status === "matched" && r.spendable_enabled === true && String(r.pending_raw) === "0" &&
     r.snapshot_status === "matched" &&
     r.expected_reserved_raw === r.reserved_raw &&
     r.discrepancy_raw === "0" &&
