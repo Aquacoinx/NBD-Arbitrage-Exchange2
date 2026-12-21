@@ -13,6 +13,21 @@ const leg = "22222222-2222-4222-8222-222222222222";
 const txHash = "2222222222222222222222222222222222222222222222222222222222222222";
 const auth = { authorization: "Bearer "+token };
 
+const options = await fetch(base+"/", { method: "OPTIONS" });
+if (options.status !== 200 || !(options.headers.get("access-control-allow-methods") ?? "").includes("GET,POST,OPTIONS") ||
+    !(options.headers.get("access-control-allow-headers") ?? "").includes("x-admin-password")) {
+  throw new Error("OPTIONS/CORS contract failed: "+options.status);
+}
+const getNoAuth = await fetch(base+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash="+txHash);
+if (getNoAuth.status !== 401) throw new Error("GET JWT boundary failed: "+getNoAuth.status);
+const getRead = await fetch(base+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash="+txHash, { headers: auth });
+const getBody = await getRead.json();
+if (getRead.status !== 200 || getBody.read_only !== true || getBody.database_write !== false ||
+    getBody.settlement_record_created !== false || getBody.execution_enabled !== false ||
+    getBody.signing_enabled !== false || getBody.broadcasting_enabled !== false || getBody.funds_moved !== false) {
+  throw new Error("GET read-only/JWT compatibility contract failed: "+getRead.status+" "+JSON.stringify(getBody));
+}
+
 const noAuth = await fetch(base+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash=wrong");
 if (noAuth.status !== 401) throw new Error("reader auth boundary failed: "+noAuth.status);
 
@@ -87,6 +102,34 @@ const afterReplay = await fetch(rest+"/cycle_leg_fee_evidence?select=id&cycle_id
 const afterRows = await afterReplay.json();
 if (!afterReplay.ok || afterRows.length !== 1) throw new Error("idempotent replay created a duplicate evidence row");
 
+// Relay POST actions must fail closed when their signed request evidence / fee row is absent.
+const relayRecord = await fetch(base+"/", {
+  method: "POST",
+  headers: { ...auth, "content-type": "application/json", "x-admin-password": "isolated-http-admin" },
+  body: JSON.stringify({ action: "record_relay_actual_platform_fee", cycle_id: cycle, leg_id: leg })
+});
+const relayRecordBody = await relayRecord.json();
+if (relayRecord.status !== 502 || relayRecordBody.ok !== false ||
+    !String(relayRecordBody.error ?? "").includes("RELAY")) {
+  throw new Error("Relay actual-fee action did not fail closed without a signed Relay mapping: "+relayRecord.status+" "+JSON.stringify(relayRecordBody));
+}
+const relayReconcile = await fetch(base+"/", {
+  method: "POST",
+  headers: { ...auth, "content-type": "application/json", "x-admin-password": "isolated-http-admin" },
+  body: JSON.stringify({ action: "reconcile_relay_platform_fee_debit", cycle_id: cycle, leg_id: leg })
+});
+const relayReconcileBody = await relayReconcile.json();
+if (relayReconcile.status !== 502 || relayReconcileBody.ok !== false ||
+    relayReconcileBody.error !== "UNIQUE_RELAY_FEE_EVIDENCE_ROW_REQUIRED") {
+  throw new Error("Relay debit reconciliation did not reject a missing pending fee row: "+relayReconcile.status+" "+JSON.stringify(relayReconcileBody));
+}
+const noRelayRows = await fetch(rest+"/cycle_leg_fee_evidence?select=id&cycle_id=eq."+cycle+"&leg_id=eq."+leg+"&fee_category=eq.relay_fee", {
+  headers: { ...auth, apikey: token, "accept-profile": "arbitrage" }
+});
+if (!noRelayRows.ok || (await noRelayRows.json()).length !== 0) {
+  throw new Error("Rejected Relay actions unexpectedly persisted fee evidence");
+}
+
 const valuation = await fetch(base+"/", {
   method: "POST",
   headers: { ...auth, "content-type": "application/json", "x-admin-password": "isolated-http-admin" },
@@ -117,4 +160,4 @@ if (finalized.verification_status !== "verified" || finalized.verification_metho
   throw new Error("finalized evidence did not persist the historical valuation and new digest: "+JSON.stringify(finalized));
 }
 
-console.log("PASS: Deno reader HTTP -> local PostgREST -> isolated PostgreSQL; auth, DB-backed hash linkage, real receipt-fee record RPC, persisted pending evidence, idempotent replay, historical Coinbase candle valuation, finalize RPC, finalized evidence/digest persistence, and execution guards");
+console.log("PASS: Deno reader HTTP -> local PostgREST -> isolated PostgreSQL; OPTIONS/CORS, GET JWT/read-only contract, POST auth, DB-backed hash linkage, receipt-fee record/finalize RPCs, persisted evidence, idempotent replay, historical valuation, Relay missing-evidence rejection paths with no writes, and execution guards");
