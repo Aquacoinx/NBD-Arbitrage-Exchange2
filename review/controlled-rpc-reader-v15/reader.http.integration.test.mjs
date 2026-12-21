@@ -23,6 +23,16 @@ const getNoAuth = await fetch(base+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash=
 if (getNoAuth.status !== 401) throw new Error("GET JWT boundary failed: "+getNoAuth.status);
 const getRead = await fetch(base+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash="+txHash, { headers: auth });
 const getBody = await getRead.json();
+const v14ValidGet = await fetch(baseV14+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash="+txHash, { headers: auth });
+const v14ValidBody = await v14ValidGet.json();
+if (v14ValidGet.status !== getRead.status || v14ValidBody.ok !== true ||
+    v14ValidBody.read_only !== getBody.read_only || v14ValidBody.cycle_id !== getBody.cycle_id ||
+    v14ValidBody.leg_id !== getBody.leg_id || v14ValidBody.transaction_hash !== getBody.transaction_hash ||
+    v14ValidBody.database_write !== false || v14ValidBody.settlement_record_created !== false ||
+    v14ValidBody.execution_enabled !== false || v14ValidBody.signing_enabled !== false ||
+    v14ValidBody.broadcasting_enabled !== false || v14ValidBody.funds_moved !== false) {
+  throw new Error("successful GET/read-only behavior differs from preserved v14: "+v14ValidGet.status+" "+JSON.stringify(v14ValidBody));
+}
 if (getRead.status !== 200 || getBody.read_only !== true || getBody.database_write !== false ||
     getBody.settlement_record_created !== false || getBody.execution_enabled !== false ||
     getBody.signing_enabled !== false || getBody.broadcasting_enabled !== false || getBody.funds_moved !== false) {
