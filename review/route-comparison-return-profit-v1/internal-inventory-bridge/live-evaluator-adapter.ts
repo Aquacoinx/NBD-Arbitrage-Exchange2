@@ -18,6 +18,9 @@ export interface IndependentEvaluatorResponse {
 }
 const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
+export interface ReservationEvidence {
+  nbdReservedRaw:string; nbbReservedRaw:string; observedAt:string; evidenceId:string; independentlyVerified:boolean;
+}
 const positive=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)&&v>0;
 function raw(amount:string,decimals:number):string {
   const m=/^(\d+)(?:\.(\d+))?$/.exec(amount);
@@ -30,15 +33,21 @@ function raw(amount:string,decimals:number):string {
 /** Maps the deployed GET-only inventory evaluator response; this adapter does not call it. */
 export function adaptIndependentEvaluatorResponse(
   response:IndependentEvaluatorResponse, observedAt:string, nbbReference:PersistedPriceRow|null,
+  reservationEvidence:ReservationEvidence|null,
   replenishmentCosts:CostEvidence[]=[], maxAgeSeconds=60,
 ):BridgeSnapshot {
   const validEnvelope=response.ok===true&&response.read_only===true&&
     response.wallets?.solana===SOL_WALLET&&response.wallets?.robinhood===RH_WALLET&&
     !!response.observed?.robinhood_block&&!!response.observed?.solana_slot;
+  const reservationFresh=!!reservationEvidence&&reservationEvidence.independentlyVerified&&
+    !!reservationEvidence.evidenceId&&Date.parse(reservationEvidence.observedAt)<=Date.parse(observedAt)&&
+    (Date.parse(observedAt)-Date.parse(reservationEvidence.observedAt))/1000<=maxAgeSeconds;
   const inventory=(asset:"NBD"|"NBB",amount:string,block:string)=>({
     asset,chainId:ASSETS[asset].chainId,tokenAddress:ASSETS[asset].address,decimals:ASSETS[asset].decimals,
-    balanceRaw:raw(amount,ASSETS[asset].decimals),reservedRaw:"0",observedAt,
-    evidenceId:validEnvelope?block:"",independentlyVerified:validEnvelope&&positive(Number(amount)),
+    balanceRaw:raw(amount,ASSETS[asset].decimals),
+    reservedRaw:asset==="NBD"?(reservationEvidence?.nbdReservedRaw??"0"):(reservationEvidence?.nbbReservedRaw??"0"),
+    observedAt,evidenceId:validEnvelope&&reservationFresh?block+":"+reservationEvidence!.evidenceId:"",
+    independentlyVerified:validEnvelope&&reservationFresh&&positive(Number(amount)),
   });
   const nbd=response.market_prices?.solana_nbd, dex=nbd?.dexscreener;
   const nbdVerified=validEnvelope&&nbd?.ok===true&&positive(nbd.usd)&&
