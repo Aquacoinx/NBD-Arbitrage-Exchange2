@@ -32,7 +32,8 @@ The deployment tool supports setting `verify_jwt` at deployment time. This is a 
 
 ## Remaining limitations
 
-- No authenticated live candidate invocation has been performed.
+- No authenticated live candidate invocation has been performed yet; the workflow now contains a manual-dispatch harness that runs the isolated candidate locally, connects with the restricted database login, and assesses both directions without deploying the candidate.
+- A dedicated `nbd_candidate_reader` login now exists with `NOINHERIT`, `NOSUPERUSER`, `NOBYPASSRLS`, no role/database creation rights, and SELECT-only grants plus table-specific SELECT RLS policies on the five evidence tables. A role-switch verification confirmed `transaction_read_only=on`, SELECT access, no INSERT access, and row visibility under RLS. Its password and GitHub Actions connection secret are not configured yet.
 - The inventory refresh previously updated only `arbitrage.inventory`; it did not initialize the independent ledger. A restricted `service_role` RPC bootstrap now creates ledger accounts and invokes the existing finalized-snapshot reconciliation function from fresh chain observations.
 - The central-wallet balance snapshot function is now version 5. It reads Solana at `finalized` commitment and Robinhood at the `finalized` block, writes explicit finalized evidence-source labels, and invokes the ledger bootstrap RPC. The source is mirrored under `review/.../functions/central-wallet-balance-snapshot/index.ts`.
 - The bootstrap creates no reservations. Zero reservation rows are valid while no active cycle exists; the read-only access preflight now reports this state rather than treating it as a database-access failure.
@@ -44,7 +45,7 @@ The deployment tool supports setting `verify_jwt` at deployment time. This is a 
 
 Migration `20261221200000_initialize_inventory_ledger_from_finalized_inventory` adds a `SECURITY DEFINER` RPC callable only by `service_role`. It derives ledger accounts and balance snapshots only from fresh (10-minute maximum), verified inventory rows labelled `solana_finalized_rpc` or `robinhood_finalized_rpc`; it checks token precision, chain/source matching, wallet/token identity, and legacy reservation consistency. It delegates reconciliation to the existing `reconcile_inventory_snapshot` function, which records immutable evidence and keeps spendable inventory disabled unless the snapshot matches. It creates no reservations and moves no funds.
 
-The read-only database preflight now validates the restricted role and SELECT-only privileges separately from evidence readiness. It reports missing ledger/market evidence without failing merely because the reservation table is empty.
+The read-only database preflight now validates the restricted role and SELECT-only privileges separately from evidence readiness. It reports missing ledger/market evidence without failing merely because the reservation table is empty. The authenticated candidate harness also verifies the paired NBD/NBB finalized snapshots, wallet identity, reservation parity, persisted NBB reference, and both bridge directions. It reports blockers as a successful diagnostic validation rather than treating ineligibility as a CI failure.
 
 ## Decision
 
