@@ -1,3 +1,4 @@
+/// <reference lib="deno.ns" />
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const SOL = 792703809;
@@ -9,7 +10,7 @@ const RH_WALLET = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const headers = { "content-type": "application/json", "cache-control": "no-store" };
 
 function validRaw(value: string | null): value is string {
-  return value !== null && /^\\d+$/.test(value) && BigInt(value) > 0n;
+  return value !== null && /^\d+$/.test(value) && BigInt(value) > 0n;
 }
 function pick(obj: any, keys: string[]) {
   if (!obj || typeof obj !== "object") return null;
@@ -85,7 +86,16 @@ async function quote(direction: "NBD_TO_NBB" | "NBB_TO_NBD", amount: string, key
   });
   const body: any = await response.json().catch(() => ({}));
   const details = body?.details ?? body?.data?.details ?? body?.data ?? body;
-  const output = details?.currencyOut?.amount ?? body?.currencyOut?.amount ?? null;
+  const outputCandidates = [
+    details?.currencyOut?.amount,
+    body?.details?.currencyOut?.amount,
+    body?.quote?.currencyOut?.amount,
+    body?.details?.amountOut,
+    body?.amountOut,
+    body?.steps?.flatMap((step: any) => step?.items ?? [])
+      ?.map((item: any) => item?.data?.amountOut)?.find((value: any) => value != null)
+  ];
+  const output = outputCandidates.find((value: any) => value !== undefined && value !== null) ?? null;
   return {
     direction, http_status: response.status,
     quote_found: response.ok && Array.isArray(body?.steps) && body.steps.length > 0 && output !== null,
