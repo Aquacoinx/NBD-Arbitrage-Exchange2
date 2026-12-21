@@ -7,6 +7,9 @@ Deno.test("six-leg candidate obtains exact-size internal quotes in both directio
   assertStringIncludes(source, 'internalConversionDiagnostic("NBD_TO_NBB",a.output_raw,6)');
   assertStringIncludes(source, 'internalConversionDiagnostic("NBB_TO_NBD",d.output_raw,18)');
   assertStringIncludes(source, "same exact raw input amount within each direction");
+  assertStringIncludes(source, "BLOCKED_MARKET_ACTIVITY_DIAGNOSTIC_QUOTES_COLLECTED");
+  assertStringIncludes(source, "market_activity_gate:{passed:marketBlockers.length===0,blockers:marketBlockers}");
+  assert(!source.includes("quotes_skipped:true"));
 });
 
 Deno.test("Relay route uses v3 exact-input quote and verifies destination token identity", () => {
