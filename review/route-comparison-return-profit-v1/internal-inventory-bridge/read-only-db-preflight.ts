@@ -113,10 +113,13 @@ try {
             and reconciliation_status = 'matched'
             and observed_at >= now() - interval '10 minutes') as fresh_finalized_matched_snapshots,
         (select count(*)::int from arbitrage.route_token_usd_valuations
-          where token_symbol in ('NBD', 'NBB')
-            and status = 'verified'
-            and observed_at >= now() - interval '5 minutes'
-            and expires_at > now()) as fresh_verified_market_valuations
+          where chain_id = 792703809 and token_symbol = 'NBD'
+            and status = 'verified' and observed_at >= now() - interval '5 minutes'
+            and expires_at > now()) as fresh_verified_nbd_valuations,
+        (select count(*)::int from arbitrage.route_token_usd_valuations
+          where chain_id = 4663 and token_symbol = 'NBB'
+            and status = 'verified' and observed_at >= now() - interval '5 minutes'
+            and expires_at > now()) as fresh_verified_nbb_valuations
     `;
 
     return {
@@ -127,13 +130,14 @@ try {
         nbd_ledger_ready: counts.matched_nbd_accounts > 0,
         nbb_ledger_ready: counts.matched_nbb_accounts > 0,
         finalized_snapshots_ready: counts.fresh_finalized_matched_snapshots >= 2,
-        market_valuations_ready: counts.fresh_verified_market_valuations >= 2,
+        market_valuations_ready:
+          counts.fresh_verified_nbd_valuations > 0 && counts.fresh_verified_nbb_valuations > 0,
         reservations_are_optional_when_no_cycle_is_active: true,
         candidate_evidence_ready:
           counts.matched_nbd_accounts > 0 &&
           counts.matched_nbb_accounts > 0 &&
           counts.fresh_finalized_matched_snapshots >= 2 &&
-          counts.fresh_verified_market_valuations >= 2,
+          counts.fresh_verified_nbd_valuations > 0 && counts.fresh_verified_nbb_valuations > 0,
       },
     };
   });
