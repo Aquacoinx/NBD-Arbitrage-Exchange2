@@ -1,0 +1,45 @@
+name: controlled-fee-rpc-isolated-postgres
+on:
+  push:
+    branches:
+      - review/controlled-rpc-reader-v15
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'review/controlled-rpc-reader-v15/**'
+      - '.github/workflows/controlled-fee-rpc-postgres.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: fee_rpc_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fee_rpc_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Run reader contract assertions
+        run: node review/controlled-rpc-reader-v15/controlled_execution_fee_rpc.contract.test.mjs
+      - name: Run isolated PostgreSQL RPC acceptance tests
+        env:
+          PGPASSWORD: postgres
+        run: |
+          cd review/controlled-rpc-reader-v15
+          psql -h 127.0.0.1 -U postgres -d fee_rpc_test -v ON_ERROR_STOP=1 -f controlled_execution_fee_rpc.postgres.test.sql
