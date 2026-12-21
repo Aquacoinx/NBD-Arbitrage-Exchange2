@@ -23,6 +23,7 @@
 ## Review findings
 
 - Native receipt raw fees remain in the evidence payload; `fee_amount` is stored in human SOL/ETH units (lamports / 1e9, wei / 1e18).
+- Fee-row lookup canonicalizes Robinhood/EVM hashes to lowercase while preserving exact Solana signatures; Relay retries return the RPC-provided idempotency/status result.
 - Historical USD valuation recomputes the native fee from the finalized receipt and applies the exact transaction-minute Coinbase candle close. This is a historical minute-close proxy, not an exact tick price.
 - Relay actual platform-fee evidence is read from authenticated Relay Requests v3 data. Its evidence row is inserted through the controlled RPC; debit reconciliation requires a unique origin-payer transfer matching the reported fee.
 - The v20 audit consumes verified `fee_value_usd`; it does not interpret native `fee_amount` as raw lamports or wei.
