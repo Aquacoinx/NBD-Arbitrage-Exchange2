@@ -1,6 +1,9 @@
 name: NBD route comparison Deno tests
 
 on:
+  push:
+    branches:
+      - "review/route-comparison-return-profit-v1"
   pull_request:
     paths:
       - "review/route-comparison-return-profit-v1/**"
