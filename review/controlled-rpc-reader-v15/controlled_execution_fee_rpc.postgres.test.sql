@@ -373,7 +373,7 @@ begin
     'leg_id', '22222222-2222-4222-8222-222222222222',
     'fee_category', 'relay_fee', 'fee_asset', 'USDC',
     'fee_amount', '0.25', 'fee_value_usd', '0.25',
-    'transaction_hash', '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    'transaction_hash', '0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
     'evidence_source', 'relay_requests_v3_authenticated_api',
     'evidence_reference', '{"relay_request_id":"test-cross-chain"}',
     'evidence_digest', repeat('d', 64), 'valuation_source', 'test-fixture',
