@@ -41,7 +41,7 @@ function decimalToRaw(value: string, decimals: number): string {
 function reservationSnapshotValid(rows: PersistedInventoryRow[], reservation: PersistedReservationEvidence | null,
   nowMs: number, maxAgeSeconds: number): boolean {
   if (!reservation || !reservation.independentlyVerified || !reservation.evidenceId ||
-    !/^\\d+$/.test(reservation.nbdReservedRaw) || !/^\\d+$/.test(reservation.nbbReservedRaw)) return false;
+    !/^\d+$/.test(reservation.nbdReservedRaw) || !/^\d+$/.test(reservation.nbbReservedRaw)) return false;
   const observed = Date.parse(reservation.observedAt);
   const age = (nowMs - observed) / 1000;
   if (!Number.isFinite(observed) || age < 0 || age > maxAgeSeconds) return false;
