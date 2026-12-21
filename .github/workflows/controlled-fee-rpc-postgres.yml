@@ -81,12 +81,15 @@ jobs:
           SUPABASE_URL: http://127.0.0.1:3001
           NBD_ADMIN_PASSWORD: isolated-http-admin
           NBD_SOLANA_RPC_URL: http://127.0.0.1:3002
+          NBD_COINBASE_API_BASE: http://127.0.0.1:3003
           NBD_TEST_NO_SERVE: "0"
         run: |
           node review/controlled-rpc-reader-v15/reader.rpc.fixture.server.mjs > /tmp/reader-rpc-fixture.log 2>&1 &
           echo $! > /tmp/reader-rpc-fixture.pid
+          node review/controlled-rpc-reader-v15/reader.coinbase.fixture.server.mjs > /tmp/reader-coinbase-fixture.log 2>&1 &
+          echo $! > /tmp/reader-coinbase-fixture.pid
           for i in $(seq 1 30); do
-            if curl -sS -o /dev/null http://127.0.0.1:3002/; then break; fi
+            if curl -sS -o /dev/null http://127.0.0.1:3002/ && curl -sS -o /dev/null http://127.0.0.1:3003/; then break; fi
             sleep 1
           done
           deno run --allow-env --allow-net --node-modules-dir=auto review/controlled-rpc-reader-v15/index.ts > /tmp/reader-http.log 2>&1 &
@@ -96,4 +99,4 @@ jobs:
             sleep 1
           done
           node review/controlled-rpc-reader-v15/reader.http.integration.test.mjs
-          kill "$(cat /tmp/reader-http.pid)" "$(cat /tmp/reader-rpc-fixture.pid)" || true
+          kill "$(cat /tmp/reader-http.pid)" "$(cat /tmp/reader-rpc-fixture.pid)" "$(cat /tmp/reader-coinbase-fixture.pid)" || true
