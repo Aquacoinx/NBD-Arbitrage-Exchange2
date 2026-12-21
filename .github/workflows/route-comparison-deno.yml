@@ -25,6 +25,7 @@ jobs:
       - name: Run route policy, six-leg, and Relay probe contract tests
         run: |
           deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/index.ts
+          deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/inventory-evaluator-candidate/index.ts
           deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/relay-matched-direction-cost-probe/index.ts
           deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/index.ts
           deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/evidence-adapter.ts
@@ -32,6 +33,7 @@ jobs:
           deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/evaluator-mint-config.ts
           deno test --allow-read \
             review/route-comparison-return-profit-v1/route-comparison-policy.test.ts \
+            review/route-comparison-return-profit-v1/inventory-evaluator-candidate/index.test.ts \
             review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/six-leg-integration.contract.test.ts \
             review/route-comparison-return-profit-v1/relay-matched-direction-cost-probe/index.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/index.test.ts \
