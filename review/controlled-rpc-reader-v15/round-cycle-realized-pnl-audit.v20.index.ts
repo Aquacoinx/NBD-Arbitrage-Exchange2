@@ -32,9 +32,7 @@ const withinBps = (actual: unknown, expected: unknown, toleranceBps = 50) => {
   const a = num(actual), e = num(expected);
   return a !== null && e !== null && e > 0 && Math.abs(a-e)*10000 <= e*toleranceBps;
 };
-const sameChainHash = (chain: string, a: unknown, b: unknown) =>
-  typeof a === "string" && typeof b === "string" &&
-  (chain === "solana" ? a === b : a.toLowerCase() === b.toLowerCase());
+import { sameChainHash, roundTripBoundaryAmountsMatch } from "./round-cycle-realized-pnl-audit.compat.ts";
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: H });
@@ -459,11 +457,10 @@ Deno.serve(async (req: Request) => {
        const stablecoinValuationComplete = startUsdcValueUsd !== null && endUsdcValueUsd !== null &&
          startUsdcValueUsd > 0 && endUsdcValueUsd > 0 &&
          c1?.start?.asset === "USDC" && c2?.end?.asset === "USDC";
-       const roundTripBoundaryAmountsMatch = startUsdc !== null && endUsdc !== null &&
-         num(c1?.start?.amount) !== null && num(c2?.end?.amount) !== null &&
-         Number(startUsdc) === Number(c1.start.amount) &&
-         Number(endUsdc) === Number(c2.end.amount);
-       const pnlInputsComplete = stablecoinValuationComplete && roundTripBoundaryAmountsMatch &&
+       const boundaryAmountsMatch = roundTripBoundaryAmountsMatch(
+         startUsdc, endUsdc, c1?.start?.amount, c2?.end?.amount
+       );
+       const pnlInputsComplete = stablecoinValuationComplete && boundaryAmountsMatch &&
           sixLegGasCostUsd !== null && sixLegNetworkFeeCoverageComplete && sixLegProviderFeesComplete && sixLegRelayFeesComplete && linkAmountsMatch;
        const calculatedNetPnlUsd = pnlInputsComplete
          ? Number((endUsdcValueUsd! - startUsdcValueUsd! - sixLegGasCostUsd!).toFixed(10))
@@ -499,6 +496,7 @@ Deno.serve(async (req: Request) => {
          calculated_net_pnl_usd_after_native_gas_and_embedded_swap_platform_relay_fees: calculatedNetPnlUsd,
          fee_treatment: "Jupiter/Pons swap and platform charges plus Relay charges must be proven included in actual round-trip balance deltas and are reported separately, not deducted twice. Native gas is independently valued from each finalized transaction receipt and deducted once.",
         calculated_net_pnl_usd_after_native_gas_and_route_embedded_relay_fee: calculatedNetPnlUsd,
+        round_trip_start_end_amounts_match_cycle_boundaries: boundaryAmountsMatch,
         pnl_calculation_complete: pnlInputsComplete,
         usdg_link_amount: num(rt.usdg_link_amount),
         usdg_link_matches_both_cycle_records: linkAmountsMatch,
