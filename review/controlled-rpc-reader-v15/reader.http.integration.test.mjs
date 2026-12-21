@@ -120,32 +120,69 @@ const afterReplay = await fetch(rest+"/cycle_leg_fee_evidence?select=id&cycle_id
 const afterRows = await afterReplay.json();
 if (!afterReplay.ok || afterRows.length !== 1) throw new Error("idempotent replay created a duplicate evidence row");
 
-// Relay POST actions must fail closed when their signed request evidence / fee row is absent.
-const relayRecord = await fetch(base+"/", {
+// Successful Relay Requests v3 evidence recording, idempotent replay, and origin debit reconciliation.
+const relayRecord = async () => fetch(base+"/", {
   method: "POST",
   headers: { ...auth, "content-type": "application/json", "x-admin-password": "isolated-http-admin" },
   body: JSON.stringify({ action: "record_relay_actual_platform_fee", cycle_id: cycle, leg_id: leg })
 });
-const relayRecordBody = await relayRecord.json();
-if (relayRecord.status !== 502 || relayRecordBody.ok !== false ||
-    !String(relayRecordBody.error ?? "").includes("RELAY")) {
-  throw new Error("Relay actual-fee action did not fail closed without a signed Relay mapping: "+relayRecord.status+" "+JSON.stringify(relayRecordBody));
+const relayFirst = await relayRecord();
+const relayFirstBody = await relayFirst.json();
+const relayEvidence = relayFirstBody.relay_actual_platform_fee_evidence;
+if (relayFirst.status !== 200 || relayFirstBody.ok !== true || !relayEvidence?.fee_record_id ||
+    relayEvidence.idempotent !== false || relayEvidence.verification_status !== "pending" ||
+    Number(relayEvidence.relay_platform_fee_usd) !== 0.25 || relayEvidence.payer_attribution_complete !== true ||
+    relayEvidence.fee_debit_reconciled !== false) {
+  throw new Error("Relay Requests v3 actual platform fee was not recorded as pending through HTTP: "+relayFirst.status+" "+JSON.stringify(relayFirstBody));
 }
+const relayReplay = await relayRecord();
+const relayReplayBody = await relayReplay.json();
+if (relayReplay.status !== 200 || relayReplayBody.relay_actual_platform_fee_evidence?.idempotent !== true ||
+    relayReplayBody.relay_actual_platform_fee_evidence?.fee_record_id !== relayEvidence.fee_record_id) {
+  throw new Error("Relay actual platform fee replay was not idempotent: "+relayReplay.status+" "+JSON.stringify(relayReplayBody));
+}
+const relayPendingResponse = await fetch(rest+"/cycle_leg_fee_evidence?select=id,fee_category,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_source,verification_status,evidence_reference&id=eq."+encodeURIComponent(relayEvidence.fee_record_id), {
+  headers: { ...auth, apikey: token, "accept-profile": "arbitrage" }
+});
+if (!relayPendingResponse.ok) throw new Error("Relay pending evidence read failed: "+await relayPendingResponse.text());
+const relayPendingRows = await relayPendingResponse.json();
+if (relayPendingRows.length !== 1 || relayPendingRows[0].fee_category !== "relay_fee" ||
+    relayPendingRows[0].fee_asset !== "SOL" || Number(relayPendingRows[0].fee_amount) !== 0.01 ||
+    Number(relayPendingRows[0].fee_value_usd) !== 0.25 ||
+    relayPendingRows[0].transaction_hash !== "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ||
+    relayPendingRows[0].evidence_source !== "relay_requests_v3_authenticated_api" ||
+    relayPendingRows[0].verification_status !== "pending" ||
+    !String(relayPendingRows[0].evidence_reference).includes('"fee_debit_reconciliation_status":"NOT_PROVEN"')) {
+  throw new Error("Relay actual fee evidence was not persisted with pending/not-proven status: "+JSON.stringify(relayPendingRows));
+}
+
 const relayReconcile = await fetch(base+"/", {
   method: "POST",
   headers: { ...auth, "content-type": "application/json", "x-admin-password": "isolated-http-admin" },
   body: JSON.stringify({ action: "reconcile_relay_platform_fee_debit", cycle_id: cycle, leg_id: leg })
 });
 const relayReconcileBody = await relayReconcile.json();
-if (relayReconcile.status !== 502 || relayReconcileBody.ok !== false ||
-    relayReconcileBody.error !== "UNIQUE_RELAY_FEE_EVIDENCE_ROW_REQUIRED") {
-  throw new Error("Relay debit reconciliation did not reject a missing pending fee row: "+relayReconcile.status+" "+JSON.stringify(relayReconcileBody));
+const relayProof = relayReconcileBody.relay_platform_fee_debit_reconciliation?.transfer_proof;
+if (relayReconcile.status !== 200 || relayReconcileBody.ok !== true ||
+    relayReconcileBody.relay_platform_fee_debit_reconciliation?.verification_status !== "verified" ||
+    relayReconcileBody.relay_platform_fee_debit_reconciliation?.fee_debit_reconciled !== true ||
+    relayProof?.chain !== "solana" || relayProof?.fee_amount_raw !== "10000000" ||
+    relayProof?.matching_transfer?.expected_fee_recipient !== "RelayFeeRecipient111111111111111111111111111" ||
+    relayReconcileBody.funds_moved !== false || relayReconcileBody.signing_enabled !== false ||
+    relayReconcileBody.broadcasting_enabled !== false) {
+  throw new Error("Relay origin payer transfer reconciliation did not finalize over HTTP: "+relayReconcile.status+" "+JSON.stringify(relayReconcileBody));
 }
-const noRelayRows = await fetch(rest+"/cycle_leg_fee_evidence?select=id&cycle_id=eq."+cycle+"&leg_id=eq."+leg+"&fee_category=eq.relay_fee", {
+const relayFinalResponse = await fetch(rest+"/cycle_leg_fee_evidence?select=id,verification_status,verification_method,evidence_digest,evidence_reference&id=eq."+encodeURIComponent(relayEvidence.fee_record_id), {
   headers: { ...auth, apikey: token, "accept-profile": "arbitrage" }
 });
-if (!noRelayRows.ok || (await noRelayRows.json()).length !== 0) {
-  throw new Error("Rejected Relay actions unexpectedly persisted fee evidence");
+if (!relayFinalResponse.ok) throw new Error("Relay finalized evidence read failed: "+await relayFinalResponse.text());
+const relayFinalRows = await relayFinalResponse.json();
+if (relayFinalRows.length !== 1 || relayFinalRows[0].verification_status !== "verified" ||
+    relayFinalRows[0].verification_method !== "RELAY_REQUESTS_V3_ACTUAL_PLATFORM_FEE_SUCCESS_AND_BOTH_TX_HASHES_MATCH" ||
+    relayFinalRows[0].evidence_digest === relayPendingRows[0].evidence_digest ||
+    !String(relayFinalRows[0].evidence_reference).includes('"fee_debit_reconciliation_status":"VERIFIED_INCLUDED_IN_ROUND_TRIP_BALANCE_DELTA"') ||
+    !String(relayFinalRows[0].evidence_reference).includes('"match_count":1')) {
+  throw new Error("Relay verified debit proof and digest were not persisted: "+JSON.stringify(relayFinalRows));
 }
 
 const valuation = await fetch(base+"/", {
@@ -178,4 +215,4 @@ if (finalized.verification_status !== "verified" || finalized.verification_metho
   throw new Error("finalized evidence did not persist the historical valuation and new digest: "+JSON.stringify(finalized));
 }
 
-console.log("PASS: Deno reader HTTP -> local PostgREST -> isolated PostgreSQL; OPTIONS/CORS, GET JWT/read-only contract, POST auth, DB-backed hash linkage, receipt-fee record/finalize RPCs, persisted evidence, idempotent replay, historical valuation, Relay missing-evidence rejection paths with no writes, and execution guards");
+console.log("PASS: Deno reader HTTP -> local PostgREST -> isolated PostgreSQL; OPTIONS/CORS, GET JWT/read-only contract, POST auth, DB-backed hash linkage, receipt-fee record/finalize RPCs, persisted evidence, idempotent replay, historical valuation, Relay Requests v3 HTTP record/replay and finalized origin-payer transfer reconciliation, and execution guards");
