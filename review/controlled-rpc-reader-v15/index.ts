@@ -5,6 +5,7 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const ADMIN_PASSWORD = Deno.env.get("NBD_ADMIN_PASSWORD") ?? "";
 const RELAY_API_KEY = Deno.env.get("RELAY_API_KEY") ?? "";
+const RELAY_API_BASE = Deno.env.get("NBD_RELAY_API_BASE") ?? "https://api.relay.link";
 const SOLANA_RPC = Deno.env.get("NBD_SOLANA_RPC_URL") ?? "https://api.mainnet-beta.solana.com";
 const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952adf163c4a11628f55a4df523b3ef";
@@ -355,7 +356,7 @@ async function recordRelayActualPlatformFee(cycleId: string, legId: string) {
       Number(webhook.origin_chain_id) !== chainIds[from] || Number(webhook.destination_chain_id) !== chainIds[to] ||
       !hasHash(webhook.tx_hashes, to, destinationHash) ||
       !/^[0-9a-f]{64}$/i.test(String(webhook.payload_sha256 ?? ""))) throw new Error("SIGNED_SUCCESS_WEBHOOK_WITH_BOTH_HASHES_REQUIRED");
-  const relayUrl = new URL("https://api.relay.link/requests/v3");
+  const relayUrl = new URL("/requests/v3", RELAY_API_BASE);
   relayUrl.searchParams.set("id", requestId);
   relayUrl.searchParams.set("limit", "2");
   relayUrl.searchParams.set("includeAuthenticatedData", "true");
