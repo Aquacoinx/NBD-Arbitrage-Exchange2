@@ -171,6 +171,11 @@ try {
   let inventoryReservationMatch = false;
   try {
     inventoryReservationMatch = !!nbdInventoryRow && !!nbbInventoryRow &&
+      nbdInventoryRow.wallet_address === candidate.wallets?.solana &&
+      String(nbbInventoryRow.wallet_address).toLowerCase() === String(candidate.wallets?.robinhood).toLowerCase() &&
+      nbdInventoryRow.verification_status === "verified" && nbbInventoryRow.verification_status === "verified" &&
+      Number(nbdInventoryRow.token_decimals) === ASSETS.NBD.decimals &&
+      Number(nbbInventoryRow.token_decimals) === ASSETS.NBB.decimals &&
       decimalToRaw(nbdInventoryRow.reserved_amount, ASSETS.NBD.decimals) === String(nbdAccount?.reserved_raw) &&
       decimalToRaw(nbbInventoryRow.reserved_amount, ASSETS.NBB.decimals) === String(nbbAccount?.reserved_raw);
   } catch { inventoryReservationMatch = false; }
@@ -196,10 +201,12 @@ try {
     independentlyVerified: true,
   } : null;
 
-  const nbbReference:any = evidence.priceRows[0] ?? null;
-  if (nbbReference) {
-    nbbReference.volume_24h_usd = String(nbbReference.verification_evidence?.volume_24h_usd ?? 0);
-  }
+  const nbbReference:any = evidence.priceRows[0] ? {
+    ...evidence.priceRows[0],
+    chain_id: Number(evidence.priceRows[0].chain_id),
+    token_decimals: Number(evidence.priceRows[0].token_decimals),
+    volume_24h_usd: String(evidence.priceRows[0].verification_evidence?.volume_24h_usd ?? 0),
+  } : null;
 
   const snapshot = adaptIndependentEvaluatorResponse(
     candidate,
