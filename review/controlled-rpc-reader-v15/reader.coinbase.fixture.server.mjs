@@ -8,7 +8,7 @@ http.createServer((req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   if (!url.pathname.endsWith("/products/SOL-USD/candles") ||
       url.searchParams.get("granularity") !== "60" ||
-      Number(url.searchParams.get("start")) / 1000 !== minute) {
+      Date.parse(url.searchParams.get("start") ?? "") / 1000 !== minute) {
     res.writeHead(400, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "unexpected historical candle request", path: url.pathname, query: Object.fromEntries(url.searchParams) }));
     return;
