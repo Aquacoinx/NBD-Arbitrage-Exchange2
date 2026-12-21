@@ -1,3 +1,4 @@
+/// <reference lib="deno.ns" />
 // Isolated candidate snapshot copied from deployed evaluator v19.
 // Only change from the inspected production source: correct canonical Solana USDC mint.
 // Not deployed. Review and test before any production replacement.
@@ -39,7 +40,7 @@ async function meteoraPoolDiagnostics(){
    rpc(SOL_RPC,"getAccountInfo",[baseVault.toBase58(),{encoding:"jsonParsed",commitment:"confirmed"}]),
    rpc(SOL_RPC,"getAccountInfo",[quoteVault.toBase58(),{encoding:"jsonParsed",commitment:"confirmed"}])
   ]);
-  const tokenInfo=(a:any)=>{const i=a?.value?.data?.parsed?.info,t=i?.tokenAmount;return {exists:!!a?.value,address:a?.value?undefined:null,program_owner:a?.value?.owner??null,mint:i?.mint??null,token_authority:i?.owner??null,raw_amount:t?.amount??null,ui_amount:t?.uiAmountString??null,decimals:t?.decimals??null,lamports:a?.value?.lamports??null}};
+  const tokenInfo=(a:any):any=>{const i=a?.value?.data?.parsed?.info,t=i?.tokenAmount;return {exists:!!a?.value,address:a?.value?undefined:null,program_owner:a?.value?.owner??null,mint:i?.mint??null,token_authority:i?.owner??null,raw_amount:t?.amount??null,ui_amount:t?.uiAmountString??null,decimals:t?.decimals??null,lamports:a?.value?.lamports??null}};
   const baseInfo=tokenInfo(base),quoteInfo=tokenInfo(quote);baseInfo.address=baseVault.toBase58();quoteInfo.address=quoteVault.toBase58();
   const data=pool?.value?.data?.[0]??"";
   return {ok:!!pool?.value&&!!base?.value&&!!quote?.value,pool_address:DBC_POOL,pool_exists:!!pool?.value,pool_program_owner:pool?.value?.owner??null,expected_dbc_program:DBC_PROGRAM,program_owner_matches:pool?.value?.owner===DBC_PROGRAM,lamports:pool?.value?.lamports??null,account_data_bytes:typeof data==="string"?Math.floor(atob(data).length):null,base_vault:baseInfo,quote_vault:quoteInfo,vault_derivation:"PDA seeds: token_vault + mint + pool, under Meteora DBC program",note:"Directly derived DBC vault PDA account reads; balances are current account data, not an executable liquidation quote."};
@@ -50,7 +51,7 @@ async function meteoraSdkSellQuote(amountRaw:string,slot:number){
   const connection=new Connection(SOL_RPC,"confirmed");
   const client=new DynamicBondingCurveClient(connection,"confirmed");
   const poolKey=new PublicKey(DBC_POOL),owner=new PublicKey(SOL_WALLET);
-  const state=await client.pool.getPoolWithConfig(poolKey);
+  const state=await (client.pool as any).getPoolWithConfig(poolKey);
   const virtualPool=state.virtualPool,config=state.poolConfigState;
   if(!virtualPool||!config)throw new Error("Meteora SDK did not return both pool and config state");
   const quote=client.pool.swapQuote2({virtualPool,config,swapBaseForQuote:true,swapMode:SwapMode.ExactIn,amountIn:new BN(amountRaw),slippageBps:50,hasReferral:false,currentPoint:new BN(slot)});
