@@ -10,6 +10,7 @@ export interface PersistedPriceRow {
   chain_id: number; token_address: string; token_symbol: string; token_decimals: number;
   price_usd: string; source: string; source_quote_id: string; observed_at: string;
   expires_at: string; status: string; verification_evidence: Record<string, unknown>;
+  liquidity_usd?: string | null; volume_24h_usd?: string | null; verification_method?: string;
 }
 export interface PersistedEvidenceInput {
   inventoryRows: PersistedInventoryRow[];
