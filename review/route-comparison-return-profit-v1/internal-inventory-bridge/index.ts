@@ -57,9 +57,15 @@ const nowDefault = () => Date.now();
 const positive = (n: number) => Number.isFinite(n) && n > 0;
 const nonNegative = (n: number) => Number.isFinite(n) && n >= 0;
 const toUnits = (raw: bigint, decimals: number) => Number(raw) / 10 ** decimals;
-const fromUnitsFloor = (amount: number, decimals: number) => {
-  if (!Number.isFinite(amount) || amount <= 0) return 0n;
-  return BigInt(Math.floor(amount * 10 ** decimals));
+const priceToScaled = (price: number) => BigInt(price.toFixed(18).replace(".", ""));
+const calculateOutputRaw = (inputRaw: bigint, sourceDecimals: number, targetDecimals: number,
+  sourcePriceUsd: number, targetPriceUsd: number) => {
+  const scale = 10n ** 18n;
+  const sourcePrice = priceToScaled(sourcePriceUsd);
+  const targetPrice = priceToScaled(targetPriceUsd);
+  if (sourcePrice <= 0n || targetPrice <= 0n) return 0n;
+  return (inputRaw * sourcePrice * (10n ** BigInt(targetDecimals))) /
+    ((10n ** BigInt(sourceDecimals)) * targetPrice);
 };
 function ageOk(timestamp: string, nowMs: number, maxAgeSeconds: number): boolean {
   const parsed = Date.parse(timestamp);
@@ -138,8 +144,9 @@ export function assessInventoryBridge(
   const targetDecimals = ASSETS[targetAsset].decimals;
   const inputAmount = toUnits(input, sourceDecimals);
   const inputValue = sourcePriceOk ? inputAmount * sourcePrice.priceUsd : null;
-  const outputUnits = sourcePriceOk && targetPriceOk ? inputValue! / targetPrice.priceUsd : null;
-  const outputRaw = outputUnits === null ? null : fromUnitsFloor(outputUnits, targetDecimals);
+  const outputRaw = sourcePriceOk && targetPriceOk
+    ? calculateOutputRaw(input, sourceDecimals, targetDecimals, sourcePrice.priceUsd, targetPrice.priceUsd)
+    : null;
   if (outputRaw !== null && outputRaw <= 0n) blockers.push("calculated_output_rounds_to_zero");
   if (targetFree !== null && outputRaw !== null && outputRaw > targetFree) blockers.push("insufficient_verified_free_target_inventory");
   const cost = costs(snapshot, blockers);
