@@ -10,7 +10,7 @@ assert.ok(!s.includes("if (!/^\\\\d+$/.test(feeRaw))"),"native fee regex is not 
 assert.ok(s.includes("evidence_reference: JSON.stringify(evidencePayload)"),"raw receipt evidence is persisted");
 assert.ok(s.includes("evidence_reference:JSON.stringify(digestPayload),evidence_digest:digest"),"historical valuation preserves and updates receipt evidence digest");
 assert.ok(s.includes("STORED_NATIVE_RECEIPT_EVIDENCE_INVALID"),"historical valuation fails closed on missing receipt evidence");
-assert.match(q,/service_role_required/);
+assert.match(q,/service_role_required/);\nassert.match(q,/v_digest is null/);\nassert.match(q,/v_amt is null/);\nassert.match(q,/v_usd is null/);\nassert.match(q,/is distinct from p_expected_digest/);\nassert.match(q,/invalid_final_evidence_digest/);
 assert.match(q,/fee_evidence_status_regression_forbidden/);
 assert.match(q,/cycle_leg_fee_evidence_native_relay_idempotency/);
 assert.match(q,/dflow_path_is_separate/);
