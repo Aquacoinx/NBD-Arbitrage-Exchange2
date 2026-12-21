@@ -15,16 +15,18 @@ Deno.test("Relay included fees are not separately deducted; missing gas/sponsors
   assertEquals(result.separatelyPayableCostsUsd, 0.01);
 });
 
-Deno.test("internal route rejects assumed fees and stale/non-independent prices", () => {
+Deno.test("internal inventory bridge keeps gross market conversion separate from replenishment costs", () => {
   const result = assessInternal({
     inputAmount: 100, inputPriceUsd: 0.01, outputPriceUsd: 0.00001,
     targetInventoryFree: 2_000_000, targetInventoryVerified: true,
     sourcePriceIndependent: false, targetPriceIndependent: true, pricesFresh: true,
-    actualChargesVerified: false, actualChargePercent: null,
+    bridgeCostsVerified: false, bridgeRebalancingCostsUsd: null,
   });
   assertFalse(result.eligible);
   assert(result.blockers.includes("independent_fresh_market_references_missing"));
-  assert(result.blockers.includes("actual_transfer_and_settlement_charges_unverified"));
+  assert(result.blockers.includes("bridge_rebalancing_and_settlement_costs_unverified"));
+  assertEquals(result.outputAmount, 100_000_000);
+  assertEquals(result.separatelyPayableCostsUsd, null);
 });
 
 Deno.test("return reward is added in NBD and requires independently verified positive net funding", () => {
@@ -51,10 +53,10 @@ Deno.test("no projected quote surplus can fund the return reward", () => {
 
 Deno.test("route comparison selects the higher verified net value only when both routes qualify", () => {
   const relay = { route: "relay" as const, eligible: true, outputAmount: 95, outputValueUsd: 0.95, separatelyPayableCostsUsd: 0.01, blockers: [] };
-  const internal = { route: "internal" as const, eligible: true, outputAmount: 97, outputValueUsd: 0.97, separatelyPayableCostsUsd: null, blockers: [] };
+  const internal = { route: "internal" as const, eligible: true, outputAmount: 97, outputValueUsd: 0.97, separatelyPayableCostsUsd: 0.02, blockers: [] };
   const result = compareRoutes(relay, internal);
   assertEquals(result.status, "BOTH_ELIGIBLE_COMPARABLE");
   assertEquals(result.preferred, "internal");
   assertEquals(result.relay_net_usd, 0.94);
-  assertEquals(result.internal_net_usd, 0.97);
+  assertEquals(result.internal_net_usd, 0.95);
 });
