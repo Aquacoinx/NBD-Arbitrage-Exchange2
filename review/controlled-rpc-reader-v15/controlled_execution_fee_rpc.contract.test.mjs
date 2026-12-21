@@ -6,7 +6,8 @@ assert.equal((s.match(/feeEvidenceRpc\("record_execution_fee_evidence"/g)||[]).l
 assert.equal((s.match(/feeEvidenceRpc\("finalize_execution_fee_evidence"/g)||[]).length,2);
 assert.doesNotMatch(s,/dbWrite\("cycle_leg_fee_evidence",\s*\{\s*method:\s*"(POST|PATCH)"/);
 assert.doesNotMatch(s,/verification_status:\s*"pending"[\s\S]{0,150}verified_at:\s*null/);
-assert.ok(s.includes(String.raw`if (!/^\\d+$/.test(feeRaw))`),"native receipt fee regex is corrected");
+assert.ok(s.includes(String.raw\`if (!/^\d+$/.test(feeRaw))\`),"native receipt fee regex accepts decimal digits only");
+assert.ok(!s.includes(String.raw\`if (!/^\\d+$/.test(feeRaw))\`),"native receipt fee regex is not over-escaped");
 assert.ok(s.includes("evidence_reference: JSON.stringify(evidencePayload)"),"raw receipt evidence is persisted");
 assert.match(q,/service_role_required/);
 assert.match(q,/fee_evidence_status_regression_forbidden/);
