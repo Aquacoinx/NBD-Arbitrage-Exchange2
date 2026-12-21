@@ -1,34 +1,32 @@
 # Controlled RPC reader rollback runbook
 
-**Status: prepared for review only. Do not execute against production without a separate explicit production-change approval.**
+**Status: review only. No reader replacement or candidate deployment has been performed.**
 
-## Current verified state
+## Verified production baseline
 
-- Production `round-cycle-realized-pnl-audit` remains ACTIVE v20.
-- Production `transaction-settlement-evidence-reader` remains ACTIVE v14.
-- The proposed RPC migration has not been applied. A read-only production catalog query returned no `arbitrage.record_execution_fee_evidence(jsonb)` or `arbitrage.finalize_execution_fee_evidence(uuid,text,jsonb)` functions.
-- Therefore there is currently no production RPC DDL to reverse. Do not run the candidate migration or a speculative DROP script as part of rollback.
+- Production `transaction-settlement-evidence-reader`: ACTIVE v14.
+- Exact deployed `index.ts` SHA-256: `7cdc26038448749164cb813e2a84e5257443460744c45e731f37a178464920c3`.
+- A byte-for-byte source snapshot is preserved at `review/controlled-rpc-reader-v15/rollback/transaction-settlement-evidence-reader-v14.index.ts`.
+- Production `round-cycle-realized-pnl-audit`: ACTIVE v20; source SHA-256 `98c9511c4ab8e2332be5ada1381487868c4006725f0efa96cc5c6831f1764ccc`.
 
-## Source rollback
+## Database state
 
-If a future, separately approved deployment of this candidate must be reverted:
+The additive controlled execution fee RPC migration **has been applied** and verified in production:
+- `arbitrage.record_execution_fee_evidence(jsonb)`
+- `arbitrage.finalize_execution_fee_evidence(uuid,text,jsonb)`
+- Associated idempotency indexes are installed.
+- EXECUTE is limited to `service_role`; anon/authenticated/PUBLIC cannot execute.
+- Evidence table direct INSERT/UPDATE/DELETE remains unavailable to `service_role`.
+- No rollback/drop migration is included or authorized. Do not remove RPCs or indexes while any caller may depend on them; preserve evidence rows.
 
-1. Restore the exact deployed v20 audit source, SHA-256:
-   `98c9511c4ab8e2332be5ada1381487868c4006725f0efa96cc5c6831f1764ccc`.
-2. Restore the exact deployed v14 receipt-reader source, SHA-256:
-   `7cdc26038448749164cb813e2a84e5257443460744c45e731f37a178464920c3`.
-3. Verify both functions report the expected ACTIVE versions and compare the restored source hashes against the values above.
-4. Verify the audit endpoint remains GET-only and reports read-only controls false. Verify the receipt reader's execution, signing, broadcasting, and funds-moved fields remain false.
-5. Keep all trading, approvals, signing, broadcasting, swaps, transfers, payouts, and funds movement disabled.
+## Reader rollback procedure (only after a separately approved candidate deployment)
 
-## Database rollback policy
-
-- Never delete fee-evidence rows during rollback.
-- Do not drop the RPC functions or their idempotency indexes while any deployed reader may call them.
-- Do not drop the indexes while evidence uniqueness depends on them.
-- If the additive migration is deployed in the future, first restore all callers to code that no longer invokes the RPCs; independently verify there are no callers and preserve evidence rows; then prepare and review a separate down-migration. That down-migration must account for the prior index definition before removing/replacing indexes.
-- This package intentionally contains no automatic DROP migration: the production catalog currently has no candidate RPC functions, and the prior generic idempotency-index definition must be preserved rather than guessed.
+1. Retrieve the preserved v14 source snapshot above.
+2. Restore it to the existing `transaction-settlement-evidence-reader` function only with explicit production deployment approval.
+3. Verify the function is ACTIVE and its deployed source SHA-256 equals `7cdc26038448749164cb813e2a84e5257443460744c45e731f37a178464920c3`.
+4. Verify GET/OPTIONS authorization and response contract, including read-only, no database write, no settlement record, no execution/signing/broadcasting, and no funds movement.
+5. Keep the additive RPCs and indexes in place until an independently reviewed database rollback is approved.
 
 ## Stop conditions
 
-Stop and do not proceed if either source hash differs, either function is not ACTIVE, any control is true, evidence rows would be deleted, or any caller/dependency remains unresolved.
+Stop if the v14 snapshot hash differs, function status is not ACTIVE, any safety control becomes true, or rollback would delete evidence or remove a dependency.
