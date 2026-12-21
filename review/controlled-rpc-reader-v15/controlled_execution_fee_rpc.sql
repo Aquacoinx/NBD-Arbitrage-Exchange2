@@ -242,6 +242,10 @@ begin
     raise exception 'dflow_path_is_separate';
   end if;
 
+  if v_old.fee_category not in ('other_execution_fee', 'relay_fee') then
+    raise exception 'fee_category_not_supported_by_rpc';
+  end if;
+
   if p_expected_digest is null
      or v_old.evidence_digest is distinct from p_expected_digest
   then
