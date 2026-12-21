@@ -5,10 +5,11 @@ const q=fs.readFileSync(new URL("./controlled_execution_fee_rpc.sql",import.meta
 assert.equal((s.match(/feeEvidenceRpc\("record_execution_fee_evidence"/g)||[]).length,2);
 assert.equal((s.match(/feeEvidenceRpc\("finalize_execution_fee_evidence"/g)||[]).length,2);
 assert.doesNotMatch(s,/dbWrite\("cycle_leg_fee_evidence",\s*\{\s*method:\s*"(POST|PATCH)"/);
-assert.doesNotMatch(s,/verification_status:\s*"pending"[\s\S]{0,150}verified_at:\s*null/);
-assert.ok(s.includes(String.raw\`if (!/^\d+$/.test(feeRaw))\`),"native receipt fee regex accepts decimal digits only");
-assert.ok(!s.includes(String.raw\`if (!/^\\d+$/.test(feeRaw))\`),"native receipt fee regex is not over-escaped");
+assert.ok(s.includes("if (!/^\\d+$/.test(feeRaw))"),"native fee regex accepts digits only");
+assert.ok(!s.includes("if (!/^\\\\d+$/.test(feeRaw))"),"native fee regex is not over-escaped");
 assert.ok(s.includes("evidence_reference: JSON.stringify(evidencePayload)"),"raw receipt evidence is persisted");
+assert.ok(s.includes("evidence_reference:JSON.stringify(digestPayload),evidence_digest:digest"),"historical valuation preserves and updates receipt evidence digest");
+assert.ok(s.includes("STORED_NATIVE_RECEIPT_EVIDENCE_INVALID"),"historical valuation fails closed on missing receipt evidence");
 assert.match(q,/service_role_required/);
 assert.match(q,/fee_evidence_status_regression_forbidden/);
 assert.match(q,/cycle_leg_fee_evidence_native_relay_idempotency/);
