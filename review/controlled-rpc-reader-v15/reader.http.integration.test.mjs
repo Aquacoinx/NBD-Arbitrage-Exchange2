@@ -56,7 +56,7 @@ if (posted.execution_enabled !== false || posted.signing_enabled !== false ||
 }
 
 const storedResponse = await fetch(
-  rest+"/cycle_leg_fee_evidence?select=id,cycle_id,leg_id,fee_category,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_source,evidence_digest,verification_status& id=eq."+encodeURIComponent(evidence.fee_record_id),
+  rest+"/cycle_leg_fee_evidence?select=id,cycle_id,leg_id,fee_category,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_source,evidence_digest,verification_status&id=eq."+encodeURIComponent(evidence.fee_record_id),
   { headers: { ...auth, apikey: token, "accept-profile": "arbitrage" } }
 );
 if (!storedResponse.ok) throw new Error("could not verify persisted evidence via PostgREST: "+storedResponse.status+" "+await storedResponse.text());
@@ -65,7 +65,7 @@ if (storedRows.length !== 1) throw new Error("expected exactly one persisted rec
 const stored = storedRows[0];
 if (stored.id !== evidence.fee_record_id || stored.cycle_id !== cycle || stored.leg_id !== leg ||
     stored.fee_category !== "other_execution_fee" || stored.fee_asset !== "SOL" ||
-    stored.fee_amount !== "0.000005" || Number(stored.fee_value_usd) !== 0 ||
+    Number(stored.fee_amount) !== 0.000005 || Number(stored.fee_value_usd) !== 0 ||
     stored.transaction_hash !== txHash || stored.evidence_source !== "solana_rpc_transaction_meta" ||
     stored.verification_status !== "pending" || !/^[0-9a-f]{64}$/.test(stored.evidence_digest)) {
   throw new Error("persisted evidence did not match the finalized chain-receipt fixture: "+JSON.stringify(stored));
