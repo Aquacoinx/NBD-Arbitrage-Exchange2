@@ -28,16 +28,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      postgrest:
-        image: postgrest/postgrest:v12.2.3
-        ports:
-          - 3000:3000
-        env:
-          PGRST_DB_URI: postgres://authenticator:authenticator@postgres:5432/fee_rpc_test
-          PGRST_DB_SCHEMAS: arbitrage
-          PGRST_DB_ANON_ROLE: anon
-          PGRST_JWT_SECRET: isolated-http-test-secret-at-least-32-bytes
-          PGRST_SERVER_PORT: 3000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,6 +52,14 @@ jobs:
         run: |
           cd review/controlled-rpc-reader-v15
           psql -h 127.0.0.1 -U postgres -d fee_rpc_test -v ON_ERROR_STOP=1 -f controlled_execution_fee_rpc.postgres.test.sql
+      - name: Start local PostgREST after isolated schema setup
+        run: |
+          docker run -d --network host --name local-postgrest \\
+            -e PGRST_DB_URI=postgres://authenticator:authenticator@127.0.0.1:5432/fee_rpc_test \\
+            -e PGRST_DB_SCHEMAS=arbitrage \\
+            -e PGRST_DB_ANON_ROLE=anon \\
+            -e PGRST_JWT_SECRET=isolated-http-test-secret-at-least-32-bytes \\
+            -e PGRST_SERVER_PORT=3000 postgrest/postgrest:v12.2.3
       - name: Wait for local PostgREST
         run: |
           for i in $(seq 1 30); do
