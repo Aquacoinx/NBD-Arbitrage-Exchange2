@@ -464,8 +464,12 @@ async function reconcileRelayPlatformFeeDebit(cycleId: string, legId: string) {
   if (String(row.evidence_source) !== "relay_requests_v3_authenticated_api") throw new Error("AUTHENTICATED_RELAY_REQUEST_EVIDENCE_REQUIRED");
   let detail: any;
   try { detail = JSON.parse(String(row.evidence_reference)); } catch { throw new Error("RELAY_FEE_EVIDENCE_JSON_INVALID"); }
-  if (String(detail.source_tx_hash).toLowerCase() !== sourceHash.toLowerCase() ||
-      String(detail.destination_tx_hash).toLowerCase() !== destinationHash.toLowerCase() ||
+  const sourceChainForHash = String(leg.from_chain ?? "").toLowerCase();
+  const destinationChainForHash = String(leg.to_chain ?? "").toLowerCase();
+  const chainHashEqual = (left: unknown, right: string, chainName: string) =>
+    chainName === "solana" ? String(left) === right : String(left).toLowerCase() === right.toLowerCase();
+  if (!chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash) ||
+      !chainHashEqual(detail.destination_tx_hash, destinationHash, destinationChainForHash) ||
       String(detail.relay_status).toLowerCase() !== "success" ||
       !/^0x[0-9a-f]{64}$/i.test(String(detail.relay_request_id ?? ""))) throw new Error("RELAY_REQUEST_AND_BOTH_LEG_HASHES_MUST_MATCH");
   if (detail.payer_attribution_complete !== true ||
@@ -617,11 +621,18 @@ Deno.serve(async (req: Request) => {
   try {
     const leg = await dbLeg(cycleId, legId);
     if (!leg) return reply({ ok: false, error: "CYCLE_LEG_NOT_FOUND", read_only: true }, 404);
-    const linkedHashes = [leg.tx_hash, leg.source_tx_hash, leg.destination_tx_hash].filter(Boolean).map((x: string) => String(x));
-    const chain = String(leg.from_chain ?? "").toLowerCase();
-    const hashLinked = chain === "solana"
-      ? linkedHashes.includes(hash)
-      : linkedHashes.some((x: string) => x.toLowerCase() === hash.toLowerCase());
+    const sourceChain = String(leg.from_chain ?? "").toLowerCase();
+    const destinationChain = String(leg.to_chain ?? "").toLowerCase();
+    const sameChainHash = (stored: unknown, chainName: string) => {
+      if (!stored) return false;
+      const value = String(stored);
+      return chainName === "solana" ? value === hash : value.toLowerCase() === hash.toLowerCase();
+    };
+    const hashLinked =
+      sameChainHash(leg.tx_hash, sourceChain) ||
+      sameChainHash(leg.source_tx_hash, sourceChain) ||
+      sameChainHash(leg.destination_tx_hash, destinationChain);
+    const chain = sourceChain;
     if (!hashLinked) return reply({ ok: false, error: "TX_HASH_NOT_LINKED_TO_THIS_LEG", read_only: true, leg_id: legId }, 409);
     let evidence: any;
     if (chain === "solana") {
