@@ -1,14 +1,10 @@
 do $$
 begin
   if not exists (select 1 from pg_roles where rolname = 'nbd_candidate_reader') then
-    create role nbd_candidate_reader
-      login noinherit nosuperuser nobypassrls nocreaterole nocreatedb noreplication;
+    create role nbd_candidate_reader login noinherit;
   end if;
 end
 $$;
-
-alter role nbd_candidate_reader
-  login noinherit nosuperuser nobypassrls nocreaterole nocreatedb noreplication;
 
 revoke all on schema arbitrage from nbd_candidate_reader;
 grant usage on schema arbitrage to nbd_candidate_reader;
