@@ -193,7 +193,7 @@ try {
     (Date.parse(observedAt) - Date.parse(r.snapshot_observed_at)) / 1000 <= maxAgeSeconds
   ) && accountRows.length === 2;
 
-  const reservationEvidence: ReservationEvidence | null = snapshotsValid ? {
+  const reservationEvidence: ReservationEvidence | null = snapshotsValid && nbdAccount && nbbAccount ? {
     nbdReservedRaw: String(nbdAccount.reserved_raw),
     nbbReservedRaw: String(nbbAccount.reserved_raw),
     observedAt: new Date(Math.min(...snapshotTimes)).toISOString(),
