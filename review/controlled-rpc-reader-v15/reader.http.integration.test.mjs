@@ -7,6 +7,7 @@ const payload = b64({ role: "service_role", exp: Math.floor(Date.now()/1000)+300
 const signature = createHmac("sha256", secret).update(header+"."+payload).digest("base64url");
 const token = header+"."+payload+"."+signature;
 const base = "http://127.0.0.1:8000";
+const baseV14 = "http://127.0.0.1:8001";
 const rest = "http://127.0.0.1:3001/rest/v1";
 const cycle = "11111111-1111-4111-8111-111111111111";
 const leg = "22222222-2222-4222-8222-222222222222";
@@ -26,6 +27,22 @@ if (getRead.status !== 200 || getBody.read_only !== true || getBody.database_wri
     getBody.settlement_record_created !== false || getBody.execution_enabled !== false ||
     getBody.signing_enabled !== false || getBody.broadcasting_enabled !== false || getBody.funds_moved !== false) {
   throw new Error("GET read-only/JWT compatibility contract failed: "+getRead.status+" "+JSON.stringify(getBody));
+}
+
+// Compare unauthenticated and authenticated-invalid GET plus OPTIONS against the byte-preserved v14 handler.
+const v14Options = await fetch(baseV14+"/", { method: "OPTIONS" });
+const v14NoAuth = await fetch(baseV14+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash=wrong");
+const v14BadGet = await fetch(baseV14+"/", { headers: auth });
+if (v14Options.status !== options.status ||
+    v14Options.headers.get("access-control-allow-methods") !== options.headers.get("access-control-allow-methods") ||
+    v14NoAuth.status !== noAuth.status ||
+    v14BadGet.status !== getNoAuth.status) {
+  throw new Error("candidate OPTIONS/GET/JWT behavior differs from preserved v14 contract");
+}
+const v14BadBody = await v14BadGet.json();
+const candidateBadBody = await getNoAuth.json();
+if (v14BadBody.error !== candidateBadBody.error || v14BadBody.read_only !== candidateBadBody.read_only) {
+  throw new Error("candidate authenticated-invalid GET response differs from v14: "+JSON.stringify({v14:v14BadBody,candidate:candidateBadBody}));
 }
 
 const noAuth = await fetch(base+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash=wrong");
