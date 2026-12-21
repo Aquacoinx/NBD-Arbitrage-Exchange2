@@ -24,8 +24,8 @@ export interface InternalQuote {
   sourcePriceIndependent: boolean;
   targetPriceIndependent: boolean;
   pricesFresh: boolean;
-  actualChargesVerified: boolean;
-  actualChargePercent?: number | null;
+  bridgeCostsVerified: boolean;
+  bridgeRebalancingCostsUsd?: number | null;
 }
 export interface RouteAssessment {
   route: RouteKind;
@@ -61,18 +61,17 @@ export function assessInternal(q: InternalQuote): RouteAssessment {
   if (!finitePositive(q.inputPriceUsd) || !finitePositive(q.outputPriceUsd)) blockers.push("market_prices_unverified");
   if (!q.sourcePriceIndependent || !q.targetPriceIndependent || !q.pricesFresh) blockers.push("independent_fresh_market_references_missing");
   if (!q.targetInventoryVerified || !finitePositive(q.targetInventoryFree)) blockers.push("verified_free_target_inventory_missing");
-  if (!q.actualChargesVerified || q.actualChargePercent == null || !Number.isFinite(q.actualChargePercent) || q.actualChargePercent < 0) blockers.push("actual_transfer_and_settlement_charges_unverified");
+  if (!q.bridgeCostsVerified || q.bridgeRebalancingCostsUsd == null || !Number.isFinite(q.bridgeRebalancingCostsUsd) || q.bridgeRebalancingCostsUsd < 0) blockers.push("bridge_rebalancing_and_settlement_costs_unverified");
   const grossUsd = q.inputAmount * q.inputPriceUsd;
   const grossOutput = grossUsd / q.outputPriceUsd;
-  const chargePct = q.actualChargesVerified && q.actualChargePercent != null ? q.actualChargePercent : 0;
-  const output = grossOutput * (1 - chargePct / 100);
+  const output = grossOutput;
   if (q.targetInventoryVerified && q.targetInventoryFree < output) blockers.push("insufficient_verified_free_target_inventory");
   return {
     route: "internal",
     eligible: blockers.length === 0,
     outputAmount: Number.isFinite(output) ? output : null,
     outputValueUsd: Number.isFinite(output) ? output * q.outputPriceUsd : null,
-    separatelyPayableCostsUsd: null,
+    separatelyPayableCostsUsd: q.bridgeCostsVerified && q.bridgeRebalancingCostsUsd != null && Number.isFinite(q.bridgeRebalancingCostsUsd) ? q.bridgeRebalancingCostsUsd : null,
     blockers,
   };
 }
@@ -121,9 +120,10 @@ export function calculateReturnReward(input: {
 export function compareRoutes(relay: RouteAssessment, internal: RouteAssessment) {
   const relayNetUsd = relay.eligible && relay.outputValueUsd != null && relay.separatelyPayableCostsUsd != null
     ? relay.outputValueUsd - relay.separatelyPayableCostsUsd : null;
-  // Internal output is already net of verified internal charges; it has no separately
-  // payable cost field unless a future verifier supplies one.
-  const internalNetUsd = internal.eligible ? internal.outputValueUsd : null;
+  // Internal output is gross inventory exchange value; subtract separately verified
+  // bridge rebalancing/settlement costs only when supported by evidence.
+  const internalNetUsd = internal.eligible && internal.outputValueUsd != null && internal.separatelyPayableCostsUsd != null
+    ? internal.outputValueUsd - internal.separatelyPayableCostsUsd : null;
   if (relayNetUsd == null && internalNetUsd == null) {
     return { status: "BLOCKED_NO_ELIGIBLE_ROUTE", preferred: null, relay_net_usd: relayNetUsd, internal_net_usd: internalNetUsd };
   }
