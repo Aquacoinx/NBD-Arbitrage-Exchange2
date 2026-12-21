@@ -49,7 +49,7 @@ async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,
  const q=normalize(id,"Relay",oc,dc,ia,oa,amount,out??"0",rid,b.fees??b.details?.fees,{http_status:r.status,request_id:rid,steps_found:steps,
   reported_output_currency:matched?{chainId:matched.chainId,address:matched.address,symbol:matched.symbol,decimals:matched.decimals}:null,
   reported_currency_candidates:currencies.slice(0,20),relay_party_identity:{requested_user:user,requested_recipient:recipient,reported_sender:b?.details?.sender??null,reported_recipient:b?.details?.recipient??null},
-  relay_fee_semantics:"UNVERIFIED_NOT_DEDUCTED",quote_expiry:b?.details?.timeEstimate??b?.expiry??null,
+  relay_fee_semantics:"Relay quote fee components are reflected in quoted output; do not deduct again.",fee_currency:b?.fees?.currency??null,fee_sponsorship:b?.feeSponsorship??null,origin_gas:b?.originGas??null,origin_gas_status:b?.originGas?"SEPARATELY_REPORTED":"NOT_RETURNED_ZERO_OR_SOLVER_PAID_UNKNOWN",time_estimate_seconds:b?.details?.timeEstimate??null,quote_expiry:null,
   quote_found:r.ok&&steps>0&&!!out,error:r.ok?(out?null:"Relay v3 response did not expose a recognized output amount."):String(b.message??b.error?.message??"Relay v3 quote failed").slice(0,300)});
  q.output_token_identity_verified=!!matched;
  q.relay_party_identity_verified=!!b?.details?.sender&&!!b?.details?.recipient&&String(b.details.sender).toLowerCase()===user.toLowerCase()&&String(b.details.recipient).toLowerCase()===recipient.toLowerCase();
@@ -64,13 +64,27 @@ function response(x:any,status=200){return new Response(JSON.stringify(x),{statu
 function relayFeeDiagnostics(legs:any[]){
  const relayLegs=legs.filter(q=>q.provider==="Relay");
  const byLeg=relayLegs.map(q=>{
-  const items=(Array.isArray(q.fees)?q.fees:[]).flatMap((group:any)=>group&&typeof group==="object"?Object.entries(group):[]);
-  const disclosed=items.map(([category,v]:any)=>({category,currency:v?.currency?.symbol??null,amount:v?.amountFormatted??v?.amount??null,amount_usd:v?.amountUsd??null}));
-  const totalUsd=items.reduce((sum:number,[,v]:any)=>sum+(Number(v?.amountUsd)||0),0);
-  return {leg_id:q.id,disclosed_fee_items:disclosed,reported_fee_total_usd:totalUsd.toFixed(6),warning:"Provider-reported diagnostic only; do not add to the cycle loss unless provider semantics confirm these fees are not already reflected in quoted output."};
+  const root=Array.isArray(q.fees)?(q.fees[0]??{}):(q.fees??{});
+  const currency=root.currency??q.fee_currency??null;
+  const categories=["swap","execution","platform","app"];
+  const disclosed=categories.flatMap((category:string)=>{
+   const v=root[category];if(!v||typeof v!=="object")return [];
+   return [{category,currency:currency?{chain_id:currency.chainId??null,address:currency.address??null,symbol:currency.symbol??null,decimals:currency.decimals??null}:null,amount:v.amountFormatted??v.amount??null,amount_usd:v.usd??v.amountUsd??null}];
+  });
+  const totalUsd=disclosed.reduce((sum:number,v:any)=>sum+(Number(v.amount_usd)||0),0);
+  const sponsorship=q.fee_sponsorship??null;
+  const sponsorshipSummary=sponsorship?{
+   quoted_user_pays_total:sponsorship.quoted?.userPaysTotal??null,
+   quoted_sponsored_total:sponsorship.quoted?.sponsoredTotal??null,
+   actual_user_pays_total:sponsorship.actual?.userPaysTotal??null,
+   actual_sponsored_total:sponsorship.actual?.sponsoredTotal??null,
+   selected_components:sponsorship.actual?.selectedComponents??sponsorship.quoted?.selectedComponents??null
+  }:null;
+  const gas=q.origin_gas??null;
+  return {leg_id:q.id,fee_currency:currency?{chain_id:currency.chainId??null,address:currency.address??null,symbol:currency.symbol??null,decimals:currency.decimals??null}:null,disclosed_fee_items:disclosed,quote_included_fee_components_usd:totalUsd.toFixed(6),sponsorship:sponsorshipSummary,origin_gas:gas?{currency:gas.currency??null,amount_raw:gas.amount??null,amount_formatted:gas.amountFormatted??null,amount_usd:gas.amountUsd??null,accounting:"separate origin gas when reported"}:{status:q.origin_gas_status??"NOT_RETURNED_ZERO_OR_SOLVER_PAID_UNKNOWN"},warning:"Swap/execution/platform/app fee components are quote-included and must not be deducted twice. Sponsorship totals are a payer split, not additional fees. Separately reported origin gas is counted once only after confirming it is not sponsor-paid."};
  });
- const total=byLeg.reduce((sum:number,q:any)=>sum+Number(q.reported_fee_total_usd),0);
- return {legs:byLeg,reported_relay_fee_total_usd:total.toFixed(6),counted_against_cycle_pnl:false,warning:"Relay fee fields may be informational or already reflected in currencyOut. This figure is not an extra deduction and is not a complete all-in cost total."};
+ const total=byLeg.reduce((sum:number,q:any)=>sum+Number(q.quote_included_fee_components_usd),0);
+ return {legs:byLeg,quote_included_fee_components_usd:total.toFixed(6),counted_against_cycle_pnl:false,warning:"Relay fee components are shown for reconciliation only because their economic effect is already reflected in quoted output. Origin gas and sponsorship payer split remain separate evidence; no additional fee is deducted here."};
 }
 
 function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative=n<0n,abs=negative?-n:n,base=10n**BigInt(decimals),whole=abs/base,frac=(abs%base).toString().padStart(decimals,"0").replace(/0+$/,"");return (negative?"-":"")+whole.toString()+(frac?"."+frac:"");}
