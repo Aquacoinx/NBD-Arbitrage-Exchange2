@@ -1,5 +1,5 @@
 import { assertEquals, assertFalse, assertTrue } from "jsr:@std/assert@1";
-import { assessInternal, assessRelay, calculateReturnReward } from "./route-comparison-policy.ts";
+import { assessInternal, assessRelay, calculateReturnReward, compareRoutes } from "./route-comparison-policy.ts";
 
 Deno.test("Relay included fees are not separately deducted; missing gas/sponsorship blocks route", () => {
   const result = assessRelay({
@@ -46,4 +46,14 @@ Deno.test("no projected quote surplus can fund the return reward", () => {
   });
   assertFalse(result.funded);
   assertTrue(result.blockers.includes("verified_realized_profit_missing"));
+});
+
+Deno.test("route comparison selects the higher verified net value only when both routes qualify", () => {
+  const relay = { route: "relay" as const, eligible: true, outputAmount: 95, outputValueUsd: 0.95, separatelyPayableCostsUsd: 0.01, blockers: [] };
+  const internal = { route: "internal" as const, eligible: true, outputAmount: 97, outputValueUsd: 0.97, separatelyPayableCostsUsd: null, blockers: [] };
+  const result = compareRoutes(relay, internal);
+  assertEquals(result.status, "BOTH_ELIGIBLE_COMPARABLE");
+  assertEquals(result.preferred, "internal");
+  assertEquals(result.relay_net_usd, 0.94);
+  assertEquals(result.internal_net_usd, 0.97);
 });
