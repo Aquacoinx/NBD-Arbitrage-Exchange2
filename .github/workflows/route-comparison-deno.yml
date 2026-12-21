@@ -1,6 +1,7 @@
 name: NBD route comparison Deno tests
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - "review/route-comparison-return-profit-v1"
@@ -40,3 +41,13 @@ jobs:
             review/route-comparison-return-profit-v1/internal-inventory-bridge/evidence-adapter.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/evaluator-mint-config.test.ts
+      - name: Require isolated read-only database evidence (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SUPABASE_READONLY_DATABASE_URL: ${{ secrets.SUPABASE_READONLY_DATABASE_URL }}
+        run: |
+          if [ -z "$SUPABASE_READONLY_DATABASE_URL" ]; then
+            echo "Missing repository secret SUPABASE_READONLY_DATABASE_URL. Configure a dedicated database role with SELECT-only privileges on the five evidence tables; do not use service_role or postgres credentials."
+            exit 1
+          fi
+          deno run --allow-env=SUPABASE_READONLY_DATABASE_URL --allow-net review/route-comparison-return-profit-v1/internal-inventory-bridge/read-only-db-preflight.ts
