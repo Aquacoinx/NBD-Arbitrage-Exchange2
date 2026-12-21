@@ -33,7 +33,18 @@ Deno.test("Relay fee evidence preserves shared currency, sponsorship split, and 
 Deno.test("route selector fails closed while Relay and internal costs remain unverified", () => {
   assertStringIncludes(source, 'status:"DIAGNOSTIC_BOTH_ROUTES_NOT_YET_ELIGIBLE"');
   assertStringIncludes(source, "selection_allowed:false");
-  assertStringIncludes(source, "internal_conversion_fee_is_assumption_not_verified_actual_charge");
+  assertStringIncludes(source, "internal_bridge_inventory_and_rebalancing_costs_not_verified");
+});
+
+Deno.test("internal NBD-NBB bridge uses two-sided prefunded inventory, not Jupiter/Pons fee assumptions", () => {
+  assertStringIncludes(source, 'bridge_model:"prefunded_two_sided_inventory_exchange_with_separate_rebalancing"');
+  assertStringIncludes(source, "source_capacity_verified:sourceCapacityVerified");
+  assertStringIncludes(source, "target_capacity_verified:targetCapacityVerified");
+  assertStringIncludes(source, "output_amount:q.gross_output??null");
+  assertStringIncludes(source, "legacy_fee_assumptions_ignored");
+  assertStringIncludes(source, "2% assumption belongs to Jupiter USDC↔NBD swaps and the 4% assumption belongs to Pons USDG↔NBB swaps.");
+  assertStringIncludes(source, "internal_bridge_rebalancing_and_settlement_costs_not_verified");
+  assertStringIncludes(source, "bridge_rebalancing_costs_verified:false");
 });
 
 Deno.test("six-leg round trip preserves two cycles of three legs and the USDG cross-cycle link", () => {
