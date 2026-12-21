@@ -89,7 +89,7 @@ rpc(SOL_RPC,"getSlot",[{commitment:"confirmed"}])
 ]);
 const sum=(x:any)=> (x?.value??[]).reduce((a:bigint,v:any)=>a+BigInt(v.account.data.parsed.info.tokenAmount.amount),0n);
 const nbd=sum(nAccounts),usdc=sum(uAccounts),nbb=BigInt(nbbH),usdg=BigInt(usdgH),nbbAllow=BigInt(nbbA),usdgAllow=BigInt(usdgA),reserve=BigInt(resH);
-const [solLiquidation,rhLiquidation]=await Promise.all([
+const [solLiquidation,rhLiquidation]: any[] = await Promise.all([
 nbd>0n?jupSell(nbd.toString()):Promise.resolve({ok:false,error:"No NBD inventory"}),
 nbb>0n&&nbbAllow>0n?ponsSell(nbb<nbbAllow?nbb:nbbAllow):Promise.resolve({ok:false,error:nbb===0n?"No NBB inventory":"No NBB allowance available"})
 ]);
@@ -102,7 +102,7 @@ const meteoraPool=await meteoraPoolDiagnostics();
 const nbdDexPrice=await dexPrice(NBD,USDC);
 const priceIsTrusted=(p:any)=>p?.ok===true&&p.confidence==="high"&&p.thin_liquidity===false&&Number.isFinite(Number(p.usd))&&Number(p.usd)>0&&Number(p.meta?.lag_ms??999999)<=15000;
 const usdgUsd=priceIsTrusted(usdgPrice)?Number(usdgPrice.usd):null;
-const ethUsd=priceIsTrusted(usdgPrice)?(Number(usdgPrice.eth_usd)>0?Number(usdgPrice.eth_usd):(Number(usdgPrice.eth)>0?usdgUsd/Number(usdgPrice.eth):null)):null;
+const ethUsd=priceIsTrusted(usdgPrice)?(Number(usdgPrice.eth_usd)>0?Number(usdgPrice.eth_usd):(Number(usdgPrice.eth)>0&&usdgUsd!==null?usdgUsd/Number(usdgPrice.eth):null)):null;
 const rhGasUnits=rhLiquidation.estimated_gas?BigInt(rhLiquidation.estimated_gas):null;
 const rhGasWei=rhGasUnits===null?null:rhGasUnits*BigInt(gasH);
 const rhGasEth=rhGasWei===null?null:Number(rhGasWei)/1e18;
