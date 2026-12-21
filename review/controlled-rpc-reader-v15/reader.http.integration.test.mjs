@@ -33,14 +33,15 @@ if (getRead.status !== 200 || getBody.read_only !== true || getBody.database_wri
 const v14Options = await fetch(baseV14+"/", { method: "OPTIONS" });
 const v14NoAuth = await fetch(baseV14+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash=wrong");
 const v14BadGet = await fetch(baseV14+"/", { headers: auth });
+const candidateBadGet = await fetch(base+"/", { headers: auth });
 if (v14Options.status !== options.status ||
     v14Options.headers.get("access-control-allow-methods") !== options.headers.get("access-control-allow-methods") ||
-    v14NoAuth.status !== noAuth.status ||
-    v14BadGet.status !== getNoAuth.status) {
+    v14NoAuth.status !== getNoAuth.status ||
+    v14BadGet.status !== candidateBadGet.status) {
   throw new Error("candidate OPTIONS/GET/JWT behavior differs from preserved v14 contract");
 }
 const v14BadBody = await v14BadGet.json();
-const candidateBadBody = await getNoAuth.json();
+const candidateBadBody = await candidateBadGet.json();
 if (v14BadBody.error !== candidateBadBody.error || v14BadBody.read_only !== candidateBadBody.read_only) {
   throw new Error("candidate authenticated-invalid GET response differs from v14: "+JSON.stringify({v14:v14BadBody,candidate:candidateBadBody}));
 }
