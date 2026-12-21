@@ -157,7 +157,7 @@ try {
   const accountRows = [nbdAccount, nbbAccount];
   const snapshotTimes = accountRows.map((r:any) => Date.parse(r?.snapshot_observed_at ?? ""));
   function decimalToRaw(value:string, decimals:number):string {
-    const m = /^(\\d+)(?:\\.(\\d+))?$/.exec(value);
+    const m = /^(\d+)(?:\.(\d+))?$/.exec(value);
     if (!m) throw new Error("inventory_reserved_amount_invalid");
     const fraction = m[2] ?? "";
     if (fraction.length > decimals && /[^0]/.test(fraction.slice(decimals))) {
