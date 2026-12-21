@@ -13,7 +13,7 @@ Deno.test("Relay route uses v3 exact-input quote and verifies destination token 
   assertStringIncludes(source, 'https://api.relay.link/quote/v3');
   assertStringIncludes(source, "q.output_token_identity_verified=!!matched");
   assertStringIncludes(source, "q.quote_verified=!!(r.ok&&steps>0&&out&&rid");
-  assertStringIncludes(source, String.raw`&&/^\\d+$/.test(out)`);
+  assertStringIncludes(source, "&&/^\\d+$/.test(out)");
 });
 
 Deno.test("route selector fails closed while Relay and internal costs remain unverified", () => {
