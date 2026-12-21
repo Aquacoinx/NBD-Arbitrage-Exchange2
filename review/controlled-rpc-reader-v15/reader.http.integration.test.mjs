@@ -10,7 +10,7 @@ const base = "http://127.0.0.1:8000";
 const rest = "http://127.0.0.1:3001/rest/v1";
 const cycle = "11111111-1111-4111-8111-111111111111";
 const leg = "22222222-2222-4222-8222-222222222222";
-const txHash = "1111111111111111111111111111111111111111111111111111111111111111";
+const txHash = "2222222222222222222222222222222222222222222222222222222222222222";
 const auth = { authorization: "Bearer "+token };
 
 const noAuth = await fetch(base+"/?cycle_id="+cycle+"&leg_id="+leg+"&tx_hash=wrong");
