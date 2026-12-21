@@ -53,7 +53,7 @@ async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,
   quote_found:r.ok&&steps>0&&!!out,error:r.ok?(out?null:"Relay v3 response did not expose a recognized output amount."):String(b.message??b.error?.message??"Relay v3 quote failed").slice(0,300)});
  q.output_token_identity_verified=!!matched;
  q.relay_party_identity_verified=!!b?.details?.sender&&!!b?.details?.recipient&&String(b.details.sender).toLowerCase()===user.toLowerCase()&&String(b.details.recipient).toLowerCase()===recipient.toLowerCase();
- q.quote_verified=!!(r.ok&&steps>0&&out&&rid&&/^\\d+$/.test(out)&&BigInt(out)>0n&&matched);
+ q.quote_verified=!!(r.ok&&steps>0&&out&&rid&&/^\d+$/.test(out)&&BigInt(out)>0n&&matched);
  if(r.ok&&out&&!matched)q.error="Relay v3 destination token identity did not match the requested chain and address.";
  return q;
 }
