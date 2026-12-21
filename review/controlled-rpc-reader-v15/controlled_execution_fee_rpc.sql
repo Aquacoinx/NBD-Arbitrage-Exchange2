@@ -73,9 +73,22 @@ begin
     where l.id = v_leg
       and l.cycle_id = v_cycle
       and (
-        lower(coalesce(l.source_tx_hash, '')) = lower(v_hash)
-        or lower(coalesce(l.tx_hash, '')) = lower(v_hash)
-        or lower(coalesce(l.destination_tx_hash, '')) = lower(v_hash)
+        (
+          lower(l.from_chain) = 'solana'
+          and (
+            l.source_tx_hash = v_hash
+            or l.tx_hash = v_hash
+            or l.destination_tx_hash = v_hash
+          )
+        )
+        or (
+          lower(l.from_chain) in ('robinhood', 'robinhood_chain')
+          and (
+            lower(coalesce(l.source_tx_hash, '')) = lower(v_hash)
+            or lower(coalesce(l.tx_hash, '')) = lower(v_hash)
+            or lower(coalesce(l.destination_tx_hash, '')) = lower(v_hash)
+          )
+        )
       )
   ) then
     raise exception 'fee_transaction_not_linked_to_leg';
