@@ -57,9 +57,9 @@ export function adaptIndependentEvaluatorResponse(
   return {
     nbdInventory:inventory("NBD",response.balances?.solana_NBD??"0",String(response.observed?.solana_slot??"")),
     nbbInventory:inventory("NBB",response.balances?.robinhood_NBB??"0",String(response.observed?.robinhood_block??"")),
-    nbdPrice:{asset:"NBD",priceUsd:positive(nbd?.usd)?nbd.usd:0,source:nbd?.price_source??"missing",
+    nbdPrice:{asset:"NBD",priceUsd:nbd?.usd!=null&&positive(nbd.usd)?nbd.usd:0,source:nbd?.price_source??"missing",
       observationId:dex?.pair_address??"",observedAt,independentlyVerified:nbdVerified},
-    nbbPrice:{asset:"NBB",priceUsd:positive(nbb?.usd)?nbb.usd:0,source:nbb?.source_pool??"Crius plus independent market reference",
+    nbbPrice:{asset:"NBB",priceUsd:nbb?.usd!=null&&positive(nbb.usd)?nbb.usd:0,source:nbb?.source_pool??"Crius plus independent market reference",
       observationId:ref?.source_quote_id??"",observedAt,independentlyVerified:nbbVerified},
     replenishmentCosts,maxAgeSeconds,
   };
