@@ -1,0 +1,26 @@
+name: NBD route comparison Deno tests
+
+on:
+  pull_request:
+    paths:
+      - "review/route-comparison-return-profit-v1/**"
+      - ".github/workflows/route-comparison-deno.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deno-contract-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v4
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run route policy and six-leg integration contract tests
+        run: |
+          deno test --allow-read \
+            review/route-comparison-return-profit-v1/route-comparison-policy.test.ts \
+            review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/six-leg-integration.contract.test.ts
