@@ -155,7 +155,7 @@ insert into arbitrage.cycle_leg_accounting(
   '11111111-1111-4111-8111-111111111111',
   1, 'solana', 'SOL', 'So11111111111111111111111111111111111111112',
   1, 'robinhood', 'NBB', '0x0000000000000000000000000000000000000001',
-  '0xabc123', '0xdifferent-source-hash'
+  '1111111111111111111111111111111111111111111111111111111111111111', '2222222222222222222222222222222222222222222222222222222222222222'
 );
 
 \i controlled_execution_fee_rpc.sql
@@ -191,7 +191,7 @@ declare
     'fee_asset', 'SOL',
     'fee_amount', '0.000005',
     'fee_value_usd', '0.001',
-    'transaction_hash', '0xabc123',
+    'transaction_hash', '1111111111111111111111111111111111111111111111111111111111111111',
     'evidence_source', 'solana_rpc_transaction_meta',
     'evidence_reference', '{"meta":{"fee":5000}}',
     'evidence_digest', repeat('a', 64),
