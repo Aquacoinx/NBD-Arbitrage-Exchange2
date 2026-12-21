@@ -31,11 +31,14 @@ Deno.test("reward evidence is scoped to matching round trip and both settlement 
   assertStringIncludes(source, "system_net_after_reward_usd:systemNetAfterRewardUsd");
 });
 
-Deno.test("candidate remains read-only with all execution controls disabled and no subsidy sizing", () => {\n  assertStringIncludes(source, "status:platform_subsidy_sizing_disabled");\n  assert(!source.includes("await centralWalletTopup(e.output_raw"));
+Deno.test("candidate remains read-only with all execution controls disabled and no subsidy sizing", () => {
+  assertStringIncludes(source, 'status:"platform_subsidy_sizing_disabled"');
+  assert(!source.includes("await centralWalletTopup(e.output_raw"));
   assertStringIncludes(source, "trading_enabled:false");
   assertStringIncludes(source, "signing_enabled:false");
   assertStringIncludes(source, "broadcasting_enabled:false");
   assertStringIncludes(source, "approvals_enabled:false");
   assertStringIncludes(source, "swaps_enabled:false");
   assertStringIncludes(source, "funds_moved:false");
+  assertStringIncludes(source, 'if(req.method!=="GET")return response({ok:false,error:"GET only",read_only:true},405)');
 });
