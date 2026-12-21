@@ -234,7 +234,8 @@ async function receiptFeeWrite(cycleId: string, legId: string, hash: string, cha
   if (!/^\d+$/.test(feeRaw)) throw new Error("INVALID_RECEIPT_NATIVE_FEE");
   const evidencePayload = { chain, tx_hash: (chain === "solana" || chain === "sol") ? hash : hash.toLowerCase(), block_reference: blockRef, fee_raw: feeRaw, fee_asset: feeAsset, receipt_evidence: receiptEvidence };
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(evidencePayload))))).map(x => x.toString(16).padStart(2,"0")).join("");
-  const query = new URLSearchParams({ select: "id,evidence_digest,verification_status", leg_id: "eq." + legId, transaction_hash: "eq." + hash, fee_category: "eq.other_execution_fee", limit: "1" });
+  const lookupHash = (chain === "solana" || chain === "sol") ? hash : hash.toLowerCase();
+  const query = new URLSearchParams({ select: "id,evidence_digest,verification_status", leg_id: "eq." + legId, transaction_hash: "eq." + lookupHash, fee_category: "eq.other_execution_fee", limit: "1" });
   const prior = await dbWrite("cycle_leg_fee_evidence?" + query.toString());
   if (prior?.length) {
     if (prior[0].evidence_digest !== digest) throw new Error("EXISTING_EVIDENCE_DIGEST_MISMATCH");
@@ -254,18 +255,19 @@ async function receiptFeeWrite(cycleId: string, legId: string, hash: string, cha
 
 
 async function valueHistoricalGasFee(cycleId: string, legId: string, hash: string) {
-  const q = new URLSearchParams({select:"id,cycle_id,leg_id,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_digest,evidence_reference,verification_status,evidence_source,verification_method,valuation_source",cycle_id:"eq."+cycleId,leg_id:"eq."+legId,transaction_hash:"eq."+hash,fee_category:"eq.other_execution_fee",limit:"1"});
-  const rows = await dbWrite("cycle_leg_fee_evidence?" + q.toString());
-  const row = rows?.[0];
-  if (!row) throw new Error("PENDING_RECEIPT_FEE_EVIDENCE_NOT_FOUND");
-  if (String(row.verification_status).toLowerCase() === "verified") return {fee_record_id:row.id,already_verified:true,fee_asset:row.fee_asset,fee_amount:row.fee_amount,fee_value_usd:row.fee_value_usd,valuation_source:row.valuation_source};
-  if (String(row.verification_status).toLowerCase() !== "pending") throw new Error("FEE_EVIDENCE_NOT_PENDING");
   const leg = await dbLeg(cycleId,legId);
   if (!leg) throw new Error("CYCLE_LEG_NOT_FOUND");
   const isSource = sameChainHash(leg.source_tx_hash, hash, leg.from_chain) || sameChainHash(leg.tx_hash, hash, leg.from_chain);
   const isDestination = sameChainHash(leg.destination_tx_hash, hash, leg.to_chain);
   if (!isSource && !isDestination) throw new Error("TX_HASH_NOT_LINKED_TO_THIS_LEG");
   const chain = String(isSource ? leg.from_chain : leg.to_chain).toLowerCase();
+  const lookupHash = (chain === "solana" || chain === "sol") ? hash : hash.toLowerCase();
+  const q = new URLSearchParams({select:"id,cycle_id,leg_id,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_digest,evidence_reference,verification_status,evidence_source,verification_method,valuation_source",cycle_id:"eq."+cycleId,leg_id:"eq."+legId,transaction_hash:"eq."+lookupHash,fee_category:"eq.other_execution_fee",limit:"1"});
+  const rows = await dbWrite("cycle_leg_fee_evidence?" + q.toString());
+  const row = rows?.[0];
+  if (!row) throw new Error("PENDING_RECEIPT_FEE_EVIDENCE_NOT_FOUND");
+  if (String(row.verification_status).toLowerCase() === "verified") return {fee_record_id:row.id,already_verified:true,fee_asset:row.fee_asset,fee_amount:row.fee_amount,fee_value_usd:row.fee_value_usd,valuation_source:row.valuation_source};
+  if (String(row.verification_status).toLowerCase() !== "pending") throw new Error("FEE_EVIDENCE_NOT_PENDING");
   let nativeAsset = "", rawFee = "", timestamp = 0, blockRef = "";
   if (chain === "solana" || chain === "sol") {
     const sig = await rpc(SOLANA_RPC,"getTransaction",[hash,{encoding:"jsonParsed",commitment:"finalized",maxSupportedTransactionVersion:0}]);
@@ -420,7 +422,8 @@ async function recordRelayActualPlatformFee(cycleId: string, legId: string) {
   };
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(evidence))))).map(x => x.toString(16).padStart(2, "0")).join("");
   const txHash = destinationHash;
-  const priorQuery = new URLSearchParams({select:"id,evidence_digest,verification_status,fee_value_usd",cycle_id:"eq."+cycleId,leg_id:"eq."+legId,transaction_hash:"eq."+txHash,fee_category:"eq.relay_fee",limit:"2"});
+  const relayLookupHash = (to === "solana") ? txHash : txHash.toLowerCase();
+  const priorQuery = new URLSearchParams({select:"id,evidence_digest,verification_status,fee_value_usd",cycle_id:"eq."+cycleId,leg_id:"eq."+legId,transaction_hash:"eq."+relayLookupHash,fee_category:"eq.relay_fee",limit:"2"});
   const prior = await dbWrite("cycle_leg_fee_evidence?" + priorQuery.toString());
   if (prior?.length > 1) throw new Error("DUPLICATE_RELAY_FEE_EVIDENCE_ROWS");
   if (prior?.length === 1) {
@@ -448,7 +451,7 @@ async function recordRelayActualPlatformFee(cycleId: string, legId: string) {
   };
   const saved=await feeEvidenceRpc("record_execution_fee_evidence",{p_row:row});
   return {
-    fee_record_id: saved.id, idempotent: false, verification_status: "pending",
+    fee_record_id: saved.id, idempotent: saved.idempotent === true, verification_status: saved.verification_status,
     relay_platform_fee_usd: feeUsd, payer_attribution_complete: payerAttributionComplete,
     fee_debit_reconciled: false,
     next_required: "INDEPENDENT_ORIGIN_PAYER_BALANCE_DELTA_AND_FEE_TRANSFER_RECONCILIATION",
@@ -473,7 +476,7 @@ async function reconcileRelayPlatformFeeDebit(cycleId: string, legId: string) {
   if (!sourceHash || !destinationHash) throw new Error("BOTH_RELAY_TRANSACTION_HASHES_REQUIRED");
   const q = new URLSearchParams({
     select: "id,cycle_id,leg_id,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_source,evidence_reference,evidence_digest,verification_status,verification_method",
-    cycle_id: "eq." + cycleId, leg_id: "eq." + legId, transaction_hash: "eq." + destinationHash,
+    cycle_id: "eq." + cycleId, leg_id: "eq." + legId, transaction_hash: "eq." + (String(leg.to_chain).toLowerCase() === "solana" ? destinationHash : destinationHash.toLowerCase()),
     fee_category: "eq.relay_fee", limit: "2"
   });
   const rows = await dbWrite("cycle_leg_fee_evidence?" + q.toString());
