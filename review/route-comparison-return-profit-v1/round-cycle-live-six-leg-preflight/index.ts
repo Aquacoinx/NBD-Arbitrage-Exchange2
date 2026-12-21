@@ -216,11 +216,8 @@ async function internalConversionDiagnostic(direction:"NBD_TO_NBB"|"NBB_TO_NBD",
  if(!r.ok||body?.ok!==true)return {ok:false,direction,input_raw:inputRaw,http_status:r.status,blocker:"internal_quote_request_failed",detail:String(raw).slice(0,400)};
  const q=body.indicative_quote??{};
  const outputSymbol=direction==="NBD_TO_NBB"?"NBB":"NBD";
- const outputDecimals=outputSymbol==="NBB"?18:6;
- const outputRaw=typeof q.net_output==="number"&&Number.isFinite(q.net_output)&&q.net_output>0
-  ? BigInt(Math.floor(q.net_output*10**outputDecimals)).toString() : null;
- return {ok:true,direction,input_raw:inputRaw,input_amount:amount,output_raw:outputRaw,
-  output_amount:q.net_output??null,quote_type:q.quote_type??null,quote_available:body.quote_available===true,
+ return {ok:true,direction,input_raw:inputRaw,input_amount:amount,output_raw:null,
+  output_amount:q.net_output??null,output_amount_is_approximate_number:true,quote_type:q.quote_type??null,quote_available:body.quote_available===true,
   inventory:body.inventory??null,market_references:body.market_references??null,
   fee_assumptions:body.fee_assumptions??null,assumed_output_fee_percent:q.output_fee_assumption_percent??null,
   actual_charges_verified:false,eligible:false,
