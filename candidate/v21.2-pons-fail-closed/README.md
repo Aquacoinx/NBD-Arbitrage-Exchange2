@@ -99,3 +99,15 @@ These are local deterministic and static checks. They are **not** a Deno deploym
 - Added `pons-platform-fee-fail-closed.test.mjs` for static policy assertions.
 - Re-ran all four existing Node suites and the new focused Pons policy suite successfully: 76 assertions total (18 + 23 + 18 + 14 + 3).
 - Deno runtime and real Supabase gateway tests remain unrun. No migration or production deployment was performed.
+
+
+## v20 reporting compatibility restored — v21.2 consolidated candidate
+
+- Candidate revision: `21.2-v20-reporting-merged`.
+- Restores the v20 `schema_model` and evidence-completion `status` response fields.
+- Restores v20 count aliases for Relay correlation, Relay fee evidence, active reserved capital, and complete three-leg cycles.
+- Restores the full startup-capital report: verified sellable wallet value, allocated and returned amounts, outstanding startup capital, realized loss, available capital, allocation policy and full-principal replenishment requirement.
+- Retains v21.2 pagination coverage, exact decimal continuity, route identity, two-sided settlement checks, DFlow applicability and persisted evidence digest validation.
+- Retains Pons fail-closed behavior. The unsafe Pons v66 verifier is not restored or called.
+- The v20 source remains preserved separately and unchanged.
+- This remains a read-only candidate. No migration is applied, no production function is changed, and all execution, trading, signing, broadcasting, transfer, payout, P&L and profitability controls remain disabled.
