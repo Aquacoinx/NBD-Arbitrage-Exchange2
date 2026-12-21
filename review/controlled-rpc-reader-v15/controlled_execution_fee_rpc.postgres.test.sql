@@ -354,7 +354,7 @@ begin
     'fee_asset', 'USDC',
     'fee_amount', '0.25',
     'fee_value_usd', '0.25',
-    'transaction_hash', '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    'transaction_hash', '0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
     'evidence_source', 'relay_requests_v3_authenticated_api',
     'evidence_reference', '{"relay_request_id":"test-cross-chain"}',
     'evidence_digest', repeat('d', 64),
