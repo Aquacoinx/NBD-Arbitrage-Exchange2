@@ -166,14 +166,15 @@ insert into arbitrage.cycle_leg_accounting(
 -- Additional fixture row for the Solana case-sensitivity rejection test.
   insert into arbitrage.cycle_leg_accounting(
     id, cycle_id, leg_number, from_chain, from_asset, from_token_address,
-    input_amount, to_chain, to_asset, to_token_address, tx_hash, source_tx_hash
+    input_amount, to_chain, to_asset, to_token_address, tx_hash, source_tx_hash, destination_tx_hash
   ) values (
     '33333333-3333-4333-8333-333333333333',
     '11111111-1111-4111-8111-111111111111',
     2, 'solana', 'SOL', 'So11111111111111111111111111111111111111112',
     1, 'robinhood', 'NBB', '0x0000000000000000000000000000000000000001',
     'Ab11111111111111111111111111111111111111111111111111111111111111',
-    'Ab11111111111111111111111111111111111111111111111111111111111111'
+    'Ab11111111111111111111111111111111111111111111111111111111111111',
+    '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
   );
 
 
@@ -349,7 +350,7 @@ begin
   -- Uppercase EVM hex verifies case-insensitive matching on the Robinhood side.
   v_replay := arbitrage.record_execution_fee_evidence(jsonb_build_object(
     'cycle_id', '11111111-1111-4111-8111-111111111111',
-    'leg_id', '22222222-2222-4222-8222-222222222222',
+    'leg_id', '33333333-3333-4333-8333-333333333333',
     'fee_category', 'relay_fee',
     'fee_asset', 'USDC',
     'fee_amount', '0.25',
@@ -370,7 +371,7 @@ begin
   -- EVM case variants must replay the same persisted row.
   v_replay := arbitrage.record_execution_fee_evidence(jsonb_build_object(
     'cycle_id', '11111111-1111-4111-8111-111111111111',
-    'leg_id', '22222222-2222-4222-8222-222222222222',
+    'leg_id', '33333333-3333-4333-8333-333333333333',
     'fee_category', 'relay_fee', 'fee_asset', 'USDC',
     'fee_amount', '0.25', 'fee_value_usd', '0.25',
     'transaction_hash', '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
