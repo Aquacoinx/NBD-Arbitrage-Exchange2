@@ -79,3 +79,17 @@ The PostgreSQL suite also covers ACL/RLS, first insert, idempotent replay, diges
 4. Obtain separate explicit approval before deploying candidate v15 to the production reader slug.
 
 No production reader replacement, audit deployment, additional production migration, funds movement, or trading action is authorized by this assessment.
+
+
+## 5. Separate v20 audit compatibility regression work
+
+The review branch now has dedicated tests for chain-aware transaction-hash identity and round-trip USDC boundary matching.
+
+Coverage:
+- Solana signatures match exactly; case and whitespace mutations fail.
+- Robinhood/EVM hashes compare case-insensitively; different hashes fail.
+- Missing and non-string hashes fail closed.
+- Cycle 1 start and Cycle 2 end USDC boundary amounts must exactly match the round-trip record; missing, non-finite, or mismatched amounts fail.
+- The audit response exposes the boundary-match result used by the existing blocker check.
+
+This is candidate-branch-only work. It does not deploy or modify production v20 or v14 and does not enable trading. Review remains open until CI passes and remaining audit compatibility checks are completed.
