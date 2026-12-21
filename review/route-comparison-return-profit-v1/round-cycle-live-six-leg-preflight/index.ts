@@ -1,3 +1,4 @@
+/// <reference lib="deno.ns" />
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
@@ -105,7 +106,7 @@ async function centralWalletTopup(baseNbdRaw:string,startUsdcRaw:string,key:stri
   const opportunity=best.amount>0n?await jup(NBD,USDC,best.amount.toString(),key,"central_wallet_topup_opportunity_cost"):null;
   if(!cap.valuation_expiry_at||Date.parse(cap.valuation_expiry_at)<=Date.now()+2000)throw new Error("Fresh NBD sellability valuation expired during top-up sizing; rerun preflight");
   return {topup:best.amount,finalQuote:best.quote,opportunity:opportunity?.quote_verified?opportunity:null,diagnostics:{status:"topup_sized_for_participant_target",capacity:cap,central_wallet_topup_raw:best.amount.toString(),central_wallet_topup_nbd:formatUnitsRaw(best.amount.toString(),6),participant_target_min_usdc:formatUnitsRaw(min.toString(),6),participant_target_max_usdc:formatUnitsRaw(max.toString(),6),participant_target_profit_bps:targetProfitBps,participant_final_quote_includes_topup:true,quote_probes:probes,topup_is_platform_subsidy:true,profit_not_guaranteed:true}};
- }catch(e){return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"capacity_or_sizing_check_failed",reason:e instanceof Error?e.message:String(e),central_wallet_topup_nbd:"0"}};}
+ }catch(e){return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"capacity_or_sizing_check_failed",reason:String(e),central_wallet_topup_nbd:"0"}};}
 }
 
 
