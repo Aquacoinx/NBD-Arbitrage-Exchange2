@@ -232,7 +232,7 @@ async function internalConversionDiagnostic(direction:"NBD_TO_NBB"|"NBB_TO_NBD",
  const q=body.indicative_quote??{};
  const outputSymbol=direction==="NBD_TO_NBB"?"NBB":"NBD";
  const inputSymbol=direction==="NBD_TO_NBB"?"NBD":"NBB";
- const outputSymbol=direction==="NBD_TO_NBB"?"NBB":"NBD";
+
  const sourceInventory=body.inventory?.[inputSymbol]??null,targetInventory=body.inventory?.[outputSymbol]??null;
  const sourceFree=Number(sourceInventory?.free??0),targetFree=Number(targetInventory?.free??0);
  const sourceCapacityVerified=sourceInventory?.verified===true&&Number.isFinite(sourceFree)&&sourceFree>=Number(amount);
