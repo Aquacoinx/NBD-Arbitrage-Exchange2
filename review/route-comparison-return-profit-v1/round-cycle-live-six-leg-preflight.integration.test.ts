@@ -28,3 +28,17 @@ Deno.test("candidate remains read-only and preserves all execution controls as f
   assertStringIncludes(source, 'execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false');
   assert(!source.includes('Deno.env.set('));
 });
+
+Deno.test("candidate uses Relay v3 and does not fall back to v2", () => {
+  assertStringIncludes(source, "https://api.relay.link/quote/v3");
+  assert(!source.includes("https://api.relay.link/quote/v2"));
+});
+
+Deno.test("candidate does not invoke the write-capable market reference collector", () => {
+  assertStringIncludes(source, "does not invoke the market-reference collector");
+});
+
+Deno.test("candidate does not apply assumed 2 percent or 4 percent token fees", () => {
+  assertStringIncludes(source, "NBD_output_transfer_fee_pct:null,NBB_output_transfer_fee_pct:null");
+  assert(!source.includes("const pct=ot===\"NBD\"?2:ot===\"NBB\"?4:0;"));
+});
