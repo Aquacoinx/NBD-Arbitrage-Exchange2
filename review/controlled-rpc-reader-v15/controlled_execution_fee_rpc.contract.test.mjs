@@ -11,6 +11,8 @@ assert.ok(s.includes("evidence_reference: JSON.stringify(evidencePayload)"),"raw
 assert.ok(s.includes("evidence_reference:JSON.stringify(digestPayload),evidence_digest:digest"),"historical valuation preserves and updates receipt evidence digest");
 assert.ok(s.includes("STORED_NATIVE_RECEIPT_EVIDENCE_INVALID"),"historical valuation fails closed on missing receipt evidence");
 assert.equal((q.match(/auth\.jwt\(\)->>\x27role\x27/g)||[]).length,2,"both RPCs enforce service_role JWT");
+assert.equal((q.match(/create or replace function/g)||[]).length,2,"migration defines exactly two RPC functions");
+assert.equal((q.match(/\bcommit;/g)||[]).length,1,"migration has exactly one transaction commit");
 assert.match(q,/v_digest is null/);
 assert.match(q,/v_amt is null/);
 assert.match(q,/v_usd is null/);
