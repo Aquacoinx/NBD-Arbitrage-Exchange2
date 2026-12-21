@@ -60,13 +60,14 @@ try {
         r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb,
         r.rolreplication, r.rolinherit,
         has_database_privilege(current_user, current_database(), 'CREATE') as database_create,
+        has_schema_privilege(current_user, 'arbitrage', 'CREATE') as schema_create,
         exists(select 1 from pg_auth_members m where m.member = r.oid) as has_role_memberships
       from pg_roles r where r.rolname = current_user
     `;
     if (!mode || mode.read_only !== "on") throw new Error("database_transaction_not_read_only");
     if (mode.rolsuper || mode.rolbypassrls || mode.rolcreaterole ||
         mode.rolcreatedb || mode.rolreplication || mode.rolinherit ||
-        mode.database_create || mode.has_role_memberships) {
+        mode.database_create || mode.schema_create || mode.has_role_memberships) {
       throw new Error("database_login_is_not_a_standalone_restricted_reader");
     }
 
@@ -84,13 +85,17 @@ try {
         has_table_privilege(current_user,t.table_name,'UPDATE') as can_update,
         has_table_privilege(current_user,t.table_name,'DELETE') as can_delete,
         has_table_privilege(current_user,t.table_name,'TRUNCATE') as can_truncate,
+        has_table_privilege(current_user,t.table_name,'REFERENCES') as can_reference,
+        has_table_privilege(current_user,t.table_name,'TRIGGER') as can_trigger,
         has_any_column_privilege(current_user,t.table_name,'INSERT') as column_insert,
-        has_any_column_privilege(current_user,t.table_name,'UPDATE') as column_update
+        has_any_column_privilege(current_user,t.table_name,'UPDATE') as column_update,
+        has_any_column_privilege(current_user,t.table_name,'REFERENCES') as column_reference
       from unnest(${tables}::text[]) as t(table_name)
     `;
     for (const grant of grants) {
       if (!grant.can_select || grant.can_insert || grant.can_update ||
-          grant.can_delete || grant.can_truncate || grant.column_insert || grant.column_update) {
+          grant.can_delete || grant.can_truncate || grant.can_reference || grant.can_trigger ||
+          grant.column_insert || grant.column_update || grant.column_reference) {
         throw new Error("database_table_privileges_not_select_only:" + grant.table_name);
       }
     }
@@ -115,7 +120,7 @@ try {
     `;
 
     const ledgerRows = await tx`
-      select a.id::text as account_id, a.chain, a.asset_symbol, a.token_address,
+      select a.id::text as account_id, a.chain, a.asset_symbol, a.wallet_address, a.token_address,
         a.token_decimals, a.reserved_raw::text, a.spendable_enabled,
         a.reconciliation_status as account_status,
         s.id::text as snapshot_id, s.observed_at::text as snapshot_observed_at,
@@ -151,8 +156,28 @@ try {
   const nbbAccount = evidence.ledgerRows.find((r:any) => r.chain === "robinhood" && r.asset_symbol === "NBB");
   const accountRows = [nbdAccount, nbbAccount];
   const snapshotTimes = accountRows.map((r:any) => Date.parse(r?.snapshot_observed_at ?? ""));
-  const snapshotsValid = accountRows.every((r:any) =>
+  function decimalToRaw(value:string, decimals:number):string {
+    const m = /^(\\d+)(?:\\.(\\d+))?$/.exec(value);
+    if (!m) throw new Error("inventory_reserved_amount_invalid");
+    const fraction = m[2] ?? "";
+    if (fraction.length > decimals && /[^0]/.test(fraction.slice(decimals))) {
+      throw new Error("inventory_reserved_amount_precision_invalid");
+    }
+    return (BigInt(m[1]) * (10n ** BigInt(decimals)) +
+      BigInt((fraction.slice(0,decimals) + "0".repeat(decimals)).slice(0,decimals) || "0")).toString();
+  }
+  const nbdInventoryRow = evidence.inventoryRows.find((r:any) => r.chain === "solana" && r.token_address === ASSETS.NBD.address);
+  const nbbInventoryRow = evidence.inventoryRows.find((r:any) => r.chain === "robinhood" && String(r.token_address).toLowerCase() === ASSETS.NBB.address.toLowerCase());
+  let inventoryReservationMatch = false;
+  try {
+    inventoryReservationMatch = !!nbdInventoryRow && !!nbbInventoryRow &&
+      decimalToRaw(nbdInventoryRow.reserved_amount, ASSETS.NBD.decimals) === String(nbdAccount?.reserved_raw) &&
+      decimalToRaw(nbbInventoryRow.reserved_amount, ASSETS.NBB.decimals) === String(nbbAccount?.reserved_raw);
+  } catch { inventoryReservationMatch = false; }
+  const snapshotsValid = inventoryReservationMatch && accountRows.every((r:any) =>
     !!r && r.finality_confirmed === true &&
+    ((r.chain === "solana" && r.asset_symbol === "NBD" && r.wallet_address === candidate.wallets?.solana && r.token_address === ASSETS.NBD.address && r.token_decimals === ASSETS.NBD.decimals) ||
+     (r.chain === "robinhood" && r.asset_symbol === "NBB" && String(r.wallet_address).toLowerCase() === String(candidate.wallets?.robinhood).toLowerCase() && String(r.token_address).toLowerCase() === ASSETS.NBB.address.toLowerCase() && r.token_decimals === ASSETS.NBB.decimals)) &&
     r.account_status === "matched" && r.spendable_enabled === true &&
     r.snapshot_status === "matched" &&
     r.expected_reserved_raw === r.reserved_raw &&
@@ -224,6 +249,7 @@ try {
     matched_notional_sized: matchedNotionalSized,
     nbd_to_nbb: nbdToNbb,
     nbb_to_nbd: nbbToNbd,
+    inventory_reservation_amounts_match: inventoryReservationMatch,
     candidate_eligible_both_directions: nbdToNbb.eligible && nbbToNbd.eligible,
     controls: {
       database_transaction_read_only: true,
