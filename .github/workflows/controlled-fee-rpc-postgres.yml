@@ -70,6 +70,10 @@ jobs:
           done
           echo "PostgREST did not become ready"
           exit 1
+      - name: Create isolated service-role JWT
+        run: |
+          TOKEN=$(node -e 'const c=require("node:crypto"); const b=v=>Buffer.from(JSON.stringify(v)).toString("base64url"); const h=b({alg:"HS256",typ:"JWT"}); const p=b({role:"service_role",exp:Math.floor(Date.now()/1000)+300}); process.stdout.write(h+"."+p+"."+c.createHmac("sha256","isolated-http-test-secret-at-least-32-bytes").update(h+"."+p).digest("base64url"))')
+          echo "SUPABASE_SERVICE_ROLE_KEY=$TOKEN" >> "$GITHUB_ENV"
       - name: Run actual reader HTTP to PostgREST integration test
         env:
           SUPABASE_URL: http://127.0.0.1:3000
