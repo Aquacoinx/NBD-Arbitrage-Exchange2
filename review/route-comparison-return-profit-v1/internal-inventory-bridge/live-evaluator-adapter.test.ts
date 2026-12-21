@@ -25,10 +25,11 @@ const actualOldNbbReference:PersistedPriceRow={
 };
 
 Deno.test("live evaluator response retains exact chain-specific wallet raw balances",()=>{
- const s=adaptIndependentEvaluatorResponse(liveResponse,observedAt,actualOldNbbReference);
+ const s=adaptIndependentEvaluatorResponse(liveResponse,observedAt,actualOldNbbReference,null);
  assert(s.nbdInventory.balanceRaw==="11649668209510");
  assert(s.nbbInventory.balanceRaw==="14653938677721725644136793");
- assert(s.nbdInventory.independentlyVerified&&s.nbbInventory.independentlyVerified);
+ assertFalse(s.nbdInventory.independentlyVerified);
+ assertFalse(s.nbbInventory.independentlyVerified);
 });
 
 Deno.test("actual current market evidence fails both independent price gates",()=>{
@@ -47,5 +48,21 @@ Deno.test("a qualified independent NBD corroboration can pass while uncorroborat
  response.market_prices!.solana_nbd!.dexscreener!.volume_24h_usd=200;
  const s=adaptIndependentEvaluatorResponse(response,observedAt,null);
  assert(s.nbdPrice.independentlyVerified);
+ assertFalse(s.nbbPrice.independentlyVerified);
+});
+
+Deno.test("live wallet balances cannot be treated as free inventory without fresh reservation evidence",()=>{
+ const s=adaptIndependentEvaluatorResponse(liveResponse,observedAt,actualOldNbbReference,null);
+ assertFalse(s.nbdInventory.independentlyVerified);
+ assertFalse(s.nbbInventory.independentlyVerified);
+});
+
+Deno.test("fresh independently verified reservation evidence unlocks only the inventory evidence gate",()=>{
+ const s=adaptIndependentEvaluatorResponse(liveResponse,observedAt,actualOldNbbReference,{
+   nbdReservedRaw:"0",nbbReservedRaw:"0",observedAt,evidenceId:"fresh-reservation-ledger-snapshot",independentlyVerified:true
+ });
+ assert(s.nbdInventory.independentlyVerified&&s.nbbInventory.independentlyVerified);
+ assert(s.nbdInventory.reservedRaw==="0"&&s.nbbInventory.reservedRaw==="0");
+ assertFalse(s.nbdPrice.independentlyVerified);
  assertFalse(s.nbbPrice.independentlyVerified);
 });
