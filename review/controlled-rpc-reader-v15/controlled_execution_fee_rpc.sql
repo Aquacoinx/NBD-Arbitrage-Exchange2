@@ -73,7 +73,8 @@ begin
     where l.id = v_leg
       and l.cycle_id = v_cycle
       and (
-        lower(coalesce(l.source_tx_hash, l.tx_hash, '')) = lower(v_hash)
+        lower(coalesce(l.source_tx_hash, '')) = lower(v_hash)
+        or lower(coalesce(l.tx_hash, '')) = lower(v_hash)
         or lower(coalesce(l.destination_tx_hash, '')) = lower(v_hash)
       )
   ) then
