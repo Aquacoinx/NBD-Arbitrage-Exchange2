@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 // Isolated candidate snapshot copied from deployed evaluator v19.
-// Only change from the inspected production source: correct canonical Solana USDC mint.
+// Candidate changes from deployed v19: correct canonical Solana USDC mint; add explicit token-info return typing, a Meteora SDK access cast, liquidation-result typing, and a null guard for ETH/USD valuation.
 // Not deployed. Review and test before any production replacement.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
