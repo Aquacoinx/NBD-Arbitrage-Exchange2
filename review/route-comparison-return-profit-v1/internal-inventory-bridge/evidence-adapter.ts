@@ -38,6 +38,27 @@ function decimalToRaw(value: string, decimals: number): string {
     BigInt((kept + "0".repeat(decimals)).slice(0, decimals) || "0")).toString();
 }
 
+function reservationSnapshotValid(rows: PersistedInventoryRow[], reservation: PersistedReservationEvidence | null,
+  nowMs: number, maxAgeSeconds: number): boolean {
+  if (!reservation || !reservation.independentlyVerified || !reservation.evidenceId ||
+    !/^\\d+$/.test(reservation.nbdReservedRaw) || !/^\\d+$/.test(reservation.nbbReservedRaw)) return false;
+  const observed = Date.parse(reservation.observedAt);
+  const age = (nowMs - observed) / 1000;
+  if (!Number.isFinite(observed) || age < 0 || age > maxAgeSeconds) return false;
+  for (const asset of ["NBD", "NBB"] as const) {
+    const expected = ASSETS[asset];
+    const chain = asset === "NBD" ? "solana" : "robinhood";
+    const row = rows.find(r => r.chain === chain && r.token_address.toLowerCase() === expected.address.toLowerCase());
+    if (!row) return false;
+    try {
+      const persistedReserved = decimalToRaw(row.reserved_amount, expected.decimals);
+      const snapshotReserved = asset === "NBD" ? reservation.nbdReservedRaw : reservation.nbbReservedRaw;
+      if (persistedReserved !== snapshotReserved) return false;
+    } catch { return false; }
+  }
+  return true;
+}
+
 function inventoryFor(rows: PersistedInventoryRow[], asset: Asset, reservation: PersistedReservationEvidence | null,
   nowMs: number, maxAgeSeconds: number): BridgeSnapshot["nbdInventory"] {
   const expected = ASSETS[asset];
@@ -55,10 +76,8 @@ function inventoryFor(rows: PersistedInventoryRow[], asset: Asset, reservation: 
     reservedRaw = decimalToRaw(row.reserved_amount, expected.decimals);
   } catch { /* invalid amounts remain zero and are blocked by verification */ }
   const snapshotReservedRaw = asset === "NBD" ? reservation?.nbdReservedRaw : reservation?.nbbReservedRaw;
-  const reservationAge = reservation ? (nowMs - Date.parse(reservation.observedAt)) / 1000 : Infinity;
-  const reservationFresh = !!reservation && reservation.independentlyVerified && !!reservation.evidenceId &&
-    /^\d+$/.test(snapshotReservedRaw ?? "") && Number.isFinite(Date.parse(reservation.observedAt)) &&
-    reservationAge >= 0 && reservationAge <= maxAgeSeconds && snapshotReservedRaw === reservedRaw;
+  const reservationFresh = reservationSnapshotValid(rows, reservation, nowMs, maxAgeSeconds) &&
+    snapshotReservedRaw === reservedRaw;
   return {
     asset, chainId: expected.chainId, tokenAddress: row.token_address, decimals,
     balanceRaw, reservedRaw: reservationFresh ? snapshotReservedRaw! : reservedRaw,
