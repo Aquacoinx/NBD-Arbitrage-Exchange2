@@ -141,7 +141,7 @@ if (relayReplay.status !== 200 || relayReplayBody.relay_actual_platform_fee_evid
     relayReplayBody.relay_actual_platform_fee_evidence?.fee_record_id !== relayEvidence.fee_record_id) {
   throw new Error("Relay actual platform fee replay was not idempotent: "+relayReplay.status+" "+JSON.stringify(relayReplayBody));
 }
-const relayPendingResponse = await fetch(rest+"/cycle_leg_fee_evidence?select=id,fee_category,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_source,verification_status,evidence_reference&id=eq."+encodeURIComponent(relayEvidence.fee_record_id), {
+const relayPendingResponse = await fetch(rest+"/cycle_leg_fee_evidence?select=id,fee_category,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_source,verification_status,evidence_digest,evidence_reference&id=eq."+encodeURIComponent(relayEvidence.fee_record_id), {
   headers: { ...auth, apikey: token, "accept-profile": "arbitrage" }
 });
 if (!relayPendingResponse.ok) throw new Error("Relay pending evidence read failed: "+await relayPendingResponse.text());
