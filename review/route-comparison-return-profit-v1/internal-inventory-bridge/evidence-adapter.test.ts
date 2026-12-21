@@ -11,6 +11,7 @@ const actualPersistedEvidence: PersistedEvidenceInput = {
     {chain_id:792703809,token_address:"Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",token_symbol:"NBD",token_decimals:6,price_usd:"0.000010507822117450",source:"GeckoTerminal NBD Solana pool reference",source_quote_id:"geckoterminal-nbd-2026-12-17",liquidity_usd:"10509.8545",observed_at:"2026-12-17T13:51:03.735Z",expires_at:"2026-12-17T13:56:04.008Z",verification_method:"provider_reference_quote_collector",status:"received",verification_evidence:{source_independent:false,quality_classification:"LOW_VOLUME",eligible_for_cross_check:false}},
     {chain_id:4663,token_address:"0xfc786a3d29753aea901020c628e57354a1361690",token_symbol:"NBB",token_decimals:18,price_usd:"0.000003078165246333",source:"GeckoTerminal NBB/USDG pool reference",source_quote_id:"geckoterminal-nbb-2026-12-17",liquidity_usd:"3212.0257",observed_at:"2026-12-17T13:51:03.735Z",expires_at:"2026-12-17T13:56:04.049Z",verification_method:"provider_reference_quote_collector",status:"received",verification_evidence:{source_independent:false,quality_classification:"NO_RECENT_TRADES",eligible_for_cross_check:false}},
   ],
+  reservationEvidence: null,
   replenishmentCosts: [],
 };
 
@@ -19,6 +20,8 @@ Deno.test("persisted wallet decimals convert to exact raw units without floating
   assertEquals(s.nbdInventory.balanceRaw,"11649668209510");
   assertEquals(s.nbbInventory.balanceRaw,"14653938677721725644136793");
   assertEquals(s.nbbInventory.reservedRaw,"0");
+  assertFalse(s.nbdInventory.independentlyVerified);
+  assertFalse(s.nbbInventory.independentlyVerified);
 });
 
 Deno.test("actual persisted snapshot blocks NBD to NBB on stale balances, expired non-independent prices and missing costs", () => {
@@ -49,4 +52,35 @@ Deno.test("price records marked received or source_independent false never becom
 Deno.test("adapter reports no side effects and does not invoke production sources", () => {
   const result=assessBothDirectionsFromPersistedEvidence(actualPersistedEvidence,{nbd:"1000000",nbb:"1000000000000000000"},NOW);
   assertEquals(result.side_effects,{database_read:false,database_write:false,network_call:false,reservation:false,transaction:false,funds_moved:false});
+});
+
+Deno.test("fresh reservation evidence is required before persisted balances count as free inventory", () => {
+  const fresh:PersistedEvidenceInput=structuredClone(actualPersistedEvidence);
+  fresh.inventoryRows=fresh.inventoryRows.map(row=>({...row,observed_at:new Date(NOW).toISOString()}));
+  fresh.reservationEvidence={
+    nbdReservedRaw:"0",
+    nbbReservedRaw:"0",
+    observedAt:new Date(NOW).toISOString(),
+    evidenceId:"verified-reservation-snapshot",
+    independentlyVerified:true,
+  };
+  const s=adaptPersistedEvidence(fresh,NOW);
+  assert(s.nbdInventory.independentlyVerified);
+  assert(s.nbbInventory.independentlyVerified);
+  assertFalse(s.nbdPrice.independentlyVerified);
+  assertFalse(s.nbbPrice.independentlyVerified);
+});
+
+Deno.test("reservation snapshot must match persisted reserved amounts exactly", () => {
+  const mismatch:PersistedEvidenceInput=structuredClone(actualPersistedEvidence);
+  mismatch.reservationEvidence={
+    nbdReservedRaw:"1",
+    nbbReservedRaw:"0",
+    observedAt:new Date(NOW).toISOString(),
+    evidenceId:"mismatched-reservation-snapshot",
+    independentlyVerified:true,
+  };
+  const s=adaptPersistedEvidence(mismatch,NOW);
+  assertFalse(s.nbdInventory.independentlyVerified);
+  assertFalse(s.nbbInventory.independentlyVerified);
 });
