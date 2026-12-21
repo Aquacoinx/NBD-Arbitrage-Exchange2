@@ -401,3 +401,56 @@ begin
   raise notice 'PASS: production DFlow payload immutability and delete protection';
 end;
 $trigger_test$;
+
+-- The controlled RPC must not become an alternate writer for DFlow or legacy
+-- swap/platform fee categories.
+insert into arbitrage.cycle_leg_fee_evidence(
+  cycle_id, leg_id, fee_category, fee_asset, fee_amount, fee_value_usd,
+  transaction_hash, evidence_source, evidence_reference, evidence_digest,
+  valuation_source, verification_status, observed_at
+) values (
+  '11111111-1111-4111-8111-111111111111',
+  '22222222-2222-4222-8222-222222222222',
+  'platform_fee', 'USDC', 1, 1,
+  'legacy-platform-test-hash', 'decoded_protocol_event', '{"event":"platform"}',
+  repeat('f',64), 'test-fixture', 'pending', now()
+);
+
+set role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+
+do $category_guard$
+declare
+  v_dflow_id uuid;
+  v_platform_id uuid;
+  v_failed boolean := false;
+begin
+  select id into v_dflow_id from arbitrage.cycle_leg_fee_evidence
+  where transaction_hash='dflow-test-hash';
+  begin
+    perform arbitrage.finalize_execution_fee_evidence(
+      v_dflow_id, repeat('c',64),
+      jsonb_build_object('verification_status','verified','verification_method','should-not-run','verified_at',now())
+    );
+  exception when raise_exception then
+    if sqlerrm='dflow_path_is_separate' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then raise exception 'DFlow was accepted by controlled finalization RPC'; end if;
+
+  select id into v_platform_id from arbitrage.cycle_leg_fee_evidence
+  where transaction_hash='legacy-platform-test-hash';
+  v_failed := false;
+  begin
+    perform arbitrage.finalize_execution_fee_evidence(
+      v_platform_id, repeat('f',64),
+      jsonb_build_object('verification_status','verified','verification_method','should-not-run','verified_at',now())
+    );
+  exception when raise_exception then
+    if sqlerrm='fee_category_not_supported_by_rpc' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then raise exception 'Legacy platform fee was accepted by controlled finalization RPC'; end if;
+  raise notice 'PASS: controlled RPC excludes DFlow and legacy platform fee categories';
+end;
+$category_guard$;
+
+reset role;
