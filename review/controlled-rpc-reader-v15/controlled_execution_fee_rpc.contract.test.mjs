@@ -19,6 +19,8 @@ assert.match(q,/v_usd is null/);
 assert.match(q,/is distinct from p_expected_digest/);
 assert.match(q,/invalid_final_evidence_digest/);
 assert.match(q,/fee_evidence_status_regression_forbidden/);
+assert.match(q,/lower\(l\.to_chain\) = 'solana'[\s\S]*?l\.destination_tx_hash = v_hash/);
+assert.match(q,/lower\(l\.to_chain\) in \('robinhood', 'robinhood_chain'\)[\s\S]*?lower\(coalesce\(l\.destination_tx_hash, ''\)\) = lower\(v_hash\)/);
 assert.match(q,/cycle_leg_fee_evidence_native_relay_idempotency/);
 assert.match(q,/dflow_path_is_separate/);
 console.log("PASS static controlled fee RPC assertions");
