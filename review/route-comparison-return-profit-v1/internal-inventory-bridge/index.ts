@@ -99,18 +99,20 @@ function validPrice(e: PriceEvidence, asset: Asset, nowMs: number, maxAge: numbe
 function costs(snapshot: BridgeSnapshot, blockers: string[]) {
   const required: CostKind[] = ["network_gas", "replenishment_route", "slippage", "settlement"];
   const result: Array<{kind: CostKind; amountUsd: number; evidenceId: string}> = [];
+  const costBlockers: string[] = [];
   for (const kind of required) {
     const matches = snapshot.replenishmentCosts.filter(c => c.kind === kind);
     if (matches.length !== 1 || !matches[0].independentlyVerified ||
         !matches[0].evidenceId || !nonNegative(matches[0].amountUsd)) {
-      blockers.push("bridge_" + kind + "_cost_unverified");
+      costBlockers.push("bridge_" + kind + "_cost_unverified");
       continue;
     }
     result.push({kind, amountUsd: matches[0].amountUsd, evidenceId: matches[0].evidenceId});
   }
-  if (snapshot.replenishmentCosts.some(c => !required.includes(c.kind))) blockers.push("unknown_or_duplicate_cost_component");
-  return { verified: blockers.length === 0, components: result,
-    totalUsd: blockers.length === 0 ? result.reduce((sum, c) => sum + c.amountUsd, 0) : null };
+  if (snapshot.replenishmentCosts.some(c => !required.includes(c.kind))) costBlockers.push("unknown_or_duplicate_cost_component");
+  blockers.push(...costBlockers);
+  return { verified: costBlockers.length === 0, components: result,
+    totalUsd: costBlockers.length === 0 ? result.reduce((sum, c) => sum + c.amountUsd, 0) : null };
 }
 
 export function assessInventoryBridge(
