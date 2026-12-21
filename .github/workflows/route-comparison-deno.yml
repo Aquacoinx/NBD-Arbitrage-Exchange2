@@ -1,0 +1,38 @@
+name: NBD route comparison Deno tests
+
+on:
+  push:
+    branches:
+      - "review/route-comparison-return-profit-v1"
+  pull_request:
+    paths:
+      - "review/route-comparison-return-profit-v1/**"
+      - ".github/workflows/route-comparison-deno.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deno-contract-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v4
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run route policy, six-leg, and Relay probe contract tests
+        run: |
+          deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/index.ts
+          deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/relay-matched-direction-cost-probe/index.ts
+          deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/index.ts
+          deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/evidence-adapter.ts
+          deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.ts
+          deno test --allow-read \
+            review/route-comparison-return-profit-v1/route-comparison-policy.test.ts \
+            review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/six-leg-integration.contract.test.ts \
+            review/route-comparison-return-profit-v1/relay-matched-direction-cost-probe/index.test.ts \
+            review/route-comparison-return-profit-v1/internal-inventory-bridge/index.test.ts \
+            review/route-comparison-return-profit-v1/internal-inventory-bridge/evidence-adapter.test.ts \
+            review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts
