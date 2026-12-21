@@ -1,0 +1,2 @@
+# Controlled fee RPC reader patch (review only)
+Based on deployed transaction-settlement-evidence-reader v14. Native and Relay table writes route through controlled RPCs; GET reads remain unchanged. Native gas amounts are decimal SOL/ETH using BigInt arithmetic. Relay retries cannot downgrade verified/rejected rows. DFlow remains separate and its existing trigger is preserved. SQL is proposed only; not applied to production. Static tests included; PostgreSQL/PostgREST and runtime integration remain outstanding.
