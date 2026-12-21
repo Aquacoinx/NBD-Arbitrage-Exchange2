@@ -93,6 +93,24 @@ try {
       }
     }
 
+    const [rls] = await tx`
+      select count(*)::int as protected_tables
+      from unnest(${tables}::text[]) as t(table_name)
+      join pg_class c on c.oid = to_regclass(t.table_name)
+      join pg_namespace n on n.oid = c.relnamespace
+      where c.relrowsecurity
+        and exists (
+          select 1 from pg_policies p
+          where p.schemaname = n.nspname
+            and p.tablename = c.relname
+            and p.policyname = 'nbd_candidate_reader_select_' || c.relname
+            and p.cmd = 'SELECT'
+        )
+    `;
+    if (rls.protected_tables !== tables.length) {
+      throw new Error("Row-level security SELECT policies are missing from one or more evidence tables.");
+    }
+
     const [counts] = await tx`
       select
         (select count(*)::int from arbitrage.inventory) as inventory_rows,
