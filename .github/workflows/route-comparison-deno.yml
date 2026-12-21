@@ -32,6 +32,7 @@ jobs:
           deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/evidence-adapter.ts
           deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.ts
           deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/evaluator-mint-config.ts
+          deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/read-only-db-preflight.ts
           deno test --allow-read \
             review/route-comparison-return-profit-v1/route-comparison-policy.test.ts \
             review/route-comparison-return-profit-v1/inventory-evaluator-candidate/index.test.ts \
