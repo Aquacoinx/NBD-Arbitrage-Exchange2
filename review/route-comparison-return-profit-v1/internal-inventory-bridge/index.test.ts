@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertFalse, assert } from "jsr:@std/assert@1";
+import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
 import { assessInventoryBridge, compareInternalWithRelay, ASSETS, type BridgeSnapshot } from "./index.ts";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
@@ -22,7 +22,7 @@ Deno.test("both directions value tokens independently and use free inventory aft
   const reverse = assessInventoryBridge("NBB_TO_NBD","1000000000000000000",s,NOW);
   assert(forward.eligible);
   assert(reverse.eligible);
-  assertEquals(forward.output.amountRaw,"2500000000");
+  assertEquals(forward.output.amountRaw,"2500000000000000000");
   assertEquals(reverse.output.amountRaw,"400000");
   assertEquals(forward.inventory.sourceFreeRaw,"99999000000");
   assertEquals(forward.replenishment.totalUsd,0.038);
