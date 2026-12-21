@@ -1,3 +1,4 @@
+/// <reference lib="deno.ns" />
 import { assert, assertStringIncludes } from "jsr:@std/assert@1";
 
 const source = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
