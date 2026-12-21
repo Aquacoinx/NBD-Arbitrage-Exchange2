@@ -480,9 +480,9 @@ function decimalToRaw(value: unknown, decimals: number): bigint {
 async function reconcileRelayPlatformFeeDebit(cycleId: string, legId: string) {
   const leg = await dbLeg(cycleId, legId);
   if (!leg) throw new Error("CYCLE_LEG_NOT_FOUND");
-  const sourceHash = String(leg.source_tx_hash ?? leg.tx_hash ?? "");
+  const sourceHashCandidates = [leg.source_tx_hash, leg.tx_hash].filter((value: unknown) => typeof value === "string" && value.trim() !== "");
   const destinationHash = String(leg.destination_tx_hash ?? "");
-  if (!sourceHash || !destinationHash) throw new Error("BOTH_RELAY_TRANSACTION_HASHES_REQUIRED");
+  if (sourceHashCandidates.length === 0 || !destinationHash) throw new Error("BOTH_RELAY_TRANSACTION_HASHES_REQUIRED");
   const q = new URLSearchParams({
     select: "id,cycle_id,leg_id,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_source,evidence_reference,evidence_digest,verification_status,verification_method",
     cycle_id: "eq." + cycleId, leg_id: "eq." + legId, transaction_hash: "eq." + (String(leg.to_chain).toLowerCase() === "solana" ? destinationHash : destinationHash.toLowerCase()),
