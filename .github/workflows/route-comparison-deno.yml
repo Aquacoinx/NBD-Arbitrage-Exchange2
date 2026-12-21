@@ -24,7 +24,7 @@ jobs:
           deno-version: v2.x
       - name: Run route policy and six-leg integration contract tests
         run: |
-          deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/index.ts
+          deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/index.ts\n          deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/relay-matched-direction-cost-probe/index.ts
           deno test --allow-read \
             review/route-comparison-return-profit-v1/route-comparison-policy.test.ts \
-            review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/six-leg-integration.contract.test.ts
+            review/route-comparison-return-profit-v1/round-cycle-live-six-leg-preflight/six-leg-integration.contract.test.ts \\\n            review/route-comparison-return-profit-v1/relay-matched-direction-cost-probe/index.test.ts
