@@ -45,7 +45,7 @@ function solanaTransaction() {
 }
 function withMockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
   const original = globalThis.fetch;
-  globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => handler(String(input), init);
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => await handler(String(input), init);
   return () => { globalThis.fetch = original; };
 }
 
