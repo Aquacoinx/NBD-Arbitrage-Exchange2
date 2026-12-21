@@ -5,10 +5,12 @@ create extension if not exists pgcrypto;
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
+create role authenticator login noinherit password 'authenticator';
+grant anon, authenticated, service_role to authenticator;
 
 create schema auth;
 create schema arbitrage;
-grant usage on schema arbitrage to service_role;
+grant usage on schema arbitrage to service_role, authenticator;
 
 create or replace function auth.jwt()
 returns jsonb language sql stable
@@ -139,6 +141,7 @@ for each row execute function arbitrage.protect_dflow_fee_evidence_payload();
 -- with the table owner's BYPASSRLS authority, while service_role has no direct writes.
 alter table arbitrage.cycle_leg_fee_evidence owner to postgres;
 alter table arbitrage.cycle_leg_accounting owner to postgres;
+grant select on arbitrage.cycle_leg_accounting to service_role;
 alter table arbitrage.cycle_accounting owner to postgres;
 alter function arbitrage.protect_dflow_fee_evidence_payload() owner to postgres;
 
