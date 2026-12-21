@@ -26,8 +26,9 @@ function raw(amount:string,decimals:number):string {
   const m=/^(\d+)(?:\.(\d+))?$/.exec(amount);
   if(!m)throw new Error("live_balance_invalid");
   const f=m[2]??"";
-  if(f.length>decimals)throw new Error("live_balance_precision_invalid");
-  return (BigInt(m[1])*10n**BigInt(decimals)+BigInt((f+"0".repeat(decimals)).slice(0,decimals)||"0")).toString();
+  if(f.length>decimals&&/[^0]/.test(f.slice(decimals)))throw new Error("live_balance_precision_invalid");
+  const kept=f.slice(0,decimals);
+  return (BigInt(m[1])*10n**BigInt(decimals)+BigInt((kept+"0".repeat(decimals)).slice(0,decimals)||"0")).toString();
 }
 
 /** Maps the deployed GET-only inventory evaluator response; this adapter does not call it. */
