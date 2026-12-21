@@ -205,6 +205,14 @@ function sameChainHash(stored: unknown, candidate: string, chainName: unknown): 
    : left.toLowerCase()===candidate.toLowerCase();
 }
 
+export function selectLinkedSourceHash(leg: any, chainName: unknown, observedHashes: unknown): string {
+ const chain = String(chainName ?? "").toLowerCase();
+ const candidates = [...new Set([leg?.source_tx_hash, leg?.tx_hash]
+   .filter((value: unknown) => typeof value === "string" && value.trim() !== ""))] as string[];
+ const observed = Array.isArray(observedHashes) ? observedHashes : [];
+ return candidates.find(candidate => observed.some(value => sameChainHash(value, candidate, chain))) ?? "";
+}
+
 async function receiptFeeWrite(cycleId: string, legId: string, hash: string, chainChoice: string) {
   const leg = await dbLeg(cycleId, legId);
   if (!leg) throw new Error("CYCLE_LEG_NOT_FOUND");
@@ -322,9 +330,9 @@ async function recordRelayActualPlatformFee(cycleId: string, legId: string) {
   const to = String(leg.to_chain ?? "").toLowerCase();
   const chainIds: Record<string, number> = { solana: 792703809, robinhood: 4663, robinhood_chain: 4663 };
   if (!chainIds[from] || !chainIds[to] || from === to) throw new Error("RELAY_FEE_REQUIRES_SUPPORTED_CROSS_CHAIN_LEG");
-  const sourceHash = String(leg.source_tx_hash ?? leg.tx_hash ?? "");
+  const sourceHashCandidates = [leg.source_tx_hash, leg.tx_hash].filter((value: unknown) => typeof value === "string" && value.trim() !== "");
   const destinationHash = String(leg.destination_tx_hash ?? "");
-  if (!sourceHash || !destinationHash) throw new Error("BOTH_RELAY_TRANSACTION_HASHES_REQUIRED");
+  if (sourceHashCandidates.length === 0 || !destinationHash) throw new Error("BOTH_RELAY_TRANSACTION_HASHES_REQUIRED");
   const [maps, intents] = await Promise.all([
     dbWrite("relay_request_cycle_leg_map?select=relay_request_id,leg_id,expected_origin_chain_id,expected_destination_chain_id&leg_id=eq." + legId + "&limit=2"),
     dbWrite("relay_execution_intents?select=relay_request_id,leg_id,quote_provider,origin_chain_id,destination_chain_id,input_token_address,output_token_address&leg_id=eq." + legId + "&limit=2")
@@ -340,10 +348,11 @@ async function recordRelayActualPlatformFee(cycleId: string, legId: string) {
   const webhooks = await dbWrite("relay_webhook_inbox?select=relay_request_id,event_name,relay_status,origin_chain_id,destination_chain_id,in_tx_hashes,tx_hashes,payload_sha256,signature_verified_at,received_at&relay_request_id=eq." + requestId + "&order=event_timestamp_ms.desc&limit=1");
   const webhook = webhooks?.[0];
   const hasHash = (arr: unknown, chain: string, hash: string) => Array.isArray(arr) && arr.some((v: any) => chain === "solana" ? String(v) === hash : String(v).toLowerCase() === hash.toLowerCase());
-  if (!webhook || !webhook.signature_verified_at || String(webhook.event_name) !== "request.status.updated" ||
+  const sourceHash = selectLinkedSourceHash(leg, from, webhook?.in_tx_hashes);
+  if (!webhook || !sourceHash || !webhook.signature_verified_at || String(webhook.event_name) !== "request.status.updated" ||
       String(webhook.relay_status).toLowerCase() !== "success" ||
       Number(webhook.origin_chain_id) !== chainIds[from] || Number(webhook.destination_chain_id) !== chainIds[to] ||
-      !hasHash(webhook.in_tx_hashes, from, sourceHash) || !hasHash(webhook.tx_hashes, to, destinationHash) ||
+      !hasHash(webhook.tx_hashes, to, destinationHash) ||
       !/^[0-9a-f]{64}$/i.test(String(webhook.payload_sha256 ?? ""))) throw new Error("SIGNED_SUCCESS_WEBHOOK_WITH_BOTH_HASHES_REQUIRED");
   const relayUrl = new URL("https://api.relay.link/requests/v3");
   relayUrl.searchParams.set("id", requestId);
@@ -490,7 +499,8 @@ async function reconcileRelayPlatformFeeDebit(cycleId: string, legId: string) {
   const destinationChainForHash = String(leg.to_chain ?? "").toLowerCase();
   const chainHashEqual = (left: unknown, right: string, chainName: string) =>
     chainName === "solana" ? String(left) === right : String(left).toLowerCase() === right.toLowerCase();
-  if (!chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash) ||
+  const sourceHash = selectLinkedSourceHash(leg, sourceChainForHash, [detail.source_tx_hash]);
+  if (!sourceHash ||
       !chainHashEqual(detail.destination_tx_hash, destinationHash, destinationChainForHash) ||
       String(detail.relay_status).toLowerCase() !== "success" ||
       !/^0x[0-9a-f]{64}$/i.test(String(detail.relay_request_id ?? ""))) throw new Error("RELAY_REQUEST_AND_BOTH_LEG_HASHES_MUST_MATCH");
