@@ -149,13 +149,15 @@ values ('11111111-1111-4111-8111-111111111111');
 -- This catches the COALESCE(source_tx_hash, tx_hash) short-circuit defect.
 insert into arbitrage.cycle_leg_accounting(
   id, cycle_id, leg_number, from_chain, from_asset, from_token_address,
-  input_amount, to_chain, to_asset, to_token_address, tx_hash, source_tx_hash
+  input_amount, to_chain, to_asset, to_token_address, tx_hash, source_tx_hash, destination_tx_hash
 ) values (
   '22222222-2222-4222-8222-222222222222',
   '11111111-1111-4111-8111-111111111111',
   1, 'solana', 'SOL', 'So11111111111111111111111111111111111111112',
   1, 'robinhood', 'NBB', '0x0000000000000000000000000000000000000001',
-  '1111111111111111111111111111111111111111111111111111111111111111', '2222222222222222222222222222222222222222222222222222222222222222'
+  '1111111111111111111111111111111111111111111111111111111111111111',
+  '2222222222222222222222222222222222222222222222222222222222222222',
+  '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 );
 
 \i controlled_execution_fee_rpc.sql
@@ -274,7 +276,29 @@ begin
     raise exception 'verified-to-rejected status regression was not rejected';
   end if;
 
-  raise notice 'PASS: production-like ACL/RLS, first insert, idempotent replay, digest conflict, unauthorized JWT, transaction hash fallback, status regression';
+  -- Relay fee evidence uses the destination-chain hash on this cross-chain leg.
+  -- Uppercase EVM hex verifies case-insensitive matching on the Robinhood side.
+  v_replay := arbitrage.record_execution_fee_evidence(jsonb_build_object(
+    'cycle_id', '11111111-1111-4111-8111-111111111111',
+    'leg_id', '22222222-2222-4222-8222-222222222222',
+    'fee_category', 'relay_fee',
+    'fee_asset', 'USDC',
+    'fee_amount', '0.25',
+    'fee_value_usd', '0.25',
+    'transaction_hash', '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    'evidence_source', 'relay_requests_v3_authenticated_api',
+    'evidence_reference', '{"relay_request_id":"test-cross-chain"}',
+    'evidence_digest', repeat('d', 64),
+    'valuation_source', 'test-fixture',
+    'verification_method', 'test-fixture',
+    'observed_at', now()
+  ));
+  if coalesce((v_replay->>'idempotent')::boolean, true)
+     or (v_replay->>'verification_status') <> 'pending' then
+    raise exception 'Relay destination-chain hash was not accepted for cross-chain leg';
+  end if;
+
+  raise notice 'PASS: production-like ACL/RLS, first insert, idempotent replay, digest conflict, unauthorized JWT, source hash fallback, destination-chain Relay hash, status regression';
 end;
 $test$;
 
