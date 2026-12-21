@@ -131,3 +131,64 @@ Deno.test("native gas POST rejects a case-changed Solana signature before writin
     assert(rpcWrites === 0, "mismatched signature must not call the write RPC");
   } finally { restore(); }
 });
+
+Deno.test("historical ETH gas valuation finds lowercase RPC rows from mixed-case EVM input", async () => {
+  const mixedHash = "0x" + "A".repeat(64);
+  const blockTimestamp = 1700000000;
+  const minute = Math.floor(blockTimestamp / 60) * 60;
+  let feeLookupUrl = "";
+  let finalizePayload: any = null;
+  const restore = withMockFetch(async (url, init) => {
+    if (url.includes("/rest/v1/cycle_leg_accounting?")) return json([legRow()]);
+    if (url.includes("/rest/v1/cycle_leg_fee_evidence?")) {
+      feeLookupUrl = url;
+      return json([{
+        id: FEE_ID, cycle_id: CYCLE_ID, leg_id: LEG_ID, fee_asset: "ETH",
+        fee_amount: "0.000021000000000000", fee_value_usd: 0,
+        transaction_hash: DESTINATION_HASH, evidence_digest: "d".repeat(64),
+        evidence_reference: JSON.stringify({ chain: "robinhood", tx_hash: DESTINATION_HASH, fee_raw: "21000000000000" }),
+        verification_status: "pending", evidence_source: "robinhood_receipt_and_logs",
+        verification_method: "FINALIZED_CHAIN_RECEIPT_NATIVE_GAS_FEE_ONLY",
+        valuation_source: "PENDING_INDEPENDENT_NATIVE_ASSET_USD_VALUATION"
+      }]);
+    }
+    if (url === "https://rpc.mainnet.chain.robinhood.com") {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      const result: Record<string, unknown> = {
+        eth_chainId: "0x1237",
+        eth_getTransactionReceipt: {
+          status: "0x1", blockNumber: "0x10", gasUsed: "0x5208",
+          effectiveGasPrice: "0x3b9aca00"
+        },
+        eth_getBlockByNumber: { timestamp: "0x" + blockTimestamp.toString(16) },
+        eth_blockNumber: "0x20"
+      };
+      return json({ jsonrpc: "2.0", id: body.id, result: result[String(body.method)] });
+    }
+    if (url.startsWith("https://api.exchange.coinbase.com/products/ETH-USD/candles?")) {
+      return json([[minute, 99, 101, 98, 100, 1000]]);
+    }
+    if (url.endsWith("/rest/v1/rpc/finalize_execution_fee_evidence")) {
+      finalizePayload = JSON.parse(String(init?.body ?? "{}"));
+      return json({ ok: true, id: FEE_ID, idempotent: false, verification_status: "verified" });
+    }
+    throw new Error("Unexpected fetch: " + url);
+  });
+  try {
+    const response = await handleRequest(new Request("https://reader.test/", {
+      method: "POST",
+      headers: { authorization: "Bearer test", "x-admin-password": "test-admin", "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "value_historical_gas_fee", cycle_id: CYCLE_ID, leg_id: LEG_ID,
+        tx_hash: mixedHash
+      })
+    }));
+    const body = await response.json();
+    assert(response.status === 200 && body.historical_fee_valuation.verification_status === "verified", "historical valuation should finalize through RPC");
+    assert(feeLookupUrl.includes("transaction_hash=eq." + DESTINATION_HASH), "EVM evidence lookup must canonicalize mixed-case hash to lowercase");
+    assert(finalizePayload?.p_id === FEE_ID, "finalization must target the matched fee row");
+    assert(finalizePayload?.p_patch?.fee_asset === "ETH", "historical valuation must preserve ETH fee asset");
+    assert(finalizePayload?.p_patch?.fee_amount === "0.000021000000000000", "21000 gas at 1 gwei must be 0.000021 ETH");
+    assert(finalizePayload?.p_patch?.fee_value_usd === "0.0021000000", "historical candle close must value the ETH fee");
+  } finally { restore(); }
+});
