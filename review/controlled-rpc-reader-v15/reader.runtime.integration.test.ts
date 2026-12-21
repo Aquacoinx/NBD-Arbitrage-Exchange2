@@ -187,7 +187,7 @@ Deno.test("historical ETH gas valuation finds lowercase RPC rows from mixed-case
     assert(response.status === 200 && body.historical_fee_valuation.verification_status === "verified", "historical valuation should finalize through RPC");
     assert(feeLookupUrl.includes("transaction_hash=eq." + DESTINATION_HASH), "EVM evidence lookup must canonicalize mixed-case hash to lowercase");
     assert(finalizePayload?.p_id === FEE_ID, "finalization must target the matched fee row");
-    assert(finalizePayload?.p_patch?.fee_asset === "ETH", "historical valuation must preserve ETH fee asset");
+    assert(body.historical_fee_valuation.fee_asset === "ETH", "historical valuation must preserve ETH fee asset");
     assert(finalizePayload?.p_patch?.fee_amount === "0.000021000000000000", "21000 gas at 1 gwei must be 0.000021 ETH");
     assert(finalizePayload?.p_patch?.fee_value_usd === "0.0021000000", "historical candle close must value the ETH fee");
   } finally { restore(); }
