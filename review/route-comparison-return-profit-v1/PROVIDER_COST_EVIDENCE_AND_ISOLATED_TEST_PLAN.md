@@ -36,22 +36,28 @@ Existing diagnostic evidence verified the requested token pair and exact-input c
 
 The prior stablecoin USDC↔USDG quote is not a substitute for these NBD↔NBB quotes. Its fee amounts must not be reused for the token route.
 
-## Internal central-wallet conversion evidence
+## External Jupiter and Pons fee mapping
 
-The deployed `nbd-nbb-internal-conversion-quote` v1 currently computes gross output from reference USD prices and applies hard-coded output fee assumptions: 2% when output is NBD and 4% when output is NBB. The response itself labels these as user-supplied modelling assumptions, not independently verified transfer taxes.
+The user's intended mapping is:
 
-Consequences:
-- These percentages are not evidence of actual charges and cannot make the internal route eligible.
-- No fee amount should be deducted from the candidate P&L using these percentages.
-- Do not silently replace them with zero. Actual charges remain unknown until supported by a contract fee schedule, token transfer-tax configuration, on-chain event/balance-delta evidence, or other independently verifiable source.
-- Internal quote output is a reference-price estimate, not an executable firm offer; inventory and market freshness remain separate eligibility gates.
+- 2% assumption: Jupiter USDC↔NBD swap legs (Cycle 1 entry and Cycle 2 return).
+- 4% assumption: Pons USDG↔NBB swap legs (Cycle 1 entry and Cycle 2 return).
+- Relay NBD↔NBB: fee unknown; do not assign either 2% or 4% to Relay.
+- Internal NBD↔NBB inventory bridge: no blanket 2%/4% fee. Measure bridge replenishment and settlement costs separately.
 
-Required evidence before internal route eligibility:
-- Independent confirmation of whether either token actually has a transfer tax, swap fee, or other charge.
-- If a charge exists, its contract/source, rate or formula, fee recipient, currency, and direction-specific applicability.
-- Exact-size conversion evidence in both directions, using matching raw input amounts for Relay and internal comparison.
-- Fresh independent USD prices and verified free inventory.
-- Reconciled actual charge evidence; no assumed percentages.
+The 2% and 4% are user-provided assumptions, not yet independently verified provider fee totals. Candidate cost audit must keep the provider's actual quote fee fields separate and avoid double-counting if already included in quoted output. The Pons quote path is diagnostic-only and still requires on-chain execution-cost and fee evidence.
+
+## Internal NBD↔NBB inventory bridge evidence
+
+The intended internal alternative is a prefunded two-sided inventory system:
+- Keep NBD inventory available on Solana and NBB inventory available on Robinhood.
+- Convert using fresh independent USD reference prices; NBD and NBB units are not equal or interchangeable by decimal parity.
+- Check verified free source inventory and target inventory in each direction before considering capacity.
+- A user-facing internal conversion draws from the output-side inventory already held on that chain. It does not require an immediate cross-chain transfer for every conversion.
+- Separately reconcile the later rebalancing/replenishment needed to restore inventory balance. Costs include the actual route used (potentially Relay), network gas, slippage, settlement charges, failed/returned transfers and inventory imbalance.
+- Do not hide rebalancing costs inside an invented bridge percentage. Until the replenishment route and costs are evidenced, the internal bridge remains diagnostic and ineligible.
+
+The deployed legacy `nbd-nbb-internal-conversion-quote` v1 applies output fee assumptions of 2% to NBD and 4% to NBB. Those are incorrectly placed for the user's intended model: they belong to Jupiter USDC↔NBD and Pons USDG↔NBB legs respectively, not the NBD↔NBB bridge. The candidate now ignores those legacy fee fields when computing bridge indicative output and uses gross market-derived conversion output, while retaining hard blockers for verified two-sided inventory and bridge replenishment costs. Production v1 is not changed.
 
 ## Isolated live integration test preparation
 
@@ -61,8 +67,8 @@ Test sequence once a no-cost isolated runtime and its own test credentials are a
 
 1. Run Deno type-check and all deterministic tests against the candidate source.
 2. Start the candidate only in the isolated runtime, with read-only service credentials and provider quote keys scoped to diagnostics.
-3. Use small fixed exact-input test amounts; capture the same input raw amounts for Relay and internal route comparison in each direction.
-4. Assert response identity, fee currency, fee component shape, sponsorship fields, origin-gas status, quote request IDs, timestamp, and input/output continuity.
+3. Use small fixed exact-input test amounts; capture the same input raw amounts for Relay and internal inventory-bridge comparison in each direction. Confirm both-side inventory snapshots and market-derived output amounts.
+4. Assert response identity, fee currency, fee component shape, sponsorship fields, origin-gas status, quote request IDs, timestamp, and input/output continuity. Separately test Jupiter 2% and Pons 4% assumptions on their own legs; never apply them to Relay or the internal inventory bridge.
 5. Assert missing sponsorship/gas evidence stays unknown and both route candidates remain ineligible unless all required cost evidence is verified.
 6. Assert no transaction construction/submission, signing, approval, swap, transfer, payout, ledger write, reservation, or funds movement.
 7. Save sanitized output as a test artifact; redact keys, addresses not needed for identity, and any sensitive request payload.
