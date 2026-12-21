@@ -33,6 +33,7 @@ jobs:
           deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.ts
           deno check --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/evaluator-mint-config.ts
           deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/read-only-db-preflight.ts
+          deno check --node-modules-dir=auto --no-lock review/route-comparison-return-profit-v1/internal-inventory-bridge/authenticated-candidate-validation.ts
           deno test --allow-read \
             review/route-comparison-return-profit-v1/route-comparison-policy.test.ts \
             review/route-comparison-return-profit-v1/inventory-evaluator-candidate/index.test.ts \
@@ -42,6 +43,13 @@ jobs:
             review/route-comparison-return-profit-v1/internal-inventory-bridge/evidence-adapter.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/evaluator-mint-config.test.ts
+      - name: Start isolated inventory evaluator candidate (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          nohup deno run --allow-net --allow-env=JUPITER_API_KEY --allow-read review/route-comparison-return-profit-v1/inventory-evaluator-candidate/index.ts > /tmp/nbd-candidate-evaluator.log 2>&1 &
+          echo $! > /tmp/nbd-candidate-evaluator.pid
+          sleep 3
+          kill -0 "$(cat /tmp/nbd-candidate-evaluator.pid)"
       - name: Require isolated read-only database evidence (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -52,3 +60,15 @@ jobs:
             exit 1
           fi
           deno run --allow-env=SUPABASE_READONLY_DATABASE_URL --allow-net review/route-comparison-return-profit-v1/internal-inventory-bridge/read-only-db-preflight.ts
+      - name: Run authenticated two-direction candidate validation (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SUPABASE_READONLY_DATABASE_URL: ${{ secrets.SUPABASE_READONLY_DATABASE_URL }}
+        run: |
+          deno run --allow-env=SUPABASE_READONLY_DATABASE_URL --allow-net review/route-comparison-return-profit-v1/internal-inventory-bridge/authenticated-candidate-validation.ts
+      - name: Stop isolated candidate evaluator
+        if: always() && github.event_name == 'workflow_dispatch'
+        run: |
+          if [ -f /tmp/nbd-candidate-evaluator.pid ]; then
+            kill "$(cat /tmp/nbd-candidate-evaluator.pid)" 2>/dev/null || true
+          fi
