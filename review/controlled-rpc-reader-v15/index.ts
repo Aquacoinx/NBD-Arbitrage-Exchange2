@@ -212,7 +212,7 @@ async function receiptFeeWrite(cycleId: string, legId: string, hash: string, cha
     const price = BigInt(receiptEvidence.effective_gas_price_wei);
     feeRaw = (gas * price).toString(); feeAsset = "ETH"; blockRef = String(receiptEvidence.block_number); evidenceSource = "robinhood_receipt_and_logs";
   } else throw new Error("UNSUPPORTED_RECEIPT_CHAIN");
-  if (!/^\\d+$/.test(feeRaw)) throw new Error("INVALID_RECEIPT_NATIVE_FEE");
+  if (!/^\d+$/.test(feeRaw)) throw new Error("INVALID_RECEIPT_NATIVE_FEE");
   const evidencePayload = { chain, tx_hash: hash.toLowerCase(), block_reference: blockRef, fee_raw: feeRaw, fee_asset: feeAsset, receipt_evidence: receiptEvidence };
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(evidencePayload))))).map(x => x.toString(16).padStart(2,"0")).join("");
   const query = new URLSearchParams({ select: "id,evidence_digest,verification_status", leg_id: "eq." + legId, transaction_hash: "eq." + hash, fee_category: "eq.other_execution_fee", limit: "1" });
