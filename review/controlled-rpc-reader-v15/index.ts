@@ -235,7 +235,7 @@ async function receiptFeeWrite(cycleId: string, legId: string, hash: string, cha
 
 
 async function valueHistoricalGasFee(cycleId: string, legId: string, hash: string) {
-  const q = new URLSearchParams({select:"id,cycle_id,leg_id,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_digest,verification_status,evidence_source,verification_method,valuation_source",cycle_id:"eq."+cycleId,leg_id:"eq."+legId,transaction_hash:"eq."+hash,fee_category:"eq.other_execution_fee",limit:"1"});
+  const q = new URLSearchParams({select:"id,cycle_id,leg_id,fee_asset,fee_amount,fee_value_usd,transaction_hash,evidence_digest,evidence_reference,verification_status,evidence_source,verification_method,valuation_source",cycle_id:"eq."+cycleId,leg_id:"eq."+legId,transaction_hash:"eq."+hash,fee_category:"eq.other_execution_fee",limit:"1"});
   const rows = await dbWrite("cycle_leg_fee_evidence?" + q.toString());
   const row = rows?.[0];
   if (!row) throw new Error("PENDING_RECEIPT_FEE_EVIDENCE_NOT_FOUND");
@@ -282,9 +282,12 @@ async function valueHistoricalGasFee(cycleId: string, legId: string, hash: strin
   const feeUsd = Number(nativeAmount)*price;
   if (!Number.isFinite(feeUsd) || feeUsd<=0) throw new Error("HISTORICAL_FEE_USD_CALCULATION_INVALID");
   const valuationEvidence = {provider:"Coinbase Exchange",endpoint:"products/"+product+"/candles",granularity_seconds:60,candle_unix_seconds:minute,candle_close_usd:price,transaction_timestamp_unix:timestamp,block_reference:blockRef,raw_native_fee:rawFee,native_decimals:decimals,native_amount:nativeAmount,fee_value_usd:feeUsd,method:"transaction-minute candle close proxy"};
-  const digestPayload = {prior_receipt_evidence_digest:row.evidence_digest,transaction_hash:hash.toLowerCase(),valuation:valuationEvidence};
+  let priorEvidence: any;
+  try { priorEvidence = JSON.parse(String(row.evidence_reference ?? "")); } catch { throw new Error("STORED_NATIVE_RECEIPT_EVIDENCE_INVALID"); }
+  if (!priorEvidence || typeof priorEvidence !== "object" || Array.isArray(priorEvidence)) throw new Error("STORED_NATIVE_RECEIPT_EVIDENCE_INVALID");
+  const digestPayload = {...priorEvidence,historical_usd_valuation:valuationEvidence};
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(digestPayload))))).map(x=>x.toString(16).padStart(2,"0")).join("");
-  const patch={fee_amount:nativeAmount,fee_value_usd:feeUsd.toFixed(10),valuation_source:"Coinbase Exchange "+product+" historical 1-minute candle close; candle="+new Date(minute*1000).toISOString(),valuation_at:new Date(minute*1000).toISOString(),verification_status:"verified",verification_method:"FINALIZED_RECEIPT_GAS_RECALCULATION_PLUS_COINBASE_TRANSACTION_MINUTE_CANDLE",verified_at:new Date().toISOString()};
+  const patch={fee_amount:nativeAmount,fee_value_usd:feeUsd.toFixed(10),evidence_reference:JSON.stringify(digestPayload),evidence_digest:digest,valuation_source:"Coinbase Exchange "+product+" historical 1-minute candle close; candle="+new Date(minute*1000).toISOString(),valuation_at:new Date(minute*1000).toISOString(),verification_status:"verified",verification_method:"FINALIZED_RECEIPT_GAS_RECALCULATION_PLUS_COINBASE_TRANSACTION_MINUTE_CANDLE",verified_at:new Date().toISOString()};
   const updated=await feeEvidenceRpc("finalize_execution_fee_evidence",{p_id:row.id,p_expected_digest:row.evidence_digest,p_patch:patch});
   return {fee_record_id:row.id,already_verified:false,fee_asset:nativeAsset,fee_amount:nativeAmount,fee_value_usd:feeUsd.toFixed(10),transaction_timestamp:new Date(timestamp*1000).toISOString(),price_candle_timestamp:new Date(minute*1000).toISOString(),price_usd:price,price_source:"Coinbase Exchange historical 1-minute candle close",evidence_digest:digest,verification_status:"verified",valuation_evidence:valuationEvidence};
 }
