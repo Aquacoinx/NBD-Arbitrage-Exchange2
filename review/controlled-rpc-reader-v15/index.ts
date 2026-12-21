@@ -617,9 +617,12 @@ Deno.serve(async (req: Request) => {
   try {
     const leg = await dbLeg(cycleId, legId);
     if (!leg) return reply({ ok: false, error: "CYCLE_LEG_NOT_FOUND", read_only: true }, 404);
-    const linkedHashes = [leg.tx_hash, leg.source_tx_hash, leg.destination_tx_hash].filter(Boolean).map((x: string) => String(x).toLowerCase());
-    if (!linkedHashes.includes(hash.toLowerCase())) return reply({ ok: false, error: "TX_HASH_NOT_LINKED_TO_THIS_LEG", read_only: true, leg_id: legId }, 409);
+    const linkedHashes = [leg.tx_hash, leg.source_tx_hash, leg.destination_tx_hash].filter(Boolean).map((x: string) => String(x));
     const chain = String(leg.from_chain ?? "").toLowerCase();
+    const hashLinked = chain === "solana"
+      ? linkedHashes.includes(hash)
+      : linkedHashes.some((x: string) => x.toLowerCase() === hash.toLowerCase());
+    if (!hashLinked) return reply({ ok: false, error: "TX_HASH_NOT_LINKED_TO_THIS_LEG", read_only: true, leg_id: legId }, 409);
     let evidence: any;
     if (chain === "solana") {
       if (!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(hash)) return reply({ ok: false, error: "INVALID_SOLANA_SIGNATURE", read_only: true }, 400);
