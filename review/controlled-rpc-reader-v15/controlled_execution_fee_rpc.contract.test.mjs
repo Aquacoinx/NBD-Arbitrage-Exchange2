@@ -21,6 +21,6 @@ assert.match(q,/invalid_final_evidence_digest/);
 assert.match(q,/fee_evidence_status_regression_forbidden/);
 assert.match(q,/lower\(l\.to_chain\) = 'solana'[\s\S]*?l\.destination_tx_hash = v_hash/);
 assert.match(q,/lower\(l\.to_chain\) in \('robinhood', 'robinhood_chain'\)[\s\S]*?lower\(coalesce\(l\.destination_tx_hash, ''\)\) = lower\(v_hash\)/);
-assert.match(q,/cycle_leg_fee_evidence_native_relay_idempotency/);
+assert.match(q,/cycle_leg_fee_evidence_native_relay_evm_idempotency/);\nassert.match(q,/cycle_leg_fee_evidence_native_relay_solana_idempotency/);\nassert.match(q,/alter function arbitrage\\.record_execution_fee_evidence\\(jsonb\\) owner to postgres/);\nassert.match(q,/alter function arbitrage\\.finalize_execution_fee_evidence\\(uuid, text, jsonb\\) owner to postgres/);\nassert.ok(s.includes("sameChainHash(leg.destination_tx_hash, destinationChain)"));\nassert.ok(s.includes("chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash)"));
 assert.match(q,/dflow_path_is_separate/);
 console.log("PASS static controlled fee RPC assertions");
