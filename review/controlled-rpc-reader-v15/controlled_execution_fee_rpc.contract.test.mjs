@@ -36,7 +36,10 @@ assert.ok(s.includes("sameChainHash(leg.destination_tx_hash, destinationChain)")
 assert.equal((s.match(/sameChainHash\(leg\.source_tx_hash, hash, leg\.from_chain\) \|\| sameChainHash\(leg\.tx_hash, hash, leg\.from_chain\)/g)||[]).length,2,"native receipt and valuation validate either source hash using origin-chain rules");
 assert.ok(s.includes('(chain === "solana" || chain === "sol") ? hash : hash.toLowerCase()'),"stored Solana receipt evidence preserves base58 signature case");
 assert.ok(s.includes('chain==="solana" || chain==="sol"'),"shared chain hash helper preserves Solana case sensitivity");
-assert.ok(s.includes("chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash)"));
+assert.ok(s.includes("selectLinkedSourceHash(leg, sourceChainForHash, [detail.source_tx_hash])"),"Relay debit reconciliation selects the matching source hash rather than coalescing fields");
+assert.ok(s.includes("selectLinkedSourceHash(leg, from, webhook?.in_tx_hashes)"),"Relay recording selects the source hash present in the signed webhook");
+assert.ok(s.includes("export function selectLinkedSourceHash"),"source hash candidate selection is independently runtime-tested");
+assert.match(q,/v_old\.fee_category not in \('other_execution_fee', 'relay_fee'\)/,"finalize RPC is limited to native and Relay evidence");
 assert.ok(s.includes('const lookupHash = (chain === "solana" || chain === "sol") ? hash : hash.toLowerCase()'),"native fee lookup canonicalizes EVM hashes only");
 assert.ok(s.includes('const relayLookupHash = (to === "solana") ? txHash : txHash.toLowerCase()'),"Relay fee lookup canonicalizes EVM destination hashes only");
 assert.ok(s.includes("idempotent: saved.idempotent === true, verification_status: saved.verification_status"),"Relay response preserves the RPC idempotency result");
