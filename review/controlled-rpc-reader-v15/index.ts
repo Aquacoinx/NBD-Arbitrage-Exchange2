@@ -300,7 +300,7 @@ async function valueHistoricalGasFee(cycleId: string, legId: string, hash: strin
   const start = new Date(minute*1000).toISOString();
   const end = new Date((minute+60)*1000).toISOString();
   const product = nativeAsset === "SOL" ? "SOL-USD" : "ETH-USD";
-  const coinbaseBase = (Deno.env.get("NBD_COINBASE_API_BASE") ?? "https://api.exchange.coinbase.com").replace(/\\/$/, "");
+  const coinbaseBase = Deno.env.get("NBD_COINBASE_API_BASE") ?? "https://api.exchange.coinbase.com";
   const priceUrl = coinbaseBase+"/products/"+product+"/candles?granularity=60&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end);
   const pr = await fetch(priceUrl,{headers:{"Accept":"application/json","User-Agent":"NBD-Arbitrage-Exchange fee valuation"},signal:AbortSignal.timeout(20000)});
   if (!pr.ok) throw new Error("COINBASE_HISTORICAL_PRICE_HTTP_"+pr.status);
