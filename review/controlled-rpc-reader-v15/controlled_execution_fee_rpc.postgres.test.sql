@@ -298,7 +298,53 @@ begin
     raise exception 'Relay destination-chain hash was not accepted for cross-chain leg';
   end if;
 
-  raise notice 'PASS: production-like ACL/RLS, first insert, idempotent replay, digest conflict, unauthorized JWT, source hash fallback, destination-chain Relay hash, status regression';
+  -- EVM case variants must replay the same persisted row.
+  v_replay := arbitrage.record_execution_fee_evidence(jsonb_build_object(
+    'cycle_id', '11111111-1111-4111-8111-111111111111',
+    'leg_id', '22222222-2222-4222-8222-222222222222',
+    'fee_category', 'relay_fee', 'fee_asset', 'USDC',
+    'fee_amount', '0.25', 'fee_value_usd', '0.25',
+    'transaction_hash', '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    'evidence_source', 'relay_requests_v3_authenticated_api',
+    'evidence_reference', '{"relay_request_id":"test-cross-chain"}',
+    'evidence_digest', repeat('d', 64), 'valuation_source', 'test-fixture',
+    'verification_method', 'test-fixture', 'observed_at', now()
+  ));
+  if coalesce((v_replay->>'idempotent')::boolean, false) is distinct from true then
+    raise exception 'EVM case-variant replay created a duplicate';
+  end if;
+
+  -- Solana base58 signatures must remain case-sensitive.
+  insert into arbitrage.cycle_leg_accounting(
+    id, cycle_id, leg_number, from_chain, from_asset, from_token_address,
+    input_amount, to_chain, to_asset, to_token_address, tx_hash, source_tx_hash
+  ) values (
+    '33333333-3333-4333-8333-333333333333',
+    '11111111-1111-4111-8111-111111111111',
+    2, 'solana', 'SOL', 'So11111111111111111111111111111111111111112',
+    1, 'robinhood', 'NBB', '0x0000000000000000000000000000000000000001',
+    'Ab11111111111111111111111111111111111111111111111111111111111111',
+    'Ab11111111111111111111111111111111111111111111111111111111111111'
+  );
+  v_failed := false;
+  begin
+    perform arbitrage.record_execution_fee_evidence(jsonb_build_object(
+      'cycle_id', '11111111-1111-4111-8111-111111111111',
+      'leg_id', '33333333-3333-4333-8333-333333333333',
+      'fee_category', 'other_execution_fee', 'fee_asset', 'SOL',
+      'fee_amount', '0.000005', 'fee_value_usd', '0.001',
+      'transaction_hash', 'aB11111111111111111111111111111111111111111111111111111111111111',
+      'evidence_source', 'solana_rpc_transaction_meta',
+      'evidence_reference', '{"meta":{"fee":5000}}',
+      'evidence_digest', repeat('e', 64), 'valuation_source', 'test-fixture',
+      'observed_at', now()
+    ));
+  exception when raise_exception then
+    if sqlerrm = 'fee_transaction_not_linked_to_leg' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then raise exception 'case-changed Solana signature was incorrectly accepted'; end if;
+
+  raise notice 'PASS: ACL/RLS, inserts, replay, digest conflict, unauthorized JWT, cross-chain linkage, EVM case-insensitive replay, Solana case-sensitive linkage, status regression';
 end;
 $test$;
 
