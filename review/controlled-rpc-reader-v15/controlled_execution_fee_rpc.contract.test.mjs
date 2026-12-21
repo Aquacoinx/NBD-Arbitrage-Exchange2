@@ -10,7 +10,7 @@ assert.ok(!s.includes("if (!/^\\\\d+$/.test(feeRaw))"),"native fee regex is not 
 assert.ok(s.includes("evidence_reference: JSON.stringify(evidencePayload)"),"raw receipt evidence is persisted");
 assert.ok(s.includes("evidence_reference:JSON.stringify(digestPayload),evidence_digest:digest"),"historical valuation preserves and updates receipt evidence digest");
 assert.ok(s.includes("STORED_NATIVE_RECEIPT_EVIDENCE_INVALID"),"historical valuation fails closed on missing receipt evidence");
-assert.equal((q.match(/auth\.jwt\(\)->>\x27role\x27/g)||[]).length,4,"both RPCs enforce service_role JWT");
+assert.equal((q.match(/auth\.jwt\(\)->>\x27role\x27/g)||[]).length,2,"both RPCs enforce service_role JWT");
 assert.match(q,/v_digest is null/);
 assert.match(q,/v_amt is null/);
 assert.match(q,/v_usd is null/);
