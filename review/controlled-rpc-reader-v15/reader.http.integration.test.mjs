@@ -87,4 +87,34 @@ const afterReplay = await fetch(rest+"/cycle_leg_fee_evidence?select=id&cycle_id
 const afterRows = await afterReplay.json();
 if (!afterReplay.ok || afterRows.length !== 1) throw new Error("idempotent replay created a duplicate evidence row");
 
-console.log("PASS: Deno reader HTTP -> local PostgREST -> isolated PostgreSQL; auth, DB-backed hash linkage, real receipt-fee RPC insert, persisted native-only pending evidence, execution guards, and idempotent replay");
+const valuation = await fetch(base+"/", {
+  method: "POST",
+  headers: { ...auth, "content-type": "application/json", "x-admin-password": "isolated-http-admin" },
+  body: JSON.stringify({ action: "value_historical_gas_fee", cycle_id: cycle, leg_id: leg, tx_hash: txHash })
+});
+const valued = await valuation.json();
+if (valuation.status !== 200 || valued.ok !== true ||
+    valued.historical_fee_valuation?.verification_status !== "verified" ||
+    Number(valued.historical_fee_valuation?.fee_value_usd) !== 0.00075) {
+  throw new Error("historical fee valuation did not finalize through the reader: "+valuation.status+" "+JSON.stringify(valued));
+}
+if (valued.execution_enabled !== false || valued.signing_enabled !== false ||
+    valued.broadcasting_enabled !== false || valued.funds_moved !== false) {
+  throw new Error("historical fee valuation changed an execution/funds-movement guard");
+}
+
+const finalizedResponse = await fetch(rest+"/cycle_leg_fee_evidence?select=id,fee_amount,fee_value_usd,verification_status,verification_method,valuation_source,valuation_at,evidence_digest,evidence_reference&id=eq."+encodeURIComponent(evidence.fee_record_id), {
+  headers: { ...auth, apikey: token, "accept-profile": "arbitrage" }
+});
+if (!finalizedResponse.ok) throw new Error("could not verify finalized evidence via PostgREST: "+finalizedResponse.status+" "+await finalizedResponse.text());
+const finalizedRows = await finalizedResponse.json();
+if (finalizedRows.length !== 1) throw new Error("expected one finalized evidence row, got "+finalizedRows.length);
+const finalized = finalizedRows[0];
+if (finalized.verification_status !== "verified" || finalized.verification_method !== "FINALIZED_RECEIPT_GAS_RECALCULATION_PLUS_COINBASE_TRANSACTION_MINUTE_CANDLE" ||
+    Number(finalized.fee_amount) !== 0.000005 || Number(finalized.fee_value_usd) !== 0.00075 ||
+    !finalized.valuation_at || finalized.evidence_digest === stored.evidence_digest ||
+    !String(finalized.evidence_reference).includes("historical_usd_valuation")) {
+  throw new Error("finalized evidence did not persist the historical valuation and new digest: "+JSON.stringify(finalized));
+}
+
+console.log("PASS: Deno reader HTTP -> local PostgREST -> isolated PostgreSQL; auth, DB-backed hash linkage, real receipt-fee record RPC, persisted pending evidence, idempotent replay, historical Coinbase candle valuation, finalize RPC, finalized evidence/digest persistence, and execution guards");
