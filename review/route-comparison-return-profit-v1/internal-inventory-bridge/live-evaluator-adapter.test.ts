@@ -33,7 +33,7 @@ Deno.test("live evaluator response retains exact chain-specific wallet raw balan
 });
 
 Deno.test("actual current market evidence fails both independent price gates",()=>{
- const s=adaptIndependentEvaluatorResponse(liveResponse,observedAt,actualOldNbbReference);
+ const s=adaptIndependentEvaluatorResponse(liveResponse,observedAt,actualOldNbbReference,null);
  assertFalse(s.nbdPrice.independentlyVerified);
  assertFalse(s.nbbPrice.independentlyVerified);
 });
@@ -46,7 +46,7 @@ Deno.test("a qualified independent NBD corroboration can pass while uncorroborat
  response.market_prices!.solana_nbd!.price_corroboration_gate!.passed=true;
  response.market_prices!.solana_nbd!.dexscreener!.liquidity_usd=5000;
  response.market_prices!.solana_nbd!.dexscreener!.volume_24h_usd=200;
- const s=adaptIndependentEvaluatorResponse(response,observedAt,null);
+ const s=adaptIndependentEvaluatorResponse(response,observedAt,null,null);
  assert(s.nbdPrice.independentlyVerified);
  assertFalse(s.nbbPrice.independentlyVerified);
 });
