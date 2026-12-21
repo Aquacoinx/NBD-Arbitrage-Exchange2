@@ -25,7 +25,7 @@ Deno.test("reward evidence is scoped to matching round trip and both settlement 
   assertStringIncludes(source, 'roundTripEvidenceGate(roundTripId)');
   assertStringIncludes(source, 'accountUrl.searchParams.set("round_trip_key","eq."+roundTripKey)');
   assertStringIncludes(source, 'settlementUrl.searchParams.set("cycle_id","in.("+cycleIds.join(",")+")")');
-  assertStringIncludes(source, 'reconciliation_status==="reconciled"');
+  assertStringIncludes(source, 'reconciliation_status!=="reconciled"');
   assertStringIncludes(source, "reward_nbd_raw:rewardNbdRaw.toString()");
   assertStringIncludes(source, "system_net_after_reward_usd:systemNetAfterRewardUsd");
 });
