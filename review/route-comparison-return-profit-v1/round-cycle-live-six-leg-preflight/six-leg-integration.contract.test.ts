@@ -19,6 +19,17 @@ Deno.test("Relay route uses v3 exact-input quote and verifies destination token 
   assertStringIncludes(source, "&&/^\\d+$/.test(out)");
 });
 
+Deno.test("Relay fee evidence preserves shared currency, sponsorship split, and separate origin gas", () => {
+  assertStringIncludes(source, "fee_currency:b?.fees?.currency??null");
+  assertStringIncludes(source, "fee_sponsorship:b?.feeSponsorship??null");
+  assertStringIncludes(source, "origin_gas:b?.originGas??null");
+  assertStringIncludes(source, "quote_expiry:null");
+  assertStringIncludes(source, "quote_included_fee_components_usd");
+  assertStringIncludes(source, "quoted_user_pays_total");
+  assertStringIncludes(source, "actual_sponsored_total");
+  assertStringIncludes(source, "NOT_RETURNED_ZERO_OR_SOLVER_PAID_UNKNOWN");
+});
+
 Deno.test("route selector fails closed while Relay and internal costs remain unverified", () => {
   assertStringIncludes(source, 'status:"DIAGNOSTIC_BOTH_ROUTES_NOT_YET_ELIGIBLE"');
   assertStringIncludes(source, "selection_allowed:false");
