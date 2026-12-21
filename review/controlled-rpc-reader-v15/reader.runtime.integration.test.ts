@@ -3,7 +3,7 @@ Deno.env.set("SUPABASE_URL", "https://unit-test.supabase.co");
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service-role");
 Deno.env.set("NBD_ADMIN_PASSWORD", "test-admin");
 
-const { handleRequest } = await import("./index.ts");
+const { handleRequest, selectLinkedSourceHash } = await import("./index.ts");
 
 const CYCLE_ID = "11111111-1111-4111-8111-111111111111";
 const LEG_ID = "22222222-2222-4222-8222-222222222222";
@@ -48,6 +48,21 @@ function withMockFetch(handler: (url: string, init?: RequestInit) => Response | 
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => await handler(String(input), init);
   return () => { globalThis.fetch = original; };
 }
+
+Deno.test("Relay source hash selection falls back to a matching legacy tx_hash", () => {
+  const selected = selectLinkedSourceHash(
+    { source_tx_hash: "stale-source-hash", tx_hash: SIGNATURE },
+    "solana",
+    [SIGNATURE]
+  );
+  assert(selected === SIGNATURE, "Relay must select the source hash actually present in the signed webhook");
+  const evm = selectLinkedSourceHash(
+    { source_tx_hash: "0x" + "0".repeat(64), tx_hash: "0x" + "A".repeat(64) },
+    "robinhood",
+    ["0x" + "a".repeat(64)]
+  );
+  assert(evm === "0x" + "A".repeat(64), "Robinhood hash matching must remain case-insensitive");
+});
 
 Deno.test("reader OPTIONS and authorization remain fail-closed", async () => {
   const options = await handleRequest(new Request("https://reader.test/", { method: "OPTIONS" }));
