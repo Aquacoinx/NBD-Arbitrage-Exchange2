@@ -12,9 +12,17 @@ export interface PersistedPriceRow {
   expires_at: string; status: string; verification_evidence: Record<string, unknown>;
   liquidity_usd?: string | null; volume_24h_usd?: string | null; verification_method?: string;
 }
+export interface PersistedReservationEvidence {
+  nbdReservedRaw: string;
+  nbbReservedRaw: string;
+  observedAt: string;
+  evidenceId: string;
+  independentlyVerified: boolean;
+}
 export interface PersistedEvidenceInput {
   inventoryRows: PersistedInventoryRow[];
   priceRows: PersistedPriceRow[];
+  reservationEvidence: PersistedReservationEvidence | null;
   replenishmentCosts?: CostEvidence[];
   maxAgeSeconds?: number;
 }
@@ -30,7 +38,8 @@ function decimalToRaw(value: string, decimals: number): string {
     BigInt((kept + "0".repeat(decimals)).slice(0, decimals) || "0")).toString();
 }
 
-function inventoryFor(rows: PersistedInventoryRow[], asset: Asset): BridgeSnapshot["nbdInventory"] {
+function inventoryFor(rows: PersistedInventoryRow[], asset: Asset, reservation: PersistedReservationEvidence | null,
+  nowMs: number, maxAgeSeconds: number): BridgeSnapshot["nbdInventory"] {
   const expected = ASSETS[asset];
   const chain = asset === "NBD" ? "solana" : "robinhood";
   const row = rows.find(r => r.chain === chain && r.token_address.toLowerCase() === expected.address.toLowerCase());
@@ -45,12 +54,19 @@ function inventoryFor(rows: PersistedInventoryRow[], asset: Asset): BridgeSnapsh
     balanceRaw = decimalToRaw(row.available_amount, expected.decimals);
     reservedRaw = decimalToRaw(row.reserved_amount, expected.decimals);
   } catch { /* invalid amounts remain zero and are blocked by verification */ }
+  const snapshotReservedRaw = asset === "NBD" ? reservation?.nbdReservedRaw : reservation?.nbbReservedRaw;
+  const reservationAge = reservation ? (nowMs - Date.parse(reservation.observedAt)) / 1000 : Infinity;
+  const reservationFresh = !!reservation && reservation.independentlyVerified && !!reservation.evidenceId &&
+    /^\\d+$/.test(snapshotReservedRaw ?? "") && Number.isFinite(Date.parse(reservation.observedAt)) &&
+    reservationAge >= 0 && reservationAge <= maxAgeSeconds && snapshotReservedRaw === reservedRaw;
   return {
     asset, chainId: expected.chainId, tokenAddress: row.token_address, decimals,
-    balanceRaw, reservedRaw, observedAt: row.observed_at ?? "invalid",
-    evidenceId: [row.balance_source, row.block_number, row.observed_at].filter(Boolean).join(":"),
+    balanceRaw, reservedRaw: reservationFresh ? snapshotReservedRaw! : reservedRaw,
+    observedAt: row.observed_at ?? "invalid",
+    evidenceId: [row.balance_source, row.block_number, row.observed_at, reservationFresh ? reservation!.evidenceId : ""].filter(Boolean).join(":"),
     independentlyVerified: row.verification_status === "verified" &&
-      decimals === expected.decimals && !!row.wallet_address && !!row.balance_source && !!row.block_number,
+      decimals === expected.decimals && !!row.wallet_address && !!row.balance_source && !!row.block_number &&
+      reservationFresh,
   };
 }
 
@@ -80,13 +96,14 @@ function priceFor(rows: PersistedPriceRow[], asset: Asset, nowMs: number): Bridg
  * No reads, writes, network calls, reservations or side effects occur in this adapter.
  */
 export function adaptPersistedEvidence(input: PersistedEvidenceInput, nowMs: number): BridgeSnapshot {
+  const maxAgeSeconds = input.maxAgeSeconds ?? 60;
   return {
-    nbdInventory: inventoryFor(input.inventoryRows,"NBD"),
-    nbbInventory: inventoryFor(input.inventoryRows,"NBB"),
+    nbdInventory: inventoryFor(input.inventoryRows,"NBD",input.reservationEvidence,nowMs,maxAgeSeconds),
+    nbbInventory: inventoryFor(input.inventoryRows,"NBB",input.reservationEvidence,nowMs,maxAgeSeconds),
     nbdPrice: priceFor(input.priceRows,"NBD",nowMs),
     nbbPrice: priceFor(input.priceRows,"NBB",nowMs),
     replenishmentCosts: input.replenishmentCosts ?? [],
-    maxAgeSeconds: input.maxAgeSeconds ?? 60,
+    maxAgeSeconds,
   };
 }
 
