@@ -122,10 +122,10 @@ try {
           where status in ('reserved', 'pending')) as active_reservations,
         (select count(*)::int from arbitrage.inventory_ledger_accounts
           where chain = 'solana' and asset_symbol = 'NBD'
-            and reconciliation_status = 'matched' and spendable_enabled) as matched_nbd_accounts,
+            and reconciliation_status = 'matched' and spendable_enabled and pending_raw = 0) as matched_nbd_accounts,
         (select count(*)::int from arbitrage.inventory_ledger_accounts
           where chain = 'robinhood' and asset_symbol = 'NBB'
-            and reconciliation_status = 'matched' and spendable_enabled) as matched_nbb_accounts,
+            and reconciliation_status = 'matched' and spendable_enabled and pending_raw = 0) as matched_nbb_accounts,
         (select count(*)::int from arbitrage.inventory_balance_snapshots
           where finality_confirmed
             and reconciliation_status = 'matched'
