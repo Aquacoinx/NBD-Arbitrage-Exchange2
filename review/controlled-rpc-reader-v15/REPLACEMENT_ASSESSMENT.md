@@ -93,3 +93,24 @@ Coverage:
 - The audit response exposes the boundary-match result used by the existing blocker check.
 
 This is candidate-branch-only work. It does not deploy or modify production v20 or v14 and does not enable trading. Review remains open until CI passes and remaining audit compatibility checks are completed.
+
+
+## 6. Separate v20 audit compatibility review — source review closed
+
+Review completed against the exact deployed v20 baseline:
+- Production function remains ACTIVE v20 with JWT verification enabled.
+- Deployed source SHA-256 remains `98c9511c4ab8e2332be5ada1381487868c4006725f0efa96cc5c6831f1764ccc`.
+- Candidate source preserves the existing GET-only method contract, OPTIONS response, admin-password header check, database read paths/schema selections, read-only response, and v20 audit identity.
+- Candidate source diff is limited to: Deno library reference; chain-aware transaction-hash identity (Solana exact case, EVM case-insensitive); using that identity when collecting and matching native gas evidence; round-trip USDC start/end boundary comparison; and one additive response field exposing the boundary result.
+- Candidate Deno type-check and dedicated compatibility tests passed in CI run `50828748345`.
+- The tests cover hash identity, missing/malformed hashes, and round-trip boundary mismatches.
+
+Review disposition: **SOURCE / SCHEMA / HTTP-CONTRACT COMPATIBILITY REVIEW CLOSED** for the candidate v20 audit copy.
+
+Explicit limitations:
+- This does not constitute a live production Edge Function canary or gateway JWT test.
+- No production v20 deployment or replacement was performed.
+- The source-level review does not create fee, settlement, cycle, or profitability evidence. Live inventory and market refresh are still outstanding.
+- The v20 production function remains unchanged and active.
+
+This closure is separate from the v14-to-v15 reader replacement assessment. The reader replacement remains NOT READY until its own gates and a separate explicit deployment approval are satisfied.
