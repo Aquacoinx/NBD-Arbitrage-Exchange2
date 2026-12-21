@@ -176,6 +176,59 @@ insert into arbitrage.cycle_leg_accounting(
     'Ab11111111111111111111111111111111111111111111111111111111111111'
   );
 
+
+-- Minimal Relay mapping, intent and signature-verified webhook tables for real HTTP path tests.
+create table arbitrage.relay_request_cycle_leg_map (
+  relay_request_id text not null,
+  leg_id uuid not null references arbitrage.cycle_leg_accounting(id),
+  expected_origin_chain_id bigint not null,
+  expected_destination_chain_id bigint not null
+);
+create table arbitrage.relay_execution_intents (
+  relay_request_id text not null,
+  leg_id uuid not null references arbitrage.cycle_leg_accounting(id),
+  quote_provider text not null,
+  origin_chain_id bigint not null,
+  destination_chain_id bigint not null,
+  input_token_address text not null,
+  output_token_address text not null
+);
+create table arbitrage.relay_webhook_inbox (
+  relay_request_id text not null,
+  event_name text not null,
+  relay_status text not null,
+  origin_chain_id bigint not null,
+  destination_chain_id bigint not null,
+  in_tx_hashes jsonb not null,
+  tx_hashes jsonb not null,
+  payload_sha256 text not null,
+  signature_verified_at timestamptz not null,
+  received_at timestamptz not null default now(),
+  event_timestamp_ms bigint not null
+);
+grant select on arbitrage.relay_request_cycle_leg_map,
+  arbitrage.relay_execution_intents, arbitrage.relay_webhook_inbox to service_role;
+insert into arbitrage.relay_request_cycle_leg_map values (
+  '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+  '22222222-2222-4222-8222-222222222222',792703809,4663
+);
+insert into arbitrage.relay_execution_intents values (
+  '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+  '22222222-2222-4222-8222-222222222222','relay',792703809,4663,
+  'So11111111111111111111111111111111111111112',
+  '0x0000000000000000000000000000000000000001'
+);
+insert into arbitrage.relay_webhook_inbox(
+ relay_request_id,event_name,relay_status,origin_chain_id,destination_chain_id,
+ in_tx_hashes,tx_hashes,payload_sha256,signature_verified_at,event_timestamp_ms
+) values (
+ '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+ 'request.status.updated','success',792703809,4663,
+ '["2222222222222222222222222222222222222222222222222222222222222222"]',
+ '["0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]',
+ repeat('f',64),now(),1797850000000
+);
+
 \i controlled_execution_fee_rpc.sql
 
 -- Confirm grants/roles/RLS mirror the production write boundary.
