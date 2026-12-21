@@ -1,0 +1,39 @@
+import { assert, assertStringIncludes } from "jsr:@std/assert@1";
+
+const source = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+
+Deno.test("six-leg candidate obtains exact-size internal quotes in both directions", () => {
+  assertStringIncludes(source, 'internalConversionDiagnostic("NBD_TO_NBB",a.output_raw,6)');
+  assertStringIncludes(source, 'internalConversionDiagnostic("NBB_TO_NBD",d.output_raw,18)');
+  assertStringIncludes(source, "same exact raw input amount within each direction");
+});
+
+Deno.test("Relay route uses v3 exact-input quote and verifies destination token identity", () => {
+  assertStringIncludes(source, 'https://api.relay.link/quote/v3');
+  assertStringIncludes(source, "q.output_token_identity_verified=!!matched");
+  assertStringIncludes(source, "q.quote_verified=!!(r.ok&&steps>0&&out&&rid");
+});
+
+Deno.test("route selector fails closed while Relay and internal costs remain unverified", () => {
+  assertStringIncludes(source, 'status:"DIAGNOSTIC_BOTH_ROUTES_NOT_YET_ELIGIBLE"');
+  assertStringIncludes(source, "selection_allowed:false");
+  assertStringIncludes(source, "internal_conversion_fee_is_assumption_not_verified_actual_charge");
+});
+
+Deno.test("reward evidence is scoped to matching round trip and both settlement cycles", () => {
+  assertStringIncludes(source, 'roundTripEvidenceGate(roundTripId)');
+  assertStringIncludes(source, 'accountUrl.searchParams.set("round_trip_key","eq."+roundTripKey)');
+  assertStringIncludes(source, 'settlementUrl.searchParams.set("cycle_id","in.("+cycleIds.join(",")+")")');
+  assertStringIncludes(source, 'reconciliation_status==="reconciled"');
+  assertStringIncludes(source, "reward_nbd_raw:rewardNbdRaw.toString()");
+  assertStringIncludes(source, "system_net_after_reward_usd:systemNetAfterRewardUsd");
+});
+
+Deno.test("candidate remains read-only with all execution controls disabled", () => {
+  assertStringIncludes(source, "trading_enabled:false");
+  assertStringIncludes(source, "signing_enabled:false");
+  assertStringIncludes(source, "broadcasting_enabled:false");
+  assertStringIncludes(source, "approvals_enabled:false");
+  assertStringIncludes(source, "swaps_enabled:false");
+  assertStringIncludes(source, "funds_moved:false");
+});
