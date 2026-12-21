@@ -45,7 +45,7 @@ assert.ok(s.includes('const relayLookupHash = (to === "solana") ? txHash : txHas
 assert.ok(s.includes("idempotent: saved.idempotent === true, verification_status: saved.verification_status"),"Relay response preserves the RPC idempotency result");
 assert.ok(s.includes('transaction_hash: "eq." + (String(leg.to_chain).toLowerCase() === "solana" ? destinationHash : destinationHash.toLowerCase())'),"Relay reconciliation lookup matches canonical EVM hashes");
 assert.ok(v20.includes("sameChainHash(expected.chain"),"v20 audit compares gas hashes using chain-specific rules");
-assert.ok(s.includes("chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash)"));
+assert.ok(s.includes("selectLinkedSourceHash(leg, sourceChainForHash, [detail.source_tx_hash])"),"Relay debit reconciliation selects a leg-linked source hash");
 assert.match(q,/dflow_path_is_separate/);
 assert.match(v20,/sameChainHash\(expected\.chain, String\(f\.transaction_hash/,"v20 gas evidence matching is chain-aware");
 assert.match(v20,/\{ chain: String\(l\.from_chain/,"v20 expected hashes retain origin-chain identity");
