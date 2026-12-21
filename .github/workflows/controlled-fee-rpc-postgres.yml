@@ -42,6 +42,8 @@ jobs:
         run: node review/controlled-rpc-reader-v15/controlled_execution_fee_rpc.contract.test.mjs
       - name: Type-check reader
         run: deno check --node-modules-dir=auto review/controlled-rpc-reader-v15/index.ts
+      - name: Type-check prepared v20 audit source
+        run: deno check --node-modules-dir=auto review/controlled-rpc-reader-v15/round-cycle-realized-pnl-audit.v20.index.ts
       - name: Run reader runtime integration tests
         run: deno test --allow-env --allow-net review/controlled-rpc-reader-v15/reader.runtime.integration.test.ts
       - name: Run isolated PostgreSQL RPC acceptance tests
