@@ -5,7 +5,7 @@ export const SOLANA_MINTS = Object.freeze({
 });
 
 export function assertSolanaMintConfiguration(): void {
-  if (SOLANA_MINTS.NBD === SOLANA_MINTS.USDC) {
+  if (String(SOLANA_MINTS.NBD) === String(SOLANA_MINTS.USDC)) {
     throw new Error("Solana NBD and USDC mint identities must be distinct");
   }
   if (SOLANA_MINTS.USDC !== "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v") {
