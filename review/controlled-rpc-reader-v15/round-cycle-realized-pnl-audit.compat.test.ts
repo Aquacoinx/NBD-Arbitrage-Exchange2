@@ -1,3 +1,4 @@
+/// <reference lib="deno.ns" />
 import { sameChainHash, roundTripBoundaryAmountsMatch } from "./round-cycle-realized-pnl-audit.compat.ts";
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
 
