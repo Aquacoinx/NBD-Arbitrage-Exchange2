@@ -15,6 +15,10 @@ BEGIN
     CHECK (fee_category IN ('swap_fee','platform_fee','relay_fee','other_execution_fee','dflow_transfer_fee'));
 END $$;
 
+-- Proposed additive valuation timestamp; this migration is not applied.
+ALTER TABLE arbitrage.cycle_leg_fee_evidence
+  ADD COLUMN IF NOT EXISTS valuation_at timestamptz;
+
 CREATE TABLE IF NOT EXISTS arbitrage.cycle_leg_fee_applicability (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   cycle_id uuid NOT NULL REFERENCES arbitrage.cycle_accounting(id),
@@ -35,15 +39,20 @@ CREATE TABLE IF NOT EXISTS arbitrage.cycle_leg_fee_applicability (
   CONSTRAINT cycle_leg_fee_applicability_receipt_contract CHECK (
     jsonb_typeof(evidence_reference) = 'object'
     AND evidence_reference->>'transaction_hash' = transaction_hash
-    AND evidence_reference->>'finalized' = 'true'
-    AND evidence_reference->>'transaction_success' = 'true'
-    AND evidence_reference->>'scan_complete' = 'true'
-    AND (evidence_reference->>'scanned_instruction_count') ~ '^[0-9]+$'
-    AND (evidence_reference->>'dflow_invocation_count') ~ '^[0-9]+$'
-    AND evidence_reference->>'scan_scope' = 'ALL_OUTER_AND_INNER_INSTRUCTIONS_AND_LOGS'
-    AND (applicability <> 'not_applicable' OR
-      ((evidence_reference->>'dflow_invocation_count') = '0' AND evidence_reference->>'no_dflow_invocation_proven' = 'true'))
-    AND (applicability <> 'expected' OR (evidence_reference->>'dflow_invocation_count')::integer > 0)
+    AND (
+      applicability = 'unknown'
+      OR (
+        evidence_reference->>'finalized' = 'true'
+        AND evidence_reference->>'transaction_success' = 'true'
+        AND evidence_reference->>'scan_complete' = 'true'
+        AND (evidence_reference->>'scanned_instruction_count') ~ '^[0-9]+$'
+        AND (evidence_reference->>'dflow_invocation_count') ~ '^[0-9]+$'
+        AND evidence_reference->>'scan_scope' = 'ALL_OUTER_AND_INNER_INSTRUCTIONS_AND_LOGS'
+        AND (applicability <> 'not_applicable' OR
+          ((evidence_reference->>'dflow_invocation_count') = '0' AND evidence_reference->>'no_dflow_invocation_proven' = 'true'))
+        AND (applicability <> 'expected' OR (evidence_reference->>'dflow_invocation_count')::numeric > 0)
+      )
+    )
   )
 );
 
@@ -74,19 +83,20 @@ BEGIN
     END IF;
     RETURN OLD;
   END IF;
-  IF OLD.fee_category = 'dflow_transfer_fee' AND (
+  IF (OLD.fee_category = 'dflow_transfer_fee' OR NEW.fee_category = 'dflow_transfer_fee') AND (
     NEW.cycle_id IS DISTINCT FROM OLD.cycle_id OR NEW.leg_id IS DISTINCT FROM OLD.leg_id OR
     NEW.fee_category IS DISTINCT FROM OLD.fee_category OR NEW.fee_asset IS DISTINCT FROM OLD.fee_asset OR
     NEW.fee_amount IS DISTINCT FROM OLD.fee_amount OR NEW.fee_value_usd IS DISTINCT FROM OLD.fee_value_usd OR
     NEW.transaction_hash IS DISTINCT FROM OLD.transaction_hash OR NEW.evidence_source IS DISTINCT FROM OLD.evidence_source OR
     NEW.evidence_reference IS DISTINCT FROM OLD.evidence_reference OR NEW.evidence_digest IS DISTINCT FROM OLD.evidence_digest OR
-    NEW.valuation_source IS DISTINCT FROM OLD.valuation_source OR NEW.observed_at IS DISTINCT FROM OLD.observed_at
+    NEW.valuation_source IS DISTINCT FROM OLD.valuation_source OR NEW.valuation_at IS DISTINCT FROM OLD.valuation_at OR
+    NEW.verification_method IS DISTINCT FROM OLD.verification_method OR NEW.observed_at IS DISTINCT FROM OLD.observed_at
   ) THEN
     RAISE EXCEPTION 'DFlow fee evidence payload is immutable; only verification lifecycle fields may change';
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 DROP TRIGGER IF EXISTS cycle_leg_fee_evidence_dflow_payload_immutable ON arbitrage.cycle_leg_fee_evidence;
 CREATE TRIGGER cycle_leg_fee_evidence_dflow_payload_immutable
 BEFORE UPDATE OR DELETE ON arbitrage.cycle_leg_fee_evidence

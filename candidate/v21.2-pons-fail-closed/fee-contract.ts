@@ -13,6 +13,7 @@ export interface PersistedFeeRow {
   evidence_reference: string;
   evidence_digest: string;
   valuation_source: string;
+  valuation_at: string;
   verification_status: EvidenceStatus;
   verification_method: string;
   verified_at: string | null;
@@ -56,6 +57,7 @@ export interface DflowTransferFeeEvidence {
   spl_transfer_amount_raw: string;
   platform_fee_bps: number;
   valuation_source: string;
+  valuation_at: string;
   evidence_digest: string;
   observed_at: string;
 }
@@ -105,6 +107,7 @@ export function buildDflowFeeRow(e: DflowTransferFeeEvidence): PersistedFeeRow {
   if (e.platform_fee_bps !== 0) reject("NOT_A_ZERO_PLATFORM_FEE_BPS_TRANSFER_FEE_CASE");
   if (!Number.isFinite(Number(e.fee_value_usd)) || Number(e.fee_value_usd) <= 0) reject("INDEPENDENT_USD_VALUATION_REQUIRED");
   if (!e.valuation_source.trim()) reject("VALUATION_SOURCE_REQUIRED");
+  if (!e.valuation_at || !Number.isFinite(Date.parse(e.valuation_at))) reject("VALID_VALUATION_TIMESTAMP_REQUIRED");
   if (!DIGEST.test(e.evidence_digest)) reject("PROVENANCE_DIGEST_REQUIRED");
   if (!e.cycle_id || !e.leg_id || !e.observed_at || !Number.isFinite(Date.parse(e.observed_at))) reject("CYCLE_LEG_AND_OBSERVED_AT_REQUIRED");
 
@@ -129,6 +132,8 @@ export function buildDflowFeeRow(e: DflowTransferFeeEvidence): PersistedFeeRow {
     fee_category: "dflow_transfer_fee",
     fee_amount: e.fee_amount,
     fee_value_usd: e.fee_value_usd,
+    valuation_source: e.valuation_source,
+    valuation_at: e.valuation_at,
     fee_mint: e.fee_mint,
     fee_token_account: e.fee_token_account,
     fee_event_token_account: e.fee_event_token_account,
@@ -160,6 +165,7 @@ export function buildDflowFeeRow(e: DflowTransferFeeEvidence): PersistedFeeRow {
     evidence_reference: JSON.stringify(reference),
     evidence_digest: e.evidence_digest.toLowerCase(),
     valuation_source: e.valuation_source,
+    valuation_at: e.valuation_at,
     verification_status: "pending",
     verification_method: "DFLOW_FINALIZED_RECEIPT_TRANSFER_FEE_EVENT_AND_SPL_TRANSFER_MATCH",
     verified_at: null,

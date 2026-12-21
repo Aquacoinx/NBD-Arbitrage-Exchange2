@@ -183,19 +183,31 @@ async function persistedEvidenceDigestMatches(reference: unknown, digest: unknow
  * row, unknown result, incomplete scan, failed tx or unfinalized receipt blocks.
  */
 export async function dflowApplicabilityEvidence(rows: Row[], leg: Row): Promise<Row> {
+  // Count all attestations for this cycle/leg, including conflicting transaction hashes.
   const matches = rows.filter(r => String(r.cycle_id) === String(leg.cycle_id) &&
-    String(r.leg_id) === String(leg.id) && String(r.transaction_hash ?? '') === String(leg.tx_hash ?? leg.source_tx_hash ?? ''));
+    String(r.leg_id) === String(leg.id));
   if (matches.length !== 1) return { ok:false, applicability_proven:false, status:matches.length ? 'DUPLICATE_DFLOW_APPLICABILITY_RECORDS' : 'DFLOW_APPLICABILITY_RECORD_MISSING', row_count:matches.length };
   const r = matches[0];
+  const expectedHash = String(leg.tx_hash ?? leg.source_tx_hash ?? '');
+  if (!expectedHash || String(r.transaction_hash ?? '') !== expectedHash)
+    return { ok:false, applicability_proven:false, status:'DFLOW_APPLICABILITY_TRANSACTION_HASH_MISMATCH', row_count:1 };
   const digestOk = await persistedEvidenceDigestMatches(r.evidence_reference, r.evidence_digest);
-  const verified = String(r.verification_status).toLowerCase() === 'verified' && !!r.verified_at && !!r.verification_method;
   const reference = (() => { try { return typeof r.evidence_reference === 'string' ? JSON.parse(r.evidence_reference) : r.evidence_reference; } catch { return null; } })();
+  const applicability = String(r.applicability).toLowerCase();
+  // Unknown remains an explicit blocking state while evidence is incomplete or pending.
+  if (applicability === 'unknown') {
+    const integrityOk = digestOk && !!reference && typeof reference === 'object' &&
+      !Array.isArray(reference) && reference.transaction_hash === r.transaction_hash;
+    return { ok:false, applicability_proven:false, applicability:'unknown',
+      status:integrityOk ? 'DFLOW_APPLICABILITY_UNKNOWN' : 'DFLOW_APPLICABILITY_EVIDENCE_INVALID' };
+  }
+  const verified = String(r.verification_status).toLowerCase() === 'verified' && !!r.verified_at && !!r.verification_method;
   const receiptOk = reference && reference.finalized === true && reference.transaction_success === true &&
     reference.transaction_hash === r.transaction_hash && reference.scan_complete === true &&
+    reference.scan_scope === 'ALL_OUTER_AND_INNER_INSTRUCTIONS_AND_LOGS' &&
     Number.isInteger(reference.scanned_instruction_count) && reference.scanned_instruction_count >= 0 &&
     Number.isInteger(reference.dflow_invocation_count) && reference.dflow_invocation_count >= 0;
   if (!digestOk || !verified || !receiptOk) return { ok:false, applicability_proven:false, status:'DFLOW_APPLICABILITY_EVIDENCE_INVALID' };
-  const applicability = String(r.applicability).toLowerCase();
   if (applicability === 'expected') {
     if (reference.dflow_invocation_count < 1) return { ok:false, applicability_proven:false, status:'EXPECTED_DFLOW_INVOCATION_NOT_PROVEN' };
     return { ok:true, applicability_proven:true, applicability:'expected', status:'DFLOW_EXPECTED' };
@@ -241,6 +253,10 @@ export async function dflowTransferFeeEvidence(fees: Row[], leg: Row, applicabil
     dflowDecimalFromRaw(d.fee_amount_raw,d.fee_decimals) !== null && exactDecimalEqual(dflowDecimalFromRaw(d.fee_amount_raw,d.fee_decimals),d.fee_amount) &&
     String(f.evidence_source) === 'decoded_protocol_event' && String(f.verification_method) === 'DFLOW_FINALIZED_RECEIPT_TRANSFER_FEE_EVENT_AND_SPL_TRANSFER_MATCH' &&
     hashEqual(String(leg.from_chain ?? '').toLowerCase(), f.transaction_hash, hash) && await persistedEvidenceDigestMatches(f.evidence_reference, f.evidence_digest) && !!f.valuation_source &&
+    typeof d.valuation_source === 'string' && d.valuation_source === f.valuation_source &&
+    typeof d.valuation_at === 'string' && Number.isFinite(Date.parse(d.valuation_at)) &&
+    Number.isFinite(Date.parse(String(f.valuation_at ?? ''))) &&
+    Date.parse(String(f.valuation_at)) === Date.parse(d.valuation_at) &&
     String(f.fee_asset ?? '').toLowerCase() === String(d.fee_mint ?? '').toLowerCase() &&
     exactDecimalEqual(f.fee_amount, d.fee_amount) && exactDecimalEqual(f.fee_value_usd, d.fee_value_usd) && amountTriple &&
     d.fee_amount_raw === d.transfer_fee_action_amount_raw && Number.isInteger(d.fee_decimals) && d.fee_decimals >= 0 && d.fee_decimals <= 18 &&

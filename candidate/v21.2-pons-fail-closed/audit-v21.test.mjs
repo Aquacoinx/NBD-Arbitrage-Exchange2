@@ -14,6 +14,8 @@ const detail = {
   fee_mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   fee_event_mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   spl_transfer_mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  valuation_source:'independent historical USDC USD valuation',
+  valuation_at:'2026-12-18T23:59:00.000Z',
   fee_debit_reconciliation_status: 'VERIFIED_INCLUDED_IN_ROUND_TRIP_BALANCE_DELTA',
   fee_debit_in_round_trip_balance_delta: 'VERIFIED', fee_is_embedded_in_balance_delta: true
 };
@@ -23,7 +25,7 @@ const row = {
   cycle_id: 'cycle-1', leg_id: 'leg-dflow', fee_category: 'dflow_transfer_fee', fee_asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   fee_amount: '1.000000', fee_value_usd: '1.00', transaction_hash: leg.tx_hash,
   evidence_source: 'decoded_protocol_event', evidence_reference: JSON.stringify(detail), evidence_digest: 'a'.repeat(64),
-  valuation_source: 'independent historical USDC USD valuation', verification_status: 'verified',
+  valuation_source: 'independent historical USDC USD valuation', valuation_at: detail.valuation_at, verification_status: 'verified',
   verification_method: 'DFLOW_FINALIZED_RECEIPT_TRANSFER_FEE_EVENT_AND_SPL_TRANSFER_MATCH', verified_at: '2026-12-19T00:00:00Z'
 };
 
@@ -36,6 +38,14 @@ assert.equal(exactDecimalEqual('1.000000', '1'), true);
 assert.equal(withinBpsExact('1.004', '1', 50), true);
 assert.equal((await dflowApplicabilityEvidence([],leg)).status,'DFLOW_APPLICABILITY_RECORD_MISSING');
 assert.equal((await dflowApplicabilityEvidence(applicability,leg)).applicability,'expected');
+assert.equal((await dflowApplicabilityEvidence([
+  applicability[0],
+  {...applicability[0],transaction_hash:'stale-conflicting-transaction-hash'}
+],leg)).status,'DUPLICATE_DFLOW_APPLICABILITY_RECORDS','conflicting hash attestations must not be ignored');
+const unknownReference = JSON.stringify({transaction_hash:leg.tx_hash,finalized:false,transaction_success:true,scan_complete:false});
+const unknownPending = {...applicability[0],applicability:'unknown',verification_status:'pending',verified_at:null,
+  evidence_reference:unknownReference,evidence_digest:await persistedEvidenceDigest(unknownReference)};
+assert.equal((await dflowApplicabilityEvidence([unknownPending],leg)).status,'DFLOW_APPLICABILITY_UNKNOWN','incomplete pending applicability remains explicitly unknown');
 assert.equal((await dflowApplicabilityEvidence(notApplicable,leg)).applicability,'not_applicable');
 assert.equal((await dflowApplicabilityEvidence([{...applicability[0],applicability:'unknown'}],leg)).ok,false);
 assert.equal((await dflowApplicabilityEvidence([{...applicability[0],evidence_reference:JSON.stringify({...JSON.parse(applicability[0].evidence_reference),scan_complete:false})}],leg)).ok,false);
@@ -60,5 +70,9 @@ assert.equal(((await dflowApplicabilityEvidence([tamperedApp],leg))).ok,false,'a
 assert.equal(((await dflowApplicabilityEvidence([{...applicability[0],evidence_digest:'d'.repeat(64)}],leg))).ok,false,'applicability digest substitution must reject');
 const tamperedFee = {...row,evidence_reference:JSON.stringify({...detail,fee_value_usd:'999.00'})};
 assert.equal(((await dflowTransferFeeEvidence([tamperedFee],leg,applicability))).status,'INVALID_DFLOW_TRANSFER_FEE_EVIDENCE','fee payload tampering must reject when digest is unchanged');
+const invalidValuationReference = JSON.stringify({...detail,valuation_at:'invalid'});
+const invalidValuationRow = {...row,evidence_reference:invalidValuationReference,
+  evidence_digest:await persistedEvidenceDigest(invalidValuationReference)};
+assert.equal((await dflowTransferFeeEvidence([invalidValuationRow],leg,applicability)).status,'INVALID_DFLOW_TRANSFER_FEE_EVIDENCE','invalid valuation timestamp must reject even with a matching digest');
 assert.equal(((await dflowTransferFeeEvidence([{...row,evidence_digest:'e'.repeat(64)}],leg,applicability))).status,'INVALID_DFLOW_TRANSFER_FEE_EVIDENCE','fee digest substitution must reject');
-console.log('PASS: 23 v21 DFlow applicability, payload-digest binding and accounting assertions.');
+console.log('PASS: 26 v21 DFlow applicability, payload-digest binding and accounting assertions.');
