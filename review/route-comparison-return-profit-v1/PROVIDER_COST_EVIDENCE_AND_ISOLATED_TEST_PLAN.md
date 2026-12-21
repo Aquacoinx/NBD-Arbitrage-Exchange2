@@ -75,3 +75,58 @@ Test sequence once a no-cost isolated runtime and its own test credentials are a
 8. Repeat the six-leg contract regression after integration changes.
 
 Until that test is completed, status remains `PROVIDER_COST_EVIDENCE_INCOMPLETE`; no route is selected and no profitability claim is permitted.
+
+## Verified production inventory response contract (read-only source inspection)
+
+The deployed nbd-nbb-internal-conversion-quote v1 source was inspected without invoking or modifying it. Its inventory query selects chain, token_symbol, token_address, available_amount, reserved_amount, verification_status, observed_at, wallet_address and token_decimals. NBD is selected only for chain=solana and the NBD mint; NBB only for chain=robinhood and a case-insensitive NBB token-address match.
+
+- free = max(0, available_amount - reserved_amount).
+- Snapshot verification requires verification_status=verified and 0 <= age_seconds <= 60.
+- The service also requires two fresh independent price sources per token, liquidity >= $1,000, 24h volume >= $100 and cross-source spread <= 5%.
+
+This confirms the candidate's verified/free inventory interpretation matches the deployed response logic. It does not prove current balances are fresh or sufficient; that requires a live read-only invocation and on-chain reconciliation. Production v1 remains unchanged.
+
+## Bridge inventory ledger and replenishment process (design only; no migration)
+
+### Position model
+
+Maintain a separate position for each (chain_id, token_address, wallet_address):
+- onchain_total_raw and decimals from an independently checked chain balance.
+- reserved_raw for accepted but unsettled customer conversions.
+- in_flight_out_raw for confirmed source debits awaiting destination settlement/reconciliation.
+- safety_buffer_raw for minimum operational inventory that cannot be promised.
+- free_raw = max(0, onchain_total_raw - reserved_raw - in_flight_out_raw - safety_buffer_raw).
+- Snapshot provenance: chain, wallet, token, block/slot, observation time, RPC/source, verification status and reconciliation hash.
+
+Store raw integer quantities as decimal strings or integer numeric values; never use floating-point token quantities for reservations or ledger balances. Convert to human units only for display and pricing.
+
+### Conversion reservation and settlement
+
+1. Obtain fresh independent NBD/USD and NBB/USD prices and calculate the market-derived output. Do not use a fixed NBD:NBB unit ratio.
+2. Check both sides: source-side input capacity and destination-side output capacity, after existing reservations, in-flight amounts and safety buffers.
+3. Create one idempotent conversion intent with exact input/output raw amounts, both inventory snapshot IDs, price observation IDs, quote timestamp, expiry and a unique idempotency key.
+4. In one serializable database transaction, reserve both input-side and output-side amounts. Enforce non-negative free inventory and uniqueness of the intent/idempotency key. If either side fails, reserve neither.
+5. Verify the actual inbound receipt on its originating chain before treating input inventory as received. Verify the outbound receipt on the destination chain before marking output settled. Persist transaction hashes, block/slot, token identities, raw amounts and receipt-verification evidence.
+6. Post balanced, append-only per-token journal entries linked to the same intent and both receipts. A database transaction must not claim that a cross-chain transfer itself is atomic; use explicit states: PENDING_SOURCE, SOURCE_CONFIRMED, DESTINATION_PENDING, SETTLED, REFUND_PENDING, REFUNDED and EXCEPTION.
+7. Release reservations only on verified settlement, verified refund, or audited cancellation proving no funds moved. Reconcile journal balances against on-chain snapshots after every terminal state.
+8. If a transfer fails, times out or returns, keep amounts in an exception/in-flight bucket until the refund receipt is independently verified. Never make the same inventory available twice.
+
+### Replenishment and rebalancing
+
+- Track NBD and NBB target bands independently by chain. Derive targets from observed demand, settlement latency and a safety reserve—not a fixed token-unit ratio.
+- Trigger a replenishment recommendation when forecast free inventory falls below its minimum band or the two-sided inventory value imbalance exceeds its approved tolerance.
+- Aggregate demand before replenishing where safe, to avoid repeated small bridge fees. Each proposed rebalance records source/destination chain, token, exact raw amount, expected destination amount, expected delay and the inventory deficit it addresses.
+- Compare candidate replenishment routes (Relay or another verified route) using same-size exact-input quotes, fresh independent USD valuations, all provider fee components, separately payable origin gas, actual payer/sponsorship split, expected settlement time and failure/refund risk.
+- Reconcile quote-included Relay fees only once. Add separately payable origin gas only when payer and USD cost are verified. Reconcile quote estimates to actual origin and destination receipts after any separately approved future execution.
+- Book replenishment cost to the inventory imbalance/rebalance event, not as a hidden conversion percentage. Attribute costs across conversions using a documented deterministic allocation method (for example, pro-rata USD notional of the inventory deficit replenished); preserve original event and allocation rows.
+- Do not replenish automatically. Generate a read-only proposal; any future movement requires its own explicit authorization and execution controls.
+
+### Eligibility gates
+
+The internal bridge stays ineligible until both chain-side balances are independently reconciled and fresh; free inventory covers both source debit and destination delivery after reservations, in-flight amounts and buffers; reservation/receipt reconciliation is implemented and tested for concurrency, idempotency and failure recovery; replenishment route and all-in costs are evidenced from actual quotes and receipts; and cost allocation is auditable while system net remains positive.
+
+## Relay quote evidence: verified vs. still missing
+
+The official v3 reference confirms POST https://api.relay.link/quote/v3 requires an API key or API session bearer token on every request. The documentation exposes requestId; fees.swap/execution/platform/app/sponsored with amount and USD fields; fee currency identity; details.currencyIn/currencyOut; originGas; and feeSponsorship.quoted/actual with component-level total/sponsored/userPays amounts. originGas is explicitly omitted when zero or when the solver pays origin gas through execution fees. details.timeEstimate is not the quote TTL; the API has a separate ttl request parameter.
+
+No fresh NBD↔NBB v3 quote response was obtained in this step: connected tools provide repository/database access but no Relay-authenticated quote invocation, and no Relay API key/token was supplied through an authorized isolated test runtime. Therefore no current numeric Relay fee is claimed. Earlier exact-input quote amounts are historical diagnostics only, not today's fee evidence. Do not paste API keys into chat; the next live probe must run server-side in an isolated no-cost test environment using the project's existing secret store, if it contains a valid Relay credential. Capture both directions with matched exact input amounts and retain sanitized response evidence. No transaction steps may be submitted.
