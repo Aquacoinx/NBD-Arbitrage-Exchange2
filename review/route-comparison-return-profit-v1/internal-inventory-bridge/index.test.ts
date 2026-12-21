@@ -62,7 +62,7 @@ Deno.test("Relay remains a comparator and never triggers automatic route selecti
   assertFalse(comparison.automatic_route_switch);
 });
 
-Deno.test("2 percent Jupiter and 4 percent Pons assumptions are not bridge fees", () => {
+Deno.test("2 percent Jupiter and 4 percent Pons assumptions are not bridge fees", async () => {
   const source = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
   assert(!source.includes("0.02"));
   assert(!source.includes("0.04"));
