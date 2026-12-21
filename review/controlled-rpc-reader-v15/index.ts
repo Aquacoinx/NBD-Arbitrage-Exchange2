@@ -1,3 +1,4 @@
+/// <reference lib="deno.ns" />
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -111,6 +112,16 @@ async function rhRpc(method: string, params: unknown[]) {
   });
   const j = await r.json();
   if (j.error) throw new Error("ROBINHOOD_RPC:" + (j.error.message ?? "request failed"));
+  return j.result;
+}
+async function rpc(url: string, method: string, params: unknown[]) {
+  const r = await fetch(url, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(25000)
+  });
+  const j = await r.json();
+  if (j.error) throw new Error("CHAIN_RPC:" + (j.error.message ?? "request failed"));
   return j.result;
 }
 async function rhEvidence(hash: string, leg: any) {
