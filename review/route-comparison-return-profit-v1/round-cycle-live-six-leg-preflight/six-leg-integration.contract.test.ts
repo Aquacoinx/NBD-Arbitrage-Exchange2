@@ -25,6 +25,15 @@ Deno.test("route selector fails closed while Relay and internal costs remain unv
   assertStringIncludes(source, "internal_conversion_fee_is_assumption_not_verified_actual_charge");
 });
 
+Deno.test("six-leg round trip preserves two cycles of three legs and the USDG cross-cycle link", () => {
+  assertStringIncludes(source, "cycle_count:2,legs_per_cycle:3");
+  assertStringIncludes(source, "const cycle1Legs=[a,b,c],cycle2Legs=[d,e,f]");
+  assertStringIncludes(source, "const cycle1Continuity=a.output_raw===b.input_raw&&b.output_raw===c.input_raw");
+  assertStringIncludes(source, "const cycle2Continuity=d.output_raw===e.input_raw");
+  assertStringIncludes(source, "const crossCycleLink=c.output_raw===d.input_raw");
+  assertStringIncludes(source, "participant_return_nbd_raw:participantReturnNbdRaw.toString()");
+});
+
 Deno.test("reward evidence is scoped to matching round trip and both settlement cycles", () => {
   assertStringIncludes(source, 'roundTripEvidenceGate(roundTripId)');
   assertStringIncludes(source, 'accountUrl.searchParams.set("round_trip_key","eq."+roundTripKey)');
@@ -42,6 +51,9 @@ Deno.test("candidate remains read-only with all execution controls disabled and 
   assertStringIncludes(source, "broadcasting_enabled:false");
   assertStringIncludes(source, "approvals_enabled:false");
   assertStringIncludes(source, "swaps_enabled:false");
+  assertStringIncludes(source, "transfers_enabled:false");
+  assertStringIncludes(source, "payouts_enabled:false");
+  assertStringIncludes(source, "ledger_write_enabled:false");
   assertStringIncludes(source, "funds_moved:false");
   assertStringIncludes(source, 'if(req.method!=="GET")return response({ok:false,error:"GET only",read_only:true},405)');
 });
