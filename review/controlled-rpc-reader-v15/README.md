@@ -14,6 +14,7 @@
 - `index.ts`: controlled RPC reader patch. Native gas and Relay fee writes/finalization use the controlled RPC functions. Direct fee-table operations in these flows are reads only.
 - `controlled_execution_fee_rpc.sql`: matching proposed migration. Defines the two service-role-only RPCs, explicit `postgres` ownership, EVM case-folded and Solana exact-hash uniqueness, and protected status transitions.
 - `round-cycle-realized-pnl-audit.v20.index.ts`: prepared v20 audit source based on the exact deployed v20 source above. It changes native-gas hash matching to use chain-aware comparison so Solana base58 signatures remain case-sensitive.
+- `round-cycle-realized-pnl-audit.v20.patch`: minimal unified diff for the two chain-aware native-gas matching changes in the deployed v20 source.
 - `controlled_execution_fee_rpc.contract.test.mjs`: static reader/migration contract checks.
 - `reader.runtime.integration.test.ts`: mocked runtime tests for GET read-only behavior, authorization, native gas RPC writes, SOL unit conversion, and Solana signature case sensitivity.
 - `controlled_execution_fee_rpc.postgres.test.sql`: isolated PostgreSQL acceptance tests.
