@@ -37,6 +37,11 @@ assert.equal((s.match(/sameChainHash\(leg\.source_tx_hash, hash, leg\.from_chain
 assert.ok(s.includes('(chain === "solana" || chain === "sol") ? hash : hash.toLowerCase()'),"stored Solana receipt evidence preserves base58 signature case");
 assert.ok(s.includes('chain==="solana" || chain==="sol"'),"shared chain hash helper preserves Solana case sensitivity");
 assert.ok(s.includes("chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash)"));
+assert.ok(s.includes('const lookupHash = (chain === "solana" || chain === "sol") ? hash : hash.toLowerCase()'),"native fee lookup canonicalizes EVM hashes only");
+assert.ok(s.includes('const relayLookupHash = (to === "solana") ? txHash : txHash.toLowerCase()'),"Relay fee lookup canonicalizes EVM destination hashes only");
+assert.ok(s.includes("idempotent: saved.idempotent === true, verification_status: saved.verification_status"),"Relay response preserves the RPC idempotency result");
+assert.ok(s.includes('transaction_hash: "eq." + (String(leg.to_chain).toLowerCase() === "solana" ? destinationHash : destinationHash.toLowerCase())'),"Relay reconciliation lookup matches canonical EVM hashes");
+assert.ok(v20.includes("sameChainHash(expected.chain"),"v20 audit compares gas hashes using chain-specific rules");
 assert.ok(s.includes("chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash)"));
 assert.match(q,/dflow_path_is_separate/);
 assert.match(v20,/sameChainHash\(expected\.chain, String\(f\.transaction_hash/,"v20 gas evidence matching is chain-aware");
