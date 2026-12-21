@@ -5,6 +5,8 @@ Deno.test("Relay matched-direction probe is quote-only and database-write-free",
   assertStringIncludes(source, 'quote("NBD_TO_NBB"');
   assertStringIncludes(source, 'quote("NBB_TO_NBD"');
   assertStringIncludes(source, 'tradeType: "EXACT_INPUT"');
+  assertStringIncludes(source, "BigInt(value) > 0n");
+  assertStringIncludes(source, "deno.ns");
   assertStringIncludes(source, 'database_writes: false');
   assertStringIncludes(source, "fee_sponsorship_quoted");
   assertStringIncludes(source, "fee_sponsorship_actual");
