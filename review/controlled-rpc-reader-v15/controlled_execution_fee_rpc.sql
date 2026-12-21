@@ -73,21 +73,27 @@ begin
     where l.id = v_leg
       and l.cycle_id = v_cycle
       and (
+        -- source_tx_hash and legacy tx_hash belong to the origin chain.
         (
           lower(l.from_chain) = 'solana'
-          and (
-            l.source_tx_hash = v_hash
-            or l.tx_hash = v_hash
-            or l.destination_tx_hash = v_hash
-          )
+          and (l.source_tx_hash = v_hash or l.tx_hash = v_hash)
         )
         or (
           lower(l.from_chain) in ('robinhood', 'robinhood_chain')
           and (
             lower(coalesce(l.source_tx_hash, '')) = lower(v_hash)
             or lower(coalesce(l.tx_hash, '')) = lower(v_hash)
-            or lower(coalesce(l.destination_tx_hash, '')) = lower(v_hash)
           )
+        )
+        -- Relay fee evidence is keyed to destination_tx_hash; validate it
+        -- with destination-chain hash semantics, not origin-chain semantics.
+        or (
+          lower(l.to_chain) = 'solana'
+          and l.destination_tx_hash = v_hash
+        )
+        or (
+          lower(l.to_chain) in ('robinhood', 'robinhood_chain')
+          and lower(coalesce(l.destination_tx_hash, '')) = lower(v_hash)
         )
       )
   ) then
