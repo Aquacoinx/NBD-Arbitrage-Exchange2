@@ -33,10 +33,18 @@ The deployment tool supports setting `verify_jwt` at deployment time. This is a 
 ## Remaining limitations
 
 - No authenticated live candidate invocation has been performed.
-- No fresh reservation snapshot is available from the independent reservation ledger.
-- Existing persisted reservation/valuation evidence is insufficient to establish eligible free inventory and independent market prices.
+- The inventory refresh previously updated only `arbitrage.inventory`; it did not initialize the independent ledger. A restricted `service_role` RPC bootstrap now creates ledger accounts and invokes the existing finalized-snapshot reconciliation function from fresh chain observations.
+- The central-wallet balance snapshot function is now version 5. It reads Solana at `finalized` commitment and Robinhood at the `finalized` block, writes explicit finalized evidence-source labels, and invokes the ledger bootstrap RPC. The source is mirrored under `review/.../functions/central-wallet-balance-snapshot/index.ts`.
+- The bootstrap creates no reservations. Zero reservation rows are valid while no active cycle exists; the read-only access preflight now reports this state rather than treating it as a database-access failure.
+- Existing NBD/NBB valuation observations remain `received` and expired, not fresh independently verified prices. Inventory eligibility therefore remains blocked until fresh verified market observations exist.
 - Passing CI does not make the evaluator trade-ready.
 - Production evaluator v19 remains unchanged.
+
+## Ledger initialization and evidence pipeline
+
+Migration `20261221200000_initialize_inventory_ledger_from_finalized_inventory` adds a `SECURITY DEFINER` RPC callable only by `service_role`. It derives ledger accounts and balance snapshots only from fresh (10-minute maximum), verified inventory rows labelled `solana_finalized_rpc` or `robinhood_finalized_rpc`; it checks token precision, chain/source matching, wallet/token identity, and legacy reservation consistency. It delegates reconciliation to the existing `reconcile_inventory_snapshot` function, which records immutable evidence and keeps spendable inventory disabled unless the snapshot matches. It creates no reservations and moves no funds.
+
+The read-only database preflight now validates the restricted role and SELECT-only privileges separately from evidence readiness. It reports missing ledger/market evidence without failing merely because the reservation table is empty.
 
 ## Decision
 
