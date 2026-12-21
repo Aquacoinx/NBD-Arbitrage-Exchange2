@@ -98,7 +98,9 @@ jobs:
           done
           deno run --allow-env --allow-net --node-modules-dir=auto review/controlled-rpc-reader-v15/index.ts > /tmp/reader-http.log 2>&1 &
           echo $! > /tmp/reader-http.pid
-          sed 's/Deno.serve(async (req: Request) => {/Deno.serve({ port: 8001 }, async (req: Request) => {/' review/controlled-rpc-reader-v15/rollback/transaction-settlement-evidence-reader-v14.index.ts > /tmp/reader-v14-compat.ts
+          sed -e 's/Deno.serve(async (req: Request) => {/Deno.serve({ port: 8001 }, async (req: Request) => {/' \
+              -e 's|const SOLANA_RPC = "https://api.mainnet-beta.solana.com";|const SOLANA_RPC = "http://127.0.0.1:3002";|' \
+              review/controlled-rpc-reader-v15/rollback/transaction-settlement-evidence-reader-v14.index.ts > /tmp/reader-v14-compat.ts
           deno run --allow-env --allow-net --node-modules-dir=auto /tmp/reader-v14-compat.ts > /tmp/reader-v14-http.log 2>&1 &
           echo $! > /tmp/reader-v14-http.pid
           for i in $(seq 1 30); do
