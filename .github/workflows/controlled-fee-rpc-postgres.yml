@@ -70,7 +70,7 @@ jobs:
           exit 1
       - name: Start Supabase REST path adapter for local PostgREST
         run: |
-          node -e 'const http=require("node:http");const {URL}=require("node:url");http.createServer((req,res)=>{const u=new URL(req.url,"http://localhost");u.pathname=u.pathname.replace(/^\\/rest\\/v1/,"/");const q=http.request({hostname:"127.0.0.1",port:3000,path:u.pathname+u.search,method:req.method,headers:req.headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)});req.pipe(q)}).listen(3001,"127.0.0.1")' &
+          node -e 'const http=require("node:http");const {URL}=require("node:url");http.createServer((req,res)=>{const u=new URL(req.url,"http://localhost");u.pathname=u.pathname.startsWith("/rest/v1")?u.pathname.slice(8):u.pathname;const q=http.request({hostname:"127.0.0.1",port:3000,path:u.pathname+u.search,method:req.method,headers:req.headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)});req.pipe(q)}).listen(3001,"127.0.0.1")' &
           echo $! > /tmp/rest-adapter.pid
       - name: Create isolated service-role JWT
         run: |
