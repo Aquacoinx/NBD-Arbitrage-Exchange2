@@ -24,9 +24,10 @@ function decimalToRaw(value: string, decimals: number): string {
   const m = /^(\d+)(?:\.(\d+))?$/.exec(value);
   if (!m) throw new Error("invalid_decimal_amount");
   const fraction = m[2] ?? "";
-  if (fraction.length > decimals) throw new Error("amount_exceeds_token_precision");
+  if (fraction.length > decimals && /[^0]/.test(fraction.slice(decimals))) throw new Error("amount_exceeds_token_precision");
+  const kept = fraction.slice(0, decimals);
   return (BigInt(m[1]) * (10n ** BigInt(decimals)) +
-    BigInt((fraction + "0".repeat(decimals)).slice(0, decimals) || "0")).toString();
+    BigInt((kept + "0".repeat(decimals)).slice(0, decimals) || "0")).toString();
 }
 
 function inventoryFor(rows: PersistedInventoryRow[], asset: Asset): BridgeSnapshot["nbdInventory"] {
