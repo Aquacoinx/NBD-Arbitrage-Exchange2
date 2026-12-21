@@ -149,7 +149,7 @@ const relayPendingRows = await relayPendingResponse.json();
 if (relayPendingRows.length !== 1 || relayPendingRows[0].fee_category !== "relay_fee" ||
     relayPendingRows[0].fee_asset !== "SOL" || Number(relayPendingRows[0].fee_amount) !== 0.01 ||
     Number(relayPendingRows[0].fee_value_usd) !== 0.25 ||
-    relayPendingRows[0].transaction_hash !== "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ||
+    relayPendingRows[0].transaction_hash !== "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" ||
     relayPendingRows[0].evidence_source !== "relay_requests_v3_authenticated_api" ||
     relayPendingRows[0].verification_status !== "pending" ||
     !String(relayPendingRows[0].evidence_reference).includes('"fee_debit_reconciliation_status":"NOT_PROVEN"')) {
