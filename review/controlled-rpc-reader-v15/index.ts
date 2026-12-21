@@ -224,7 +224,7 @@ async function receiptFeeWrite(cycleId: string, legId: string, hash: string, cha
   const row = {
     cycle_id: cycleId, leg_id: legId, fee_category: "other_execution_fee", fee_asset: feeAsset,
     fee_amount: (BigInt(feeRaw)/(10n**BigInt(feeAsset==="SOL"?9:18))).toString()+"."+(BigInt(feeRaw)%(10n**BigInt(feeAsset==="SOL"?9:18))).toString().padStart(feeAsset==="SOL"?9:18,"0"), fee_value_usd: 0, transaction_hash: hash,
-    evidence_source: evidenceSource, evidence_reference: chain + ":" + hash.toLowerCase() + "@" + blockRef,
+    evidence_source: evidenceSource, evidence_reference: JSON.stringify(evidencePayload),
     evidence_digest: digest, valuation_source: "PENDING_INDEPENDENT_NATIVE_ASSET_USD_VALUATION",
     verification_status: "pending", verification_method: "FINALIZED_CHAIN_RECEIPT_NATIVE_GAS_FEE_ONLY",
     verified_at: null, observed_at: new Date().toISOString()
