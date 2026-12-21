@@ -185,12 +185,20 @@ async function feeEvidenceRpc(name: "record_execution_fee_evidence" | "finalize_
  let x:any; try{x=JSON.parse(t)}catch{throw new Error("FEE_EVIDENCE_RPC_INVALID_RESPONSE")}
  if(!x||x.ok!==true||!x.id) throw new Error("FEE_EVIDENCE_RPC_NOT_CONFIRMED"); return x;
 }
+function sameChainHash(stored: unknown, candidate: string, chainName: unknown): boolean {
+ if (!stored) return false;
+ const chain=String(chainName ?? "").toLowerCase();
+ const left=String(stored);
+ return chain==="solana" || chain==="sol"
+   ? left===candidate
+   : left.toLowerCase()===candidate.toLowerCase();
+}
 
 async function receiptFeeWrite(cycleId: string, legId: string, hash: string, chainChoice: string) {
   const leg = await dbLeg(cycleId, legId);
   if (!leg) throw new Error("CYCLE_LEG_NOT_FOUND");
-  const isSource = String(leg.source_tx_hash ?? leg.tx_hash ?? "").toLowerCase() === hash.toLowerCase();
-  const isDestination = String(leg.destination_tx_hash ?? "").toLowerCase() === hash.toLowerCase();
+  const isSource = sameChainHash(leg.source_tx_hash, hash, leg.from_chain) || sameChainHash(leg.tx_hash, hash, leg.from_chain);
+  const isDestination = sameChainHash(leg.destination_tx_hash, hash, leg.to_chain);
   if (!isSource && !isDestination) throw new Error("TX_HASH_NOT_LINKED_TO_THIS_LEG");
   const chain = String(chainChoice || (isSource ? leg.from_chain : leg.to_chain)).toLowerCase();
   const expectedSideChain = String(isSource ? leg.from_chain : leg.to_chain).toLowerCase();
@@ -213,7 +221,7 @@ async function receiptFeeWrite(cycleId: string, legId: string, hash: string, cha
     feeRaw = (gas * price).toString(); feeAsset = "ETH"; blockRef = String(receiptEvidence.block_number); evidenceSource = "robinhood_receipt_and_logs";
   } else throw new Error("UNSUPPORTED_RECEIPT_CHAIN");
   if (!/^\d+$/.test(feeRaw)) throw new Error("INVALID_RECEIPT_NATIVE_FEE");
-  const evidencePayload = { chain, tx_hash: hash.toLowerCase(), block_reference: blockRef, fee_raw: feeRaw, fee_asset: feeAsset, receipt_evidence: receiptEvidence };
+  const evidencePayload = { chain, tx_hash: (chain === "solana" || chain === "sol") ? hash : hash.toLowerCase(), block_reference: blockRef, fee_raw: feeRaw, fee_asset: feeAsset, receipt_evidence: receiptEvidence };
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(evidencePayload))))).map(x => x.toString(16).padStart(2,"0")).join("");
   const query = new URLSearchParams({ select: "id,evidence_digest,verification_status", leg_id: "eq." + legId, transaction_hash: "eq." + hash, fee_category: "eq.other_execution_fee", limit: "1" });
   const prior = await dbWrite("cycle_leg_fee_evidence?" + query.toString());
@@ -243,8 +251,8 @@ async function valueHistoricalGasFee(cycleId: string, legId: string, hash: strin
   if (String(row.verification_status).toLowerCase() !== "pending") throw new Error("FEE_EVIDENCE_NOT_PENDING");
   const leg = await dbLeg(cycleId,legId);
   if (!leg) throw new Error("CYCLE_LEG_NOT_FOUND");
-  const isSource = String(leg.source_tx_hash ?? leg.tx_hash ?? "").toLowerCase() === hash.toLowerCase();
-  const isDestination = String(leg.destination_tx_hash ?? "").toLowerCase() === hash.toLowerCase();
+  const isSource = sameChainHash(leg.source_tx_hash, hash, leg.from_chain) || sameChainHash(leg.tx_hash, hash, leg.from_chain);
+  const isDestination = sameChainHash(leg.destination_tx_hash, hash, leg.to_chain);
   if (!isSource && !isDestination) throw new Error("TX_HASH_NOT_LINKED_TO_THIS_LEG");
   const chain = String(isSource ? leg.from_chain : leg.to_chain).toLowerCase();
   let nativeAsset = "", rawFee = "", timestamp = 0, blockRef = "";
