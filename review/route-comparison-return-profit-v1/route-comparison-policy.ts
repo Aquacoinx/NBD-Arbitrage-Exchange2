@@ -117,3 +117,26 @@ export function calculateReturnReward(input: {
     blockers,
   };
 }
+
+export function compareRoutes(relay: RouteAssessment, internal: RouteAssessment) {
+  const relayNetUsd = relay.eligible && relay.outputValueUsd != null && relay.separatelyPayableCostsUsd != null
+    ? relay.outputValueUsd - relay.separatelyPayableCostsUsd : null;
+  // Internal output is already net of verified internal charges; it has no separately
+  // payable cost field unless a future verifier supplies one.
+  const internalNetUsd = internal.eligible ? internal.outputValueUsd : null;
+  if (relayNetUsd == null && internalNetUsd == null) {
+    return { status: "BLOCKED_NO_ELIGIBLE_ROUTE", preferred: null, relay_net_usd: relayNetUsd, internal_net_usd: internalNetUsd };
+  }
+  if (relayNetUsd != null && internalNetUsd == null) {
+    return { status: "RELAY_ONLY_ELIGIBLE", preferred: "relay", relay_net_usd: relayNetUsd, internal_net_usd: internalNetUsd };
+  }
+  if (relayNetUsd == null && internalNetUsd != null) {
+    return { status: "INTERNAL_ONLY_ELIGIBLE", preferred: "internal", relay_net_usd: relayNetUsd, internal_net_usd: internalNetUsd };
+  }
+  return {
+    status: "BOTH_ELIGIBLE_COMPARABLE",
+    preferred: (relayNetUsd as number) >= (internalNetUsd as number) ? "relay" : "internal",
+    relay_net_usd: relayNetUsd,
+    internal_net_usd: internalNetUsd,
+  };
+}
