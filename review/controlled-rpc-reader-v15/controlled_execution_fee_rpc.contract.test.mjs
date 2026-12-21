@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 const s=fs.readFileSync(new URL("./index.ts",import.meta.url),"utf8");
 const q=fs.readFileSync(new URL("./controlled_execution_fee_rpc.sql",import.meta.url),"utf8");
+const v20=fs.readFileSync(new URL("./round-cycle-realized-pnl-audit.v20.index.ts",import.meta.url),"utf8");
+const v20Patch=fs.readFileSync(new URL("./round-cycle-realized-pnl-audit.v20.patch",import.meta.url),"utf8");
 assert.equal((s.match(/feeEvidenceRpc\("record_execution_fee_evidence"/g)||[]).length,2);
 assert.equal((s.match(/feeEvidenceRpc\("finalize_execution_fee_evidence"/g)||[]).length,2);
 assert.doesNotMatch(s,/dbWrite\("cycle_leg_fee_evidence",\s*\{\s*method:\s*"(POST|PATCH)"/);
@@ -37,4 +39,10 @@ assert.ok(s.includes('chain==="solana" || chain==="sol"'),"shared chain hash hel
 assert.ok(s.includes("chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash)"));
 assert.ok(s.includes("chainHashEqual(detail.source_tx_hash, sourceHash, sourceChainForHash)"));
 assert.match(q,/dflow_path_is_separate/);
+assert.match(v20,/sameChainHash\(expected\.chain, String\(f\.transaction_hash/,"v20 gas evidence matching is chain-aware");
+assert.match(v20,/\{ chain: String\(l\.from_chain/,"v20 expected hashes retain origin-chain identity");
+assert.doesNotMatch(v20,/gasFeeHashes = new Set\(verifiedNativeGasFees\.map\(\(f:any\)=>String\(f\.transaction_hash\)\.toLowerCase\(\)\)\)/,"v20 no longer lowercases Solana signatures for gas matching");
+assert.ok(v20Patch.includes("-        const gasFeeHashes ="),"v20 patch contains exact deployed matcher replacement");
+assert.ok(v20Patch.includes("+              sameChainHash(expected.chain"),"v20 patch installs chain-aware matcher");
+
 console.log("PASS static controlled fee RPC assertions");
