@@ -589,7 +589,7 @@ async function reconcileRelayPlatformFeeDebit(cycleId: string, legId: string) {
   return {fee_record_id:row.id,verification_status:"verified",fee_debit_reconciled:true,origin_transaction_hash:sourceHash,fee_amount:row.fee_amount,fee_asset:row.fee_asset,transfer_proof:proof,execution_enabled:false,signing_enabled:false,broadcasting_enabled:false,funds_moved:false};
 }
 
-Deno.serve(async (req: Request) => {
+export async function handleRequest(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: H });
   if (!(req.headers.get("Authorization") ?? "").startsWith("Bearer ")) return reply({ ok: false, error: "AUTH_REQUIRED" }, 401);
   if (!SUPABASE_URL || !SERVICE_KEY) return reply({ ok: false, error: "SERVER_CONFIGURATION_UNAVAILABLE" }, 503);
@@ -672,4 +672,6 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return reply({ ok: false, reader: "transaction-settlement-evidence-reader", version: 1, read_only: true, error: e instanceof Error ? e.message : String(e), funds_moved: false }, 502);
   }
-});
+}
+
+if (Deno.env.get("NBD_TEST_NO_SERVE") !== "1") Deno.serve(handleRequest);
