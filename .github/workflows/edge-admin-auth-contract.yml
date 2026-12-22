@@ -28,7 +28,7 @@ jobs:
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Type-check shared authorization helper, all 29 protected functions and two diagnostic candidates and internal conversion quote
+      - name: Type-check shared authorization helper, all 30 protected functions and two diagnostic candidates
         run: |
           deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/admin-auth.ts
           deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/service-role-auth.ts
