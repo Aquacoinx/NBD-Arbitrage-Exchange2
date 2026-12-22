@@ -55,6 +55,12 @@ jobs:
       - name: Run authorization and migration contract tests
         run: |
           deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions,supabase/config.toml review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
+      - name: Probe live Supabase Auth getUser rejection path
+        env:
+          SUPABASE_URL: https://crcjqloicrucpygrzszb.supabase.co
+          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNyY2pxbG9pY3J1Y3B5Z3J6c3piIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNjc1OTIsImV4cCI6MjExMTc0MzU5Mn0.uW0lA82byM4rx0hyqwEgioC0vICpt1rj8OlhHplj-gQ
+        run: |
+          deno run --node-modules-dir=auto --no-lock --allow-env=SUPABASE_URL,SUPABASE_ANON_KEY --allow-net=crcjqloicrucpygrzszb.supabase.co review/edge-admin-auth-migration-v1/admin-auth-runtime-smoke.ts
 
   read-only-inventory-evidence:
     needs: admin-auth-migration
