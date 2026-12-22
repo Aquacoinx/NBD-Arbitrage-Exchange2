@@ -54,7 +54,7 @@ The scan detects literal function-slug references in deployed Edge Function sour
 
 ## CI execution
 
-Latest successful review run: [51005267128](https://github.com/Aquacoinx/NBD-Arbitrage-Exchange2/actions/runs/51005267128).
+Latest successful review run: [51006494133](https://github.com/Aquacoinx/NBD-Arbitrage-Exchange2/actions/runs/51005267128).
 
 - Shared auth helper, all 29 protected functions, and both diagnostic candidates type-checked.
 - Legacy password-auth scan passed.
