@@ -4,7 +4,7 @@ import {
   adminAuthFailure,
   forwardedAdminHeaders,
   type UserVerifier,
-} from "./admin-auth.ts";
+} from "../../supabase/functions/_shared/admin-auth.ts";
 
 const PROJECT_ADMIN = "c481696c-f50a-4f4b-b238-c1e3b3cb7fca";
 const PERSONAL_REVIEWER = "f8c6b21c-c476-44b5-aad7-49b528d9c21d";
