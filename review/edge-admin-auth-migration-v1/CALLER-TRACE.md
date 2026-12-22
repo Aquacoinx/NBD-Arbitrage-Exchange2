@@ -52,12 +52,16 @@ No active cron job directly targets any of the 29 affected functions. The schedu
 The scan detects literal function-slug references in deployed Edge Function source and direct HTTP cron targets. It cannot prove the absence of dynamically assembled URLs, calls from Vercel or other external systems, or indirect dispatch hidden behind SQL functions. These require separate caller evidence before deployment approval.
 
 
-## CI execution note
+## CI execution
 
-Workflow run `50970958576` passed before the latest source corrections: all 28
-Deno checks and 18 authorization/migration contract tests passed. The candidate
-then received three chain-identifier corrections and expanded child-call
-regression assertions. Those latest changes have not yet been covered by a new
-CI run, so the previous green result is not being presented as verification of
-the current branch head. The workflow uses `--node-modules-dir=auto` for Deno 2
-npm resolution.
+Latest successful review run: [51002152377](https://github.com/Aquacoinx/NBD-Arbitrage-Exchange2/actions/runs/51002152377).
+
+- Shared auth helper, all 29 protected functions, and both diagnostic candidates type-checked.
+- Legacy password-auth scan passed.
+- Migration/authorization contract tests: 23 passed, 0 failed.
+- Rollback integrity test enforced all 29 preserved-source SHA-256 values.
+- Live Supabase Auth `getUser` negative path passed: missing token → 401; invalid token → 401.
+- Read-only market/inventory job passed, including Jupiter unsigned simulations, Pons reserve/gas diagnostics, Pons V3 two-hop pool checks, and both Relay smoke quotes.
+- A valid allowlisted admin session and an authenticated-but-not-allowlisted user session have not been tested live; no user credential was requested or used.
+
+No production deployment, merge, secret change, or trading activation occurred.
