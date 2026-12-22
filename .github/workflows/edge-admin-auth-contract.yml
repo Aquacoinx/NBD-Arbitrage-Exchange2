@@ -192,6 +192,8 @@ jobs:
 
           const PONS_CURVE_BUY_TOPIC = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455";
           const PONS_CURVE_SELL_TOPIC = "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df";
+          const PONS_SNIPE_TAX_CHARGED_TOPIC = "0x3bc39a5562b28f5fe8f36cecabfbaa12bb969acf05717994709225fc412a9934";
+          const PONS_SNIPE_TAX_EXEMPTED_TOPIC = "0xe4b7e48fbd47c2f602bacadee76ad33b16542ddb4997cfcde04c311adcfa8c7";
           let ponsCurveTradeEvidence = { query_status: "CURVE_NOT_RESOLVED", events: [], query_window_blocks: 0, error: null };
           let ponsCurveTradeReceipts = [];
           if (ponsCurveAddressVerifiedForNbb) {
@@ -205,27 +207,66 @@ jobs:
               let fromBlock = latestBlock > 5000000n ? latestBlock - 5000000n : 0n;
               let rawLogs = [];
               try {
-                const result = await Promise.all(filters.map((topics) => rhRpc("eth_getLogs", [{
-                  address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
-                  toBlock: "latest", topics,
-                }])));
-                rawLogs = result.flat();
+                const result = await Promise.all([
+                  ...filters.map((topics) => rhRpc("eth_getLogs", [{
+                    address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
+                    toBlock: "latest", topics,
+                  }])),
+                  rhRpc("eth_getLogs", [{
+                    address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
+                    toBlock: "latest", topics: [[PONS_SNIPE_TAX_CHARGED_TOPIC, PONS_SNIPE_TAX_EXEMPTED_TOPIC], walletTopic],
+                  }]),
+                ]);
+                rawLogs = result.slice(0, filters.length).flat();
+                var rawSnipeTaxLogs = result[filters.length] ?? [];
               } catch (wideRangeError) {
                 fromBlock = latestBlock > 500000n ? latestBlock - 500000n : 0n;
-                const result = await Promise.all(filters.map((topics) => rhRpc("eth_getLogs", [{
-                  address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
-                  toBlock: "latest", topics,
-                }])));
-                rawLogs = result.flat();
+                const result = await Promise.all([
+                  ...filters.map((topics) => rhRpc("eth_getLogs", [{
+                    address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
+                    toBlock: "latest", topics,
+                  }])),
+                  rhRpc("eth_getLogs", [{
+                    address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
+                    toBlock: "latest", topics: [[PONS_SNIPE_TAX_CHARGED_TOPIC, PONS_SNIPE_TAX_EXEMPTED_TOPIC], walletTopic],
+                  }]),
+                ]);
+                rawLogs = result.slice(0, filters.length).flat();
+                var rawSnipeTaxLogs = result[filters.length] ?? [];
                 ponsCurveTradeEvidence.range_fallback = String(wideRangeError);
               }
               const uniqueLogs = [...new Map(rawLogs.map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()].sort((a, b) => BigInt(a.blockNumber) < BigInt(b.blockNumber) ? -1 : BigInt(a.blockNumber) > BigInt(b.blockNumber) ? 1 : Number(BigInt(a.logIndex) - BigInt(b.logIndex))).slice(-20);
+              const uniqueSnipeTaxLogs = [...new Map((rawSnipeTaxLogs ?? []).map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()];
               const topicAddress = (topic) => "0x" + String(topic ?? "").slice(-40).toLowerCase();
+              const snipeTaxEvents = uniqueSnipeTaxLogs.map((log) => {
+                const charged = String(log.topics?.[0] ?? "").toLowerCase() === PONS_SNIPE_TAX_CHARGED_TOPIC;
+                const amountRaw = charged ? BigInt(log.data || "0x0") : null;
+                return {
+                  event: charged ? "SnipeTaxCharged" : "SnipeTaxExempted",
+                  transaction_hash: log.transactionHash,
+                  recipient: topicAddress(log.topics?.[1]),
+                  amount_quote_raw: amountRaw?.toString() ?? null,
+                  amount_quote_usdg: amountRaw === null ? null : fmt(amountRaw, 6),
+                  quote_asset: "USDG",
+                };
+              });
+              const snipeTaxByTx = new Map();
+              for (const event of snipeTaxEvents) {
+                const list = snipeTaxByTx.get(event.transaction_hash) ?? [];
+                list.push(event);
+                snipeTaxByTx.set(event.transaction_hash, list);
+              }
               const decodeCurveLog = (log) => {
                 const words = String(log.data ?? "").replace(/^0x/, "").match(/.{64}/g) ?? [];
                 if (words.length < 4) return { transaction_hash: log.transactionHash, decode_status: "INVALID_EVENT_DATA" };
                 const values = words.slice(0, 4).map((wordHex) => BigInt("0x" + wordHex));
                 const isBuy = String(log.topics?.[0] ?? "").toLowerCase() === PONS_CURVE_BUY_TOPIC;
+                const taxEvents = snipeTaxByTx.get(log.transactionHash) ?? [];
+                const chargedTax = taxEvents.filter((event) => event.event === "SnipeTaxCharged")
+                  .reduce((sum, event) => sum + BigInt(event.amount_quote_raw ?? "0"), 0n);
+                const exempted = taxEvents.some((event) => event.event === "SnipeTaxExempted");
+                const feeRaw = values[2];
+                const baseFeeRaw = isBuy && (chargedTax > 0n || exempted) && feeRaw >= chargedTax ? feeRaw - chargedTax : null;
                 return {
                   event: isBuy ? "CurveBuy" : "CurveSell",
                   transaction_hash: log.transactionHash,
@@ -240,10 +281,14 @@ jobs:
                     tokens_in_nbb: fmt(values[0], 18),
                     quote_out_usdg: fmt(values[1], 6),
                   }),
-                  fee_amount_quote_raw: values[2].toString(),
+                  fee_amount_quote_raw: feeRaw.toString(),
                   creator_tax_amount_quote_raw: values[3].toString(),
-                  fee_amount_quote: fmt(values[2], 6),
+                  fee_amount_quote: fmt(feeRaw, 6),
                   creator_tax_amount_quote: fmt(values[3], 6),
+                  base_fee_amount_quote_raw: baseFeeRaw?.toString() ?? null,
+                  snipe_tax_amount_quote_raw: isBuy && (chargedTax > 0n || exempted) ? chargedTax.toString() : null,
+                  snipe_tax_exempted: exempted,
+                  snipe_tax_component_reconciled: isBuy && (chargedTax > 0n || exempted) && feeRaw >= chargedTax,
                   quote_asset: "USDG",
                   fee_semantics: isBuy ? "base_fee_plus_snipe_tax" : "base_fee",
                   creator_tax_semantics: "creator_tax_paid_in_full",
@@ -258,6 +303,7 @@ jobs:
                 to_block: "0x" + latestBlock.toString(16),
                 query_window_blocks: Number(latestBlock - fromBlock),
                 events: uniqueLogs.map(decodeCurveLog),
+                snipe_tax_events: snipeTaxEvents,
                 error: null,
               };
               const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -743,6 +789,7 @@ jobs:
               Pons_V2_NBB_curve_resolution: ponsCurveResolution,
               Pons_V2_NBB_curve_abi: ponsCurveAbiInspection,
               Pons_V2_NBB_curve_trade_events: ponsCurveTradeEvidence,
+              Pons_V2_NBB_curve_snipe_tax_events: ponsCurveTradeEvidence.snipe_tax_events ?? [],
               Pons_V2_NBB_curve_trade_receipts: ponsCurveTradeReceipts,
               Pons_NBB_to_USDG: {
                 configured_curve_candidate: CONFIGURED_CURVE_CANDIDATE,
