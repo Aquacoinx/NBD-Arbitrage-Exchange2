@@ -72,7 +72,7 @@ async function pool(a:Address,b:Address) {
   const expected=[a,b].sort((x,y)=>x.toLowerCase().localeCompare(y.toLowerCase()));
   const actual=[token0,token1];
   const identity=same(actual[0],expected[0])&&same(actual[1],expected[1])&&fee===FEE;
-  return {token_a:a,token_b:b,fee_bps:FEE,pool:address,exists,has_code:true,token0,token1,observed_fee_tier_units:fee,identity_verified:identity,identity_error:identity?null:"Pool token order or fee tier does not match the requested market."};
+  return {token_a:a,token_b:b,fee_tier_units:FEE,pool:address,exists,has_code:true,token0,token1,observed_fee_tier_units:fee,identity_verified:identity,identity_error:identity?null:"Pool token order or fee tier does not match the requested market."};
 }
 async function quote(input:Address,output:Address,amount:string) {
   const data=encodeFunctionData({abi:quoterAbi,functionName:"quoteExactInputSingle",args:[{
