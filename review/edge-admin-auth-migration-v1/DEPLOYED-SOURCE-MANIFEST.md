@@ -26,6 +26,7 @@ The machine-readable `supabase/functions/deployed-source-manifest.json` also sto
 | `creator-fee-deposit-valuation` | 5 | `99cd2baabe539f3bb79771a151be78f3f17ab94acec1e70e629ab3f26021ef86` |
 | `nbd-admin` | 10 | `013b93dd30a16016324ac76397d38346251172fede69956fe7c83def31a24af0` |
 | `nbd-verify` | 10 | `e31e12f3bdd482d963d2b4fb88d89198226811832cc80cd2bd074c3b134afd2d` |
+| `nbd-relay-sequential-cycle-evaluator` | 6 | `94d2c0bc43f7dffc770473fb2c668bebedbef901873dfb52560af1cda363b433` |
 | `cross-chain-recovery-qualification-gate` | 3 | `3489c734a695bcdcad55a5c4b12623f8c0cbfb54e90c3a335e6fa5a3273de160` |
 | `internal-cross-chain-route-feasibility-engine` | 2 | `ff8943efb9754eb03bd2e87dd1ad7515c05a4d4658f00be5ea605f913e5fbf3b` |
 | `round-cycle-live-six-leg-preflight` | 37 | `46fc9bacefa53b3e20183d20ad434769f926f235fa068b4d7d7aea470849c5a3` |
