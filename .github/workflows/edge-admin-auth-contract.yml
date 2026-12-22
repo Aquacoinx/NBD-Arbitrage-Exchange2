@@ -74,6 +74,7 @@ jobs:
           const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
           const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
           const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
+          const V3_FACTORY = "0x1f7d7551B0B028f7571E69A784071F0205FD2EfA";
           const NBD_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
           const NBB_AMOUNT = 100000n * 10n ** 18n;
           const timeout = 25000;
@@ -138,6 +139,12 @@ jobs:
           const nbbPoolRows = nbbPoolsResponse?.data ?? [];
           const nbbPool = nbbPoolRows.find((pool) => pool.pool?.toLowerCase() === CURVE.toLowerCase()) ?? null;
           const geckoNbbAttrs = geckoNbbPoolResponse?.data?.attributes ?? {};
+
+          const v3PoolChecks = await Promise.all([100, 500, 3000, 10000].map(async (fee) => {
+            const data = "0x1698ee82" + word(USDG) + word(NBB) + BigInt(fee).toString(16).padStart(64, "0");
+            const pool = await ethCall(V3_FACTORY, data);
+            return { fee_bps: fee, pool_address: pool === "0x" ? null : "0x" + pool.slice(-40), exists: pool !== "0x" };
+          }));
 
           const [nbbBalanceHex, usdgBalanceHex, nbbAllowanceHex, usdgAllowanceHex, ethBalanceHex, gasPriceHex,
                  ponsReserveHex, ponsFeeHex, creatorTaxHex] = await Promise.all([
@@ -295,6 +302,7 @@ jobs:
               },
             },
             liquidation: {
+              USDG_to_NBB_Uniswap_V3_pool_checks: v3PoolChecks,
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
               Pons_NBB_to_USDG: {
                 amount_nbb: fmt(nbbSellRaw, 18),
@@ -317,6 +325,7 @@ jobs:
                 ...(nbb.confidence !== "high" || nbbLiquidity < 1000 || nbbVolume < 100 ? ["NBB Crius reference is low-confidence or below liquidity/volume thresholds."] : []),
                 ...(Number(geckoNbbAttrs.volume_usd?.h24 ?? 0) < 100 ? ["NBB GeckoTerminal pool has insufficient 24h volume."] : []),
                 ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
+                ...(v3PoolChecks.every((item) => !item.exists) ? ["No USDG/NBB Uniswap V3 pool exists at the checked 100, 500, 3000 or 10000 fee tiers; the configured Pons V3 return route is unavailable."] : []),
                 "Two-sided cross-chain settlement and all-in realized fees are not proven by these market and wallet diagnostics.",
                 "Jupiter reports priceImpactPct=-1 and guaranteedPrice=false on this route; unsigned simulation is diagnostic, not an execution guarantee.",
               ],
