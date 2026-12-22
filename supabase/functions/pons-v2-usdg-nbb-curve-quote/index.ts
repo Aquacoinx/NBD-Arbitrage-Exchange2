@@ -11,6 +11,7 @@ const WALLET: Address = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const CURVE_RESERVE_SELECTOR = "0x4f1f58fd";
 const CURVE_FEE_BPS_SELECTOR = "0x24a9d853";
 const CREATOR_TAX_BPS_SELECTOR = "0xc1bb8901";
+const curveTradeAbi = parseAbi([...PONS_V2_CURVE_TRADE_ABI]);
 const erc20Abi = parseAbi([
   "function balanceOf(address) view returns(uint256)",
   "function allowance(address,address) view returns(uint256)",
@@ -85,7 +86,7 @@ async function resolveNbbCurve(req: Request) {
 
 async function simulateBuy(curve: Address, amount: bigint) {
   const data = encodeFunctionData({
-    abi: PONS_V2_CURVE_TRADE_ABI,
+    abi: curveTradeAbi,
     functionName: "buy",
     args: [amount, 0n, WALLET],
   });
