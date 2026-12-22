@@ -28,13 +28,13 @@ jobs:
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Type-check shared authorization helper, all 30 protected functions and two diagnostic candidates
+      - name: Type-check shared authorization helper, all 31 protected functions and two diagnostic candidates
         run: |
           deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/admin-auth.ts
           deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/service-role-auth.ts
           failures=0
           for function in \
-            central-wallet-capital-refresh central-wallet-balance-snapshot central-wallet-sell-valuation central-wallet-capital-allocator central-wallet-capital-plan central-wallet-funding-admin central-wallet-nbd-balance-refresh central-wallet-nbd-valuation-pipeline capital-readiness-smoke-test startup-capital-dashboard startup-capital-recovery-verifier queue-capital-coverage-gate outgoing-funds-recovery-gate round-cycle-route-readiness-gate admin-creator-fee-funding-dashboard creator-fee-admin-workflow creator-fee-central-wallet-deposit-verifier creator-fee-deposit-valuation nbd-admin nbd-verify nbd-relay-sequential-cycle-evaluator nbd-independent-inventory-evaluator pons-v3-usdg-nbb-route-quote cross-chain-recovery-qualification-gate internal-cross-chain-route-feasibility-engine round-cycle-live-six-leg-preflight relay-message-correlation-verifier chain-settlement-reconciliation-writer transaction-settlement-evidence-reader cross-chain-two-sided-settlement-reconciler round-cycle-realized-pnl-audit nbd-nbb-internal-conversion-quote; do
+            central-wallet-capital-refresh central-wallet-balance-snapshot central-wallet-sell-valuation central-wallet-capital-allocator central-wallet-capital-plan central-wallet-funding-admin central-wallet-nbd-balance-refresh central-wallet-nbd-valuation-pipeline capital-readiness-smoke-test startup-capital-dashboard startup-capital-recovery-verifier queue-capital-coverage-gate outgoing-funds-recovery-gate round-cycle-route-readiness-gate admin-creator-fee-funding-dashboard creator-fee-admin-workflow creator-fee-central-wallet-deposit-verifier creator-fee-deposit-valuation nbd-admin nbd-verify nbd-relay-sequential-cycle-evaluator nbd-independent-inventory-evaluator pons-v3-usdg-nbb-route-quote cross-chain-recovery-qualification-gate internal-cross-chain-route-feasibility-engine round-cycle-live-six-leg-preflight round-cycle-independent-market-reference-collector relay-message-correlation-verifier chain-settlement-reconciliation-writer transaction-settlement-evidence-reader cross-chain-two-sided-settlement-reconciler round-cycle-realized-pnl-audit nbd-nbb-internal-conversion-quote; do
             if ! deno check --node-modules-dir=auto --no-lock "supabase/functions/$function/index.ts"; then
               failures=$((failures + 1))
             fi
