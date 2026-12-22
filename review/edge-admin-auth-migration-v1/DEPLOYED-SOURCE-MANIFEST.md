@@ -34,3 +34,35 @@ Captured read-only from Supabase project `crcjqloicrucpygrzszb` on 2026-12-22. E
 | `round-cycle-realized-pnl-audit` | 21 | `98c9511c4ab8e2332be5ada1381487868c4006725f0efa96cc5c6831f1764ccc` |
 
 Total: 28/28 functions. These are immutable review baselines; do not edit them. Candidate patches belong in `supabase/functions/<function>/index.ts`. No function was deployed or changed in Supabase by this export.
+
+## Rollback procedure (documented, not executed)
+
+The live Supabase function inventory was re-read after the candidate edits. All
+28 deployed function versions still match this manifest, and their live
+`verify_jwt` values remain unchanged. The candidate branch has not been
+deployed.
+
+If a future deployment is separately approved and a function must be restored:
+
+1. Stop further rollout and identify the exact affected function slug.
+2. Restore only that function's pristine source into its deployable path:
+   `cp supabase/functions/_deployed_originals/<slug>/index.ts supabase/functions/<slug>/index.ts`.
+3. If gateway configuration was changed, restore that function's original
+   `verify_jwt` value from `supabase/functions/deployed-source-manifest.json`
+   before pushing config. The manifest records the pre-migration value for
+   every function.
+4. Inspect the config diff, then deploy only the named function to the explicit
+   project:
+   `supabase functions deploy <slug> --remote=crcjqloicrucpygrzszb`.
+5. Verify the deployed function version, `verify_jwt` value, and read-only
+   health response before resuming any rollout.
+
+For Supabase CLI v3, the current configuration command is
+`supabase config push --remote=crcjqloicrucpygrzszb`; it changes remote project
+configuration and must only be run after a reviewed diff and separate approval.
+The deploy and config commands are intentionally shown without `--yes`, so
+the CLI's confirmation prompt remains enabled. Never use `--prune` for this
+rollback.
+
+This is a documented recovery sequence, not a rehearsed rollback. No production
+function, config, secret, or trading control has been changed.
