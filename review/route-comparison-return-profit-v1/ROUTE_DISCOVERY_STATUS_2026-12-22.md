@@ -62,3 +62,5 @@ The read-only Pons V2 token-curve resolver successfully verified the NBB curve f
 This confirms the configured curve address is the NBB curve. It does **not** verify fee recipient attribution: the resolver explicitly returned `fee_verification=NOT_PERFORMED` and `profitability_eligible=false`.
 
 The 100,000 NBB quote returned approximately 0.285754 USDG; the full NBB inventory remains unquoted because current allowance covers only 100,000 NBB (0.68241%). The indicative output was approximately 401 bps below the NBB spot reference before other costs. No allowance was changed.
+
+The inventory-ledger initializer also requires each finalized inventory observation to be no older than 10 minutes. The persisted inventory rows were last observed on 21 December at 15:26 UTC, so they are stale for ledger initialization. The fresh CI wallet reads were diagnostic only and were not persisted. The inventory refresh requires the live administrator runtime path, which remains unverified.
