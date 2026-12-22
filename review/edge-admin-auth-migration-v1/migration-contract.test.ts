@@ -189,3 +189,15 @@ Deno.test("quoted round-trip writer enforces six-leg continuity without claiming
   assert(migration.includes("'settlement_proven',false,'pnl_eligible',false"), "quote snapshot must remain ineligible for realized P&L");
   assert(migration.includes("revoke all on function arbitrage.record_quoted_round_trip_snapshot(text,jsonb) from authenticated"), "authenticated users must not execute the writer");
 });
+
+Deno.test("internal NBD/NBB reference conversion checks both inventories and refuses unverified fee assumptions", () => {
+  const quote = source("nbd-nbb-internal-conversion-quote");
+  assert(quote.includes("const sourceStock=inputSymbol"), "source wallet inventory must be selected");
+  assert(quote.includes("sourceInventorySufficient=sourceStock.verified && sourceStock.free>=amount"), "source inventory sufficiency must be checked");
+  assert(quote.includes("targetInventorySufficient=targetStock.verified && targetStock.free>=netOutput"), "target inventory sufficiency must be checked");
+  assert(quote.includes("grossUsd=amount*sourcePrice"), "conversion must value input using its own market price");
+  assert(quote.includes("grossOutput=grossUsd/targetPrice"), "conversion must value output using its own market price");
+  assert(quote.includes("feeAssumptionsVerified=false"), "unverified output fee assumptions must remain explicitly unverified");
+  assert(quote.includes("quote_available:false"), "unverified internal conversion must never be marked executable");
+  assert(quote.includes("ledger_write:false") && quote.includes("inventory_reservation_created:false"), "reference conversion must remain read-only");
+});
