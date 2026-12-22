@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { Interface, id, keccak256 } from "https://esm.sh/ethers@6.14.4";
 import { serviceRoleFailure } from "../_shared/service-role-auth.ts";
+import { PONS_V2_CURVE_EVENT_ABI } from "../_shared/pons-v2-curve-events.ts";
 
 const RPC = "https://rpc.mainnet.chain.robinhood.com";
 const TRANSFER_TOPIC = id("Transfer(address,address,uint256)");
@@ -447,14 +448,19 @@ async function historicalPonsSettlementTrace(args:any) {
   ];
   const abiResults=await Promise.all(roleTargets.map(async t=>{
     const hosts=[{base:blockscoutBase,headers:blockscoutHeaders,label:"primary"},{base:"https://robinhoodchain.blockscout.com/api/v2",headers:{accept:"application/json"},label:"public_fallback"}];
-    let last:any={role:t.role,address:t.address,abi:t.role==="curve"?(args.curveAbi??[]):[],verified:false,storage_layout:null,storage_layout_status:"VERIFIED_LAYOUT_NOT_EXPOSED",error:"CONTRACT_METADATA_LOOKUP_UNAVAILABLE"};
+    const suppliedCurveAbi=t.role==="curve"&&Array.isArray(args.curveAbi)&&args.curveAbi.length?args.curveAbi:null;
+    const fallbackCurveAbi=suppliedCurveAbi??(t.role==="curve"?[...PONS_V2_CURVE_EVENT_ABI]:[]);
+    let last:any={role:t.role,address:t.address,abi:fallbackCurveAbi,verified:false,
+      abi_source:suppliedCurveAbi?"caller_supplied_curve_abi":t.role==="curve"?"documented_event_signature_fallback":"none",
+      storage_layout:null,storage_layout_status:"VERIFIED_LAYOUT_NOT_EXPOSED",error:"CONTRACT_METADATA_LOOKUP_UNAVAILABLE"};
     for(const host of hosts) {
       try {
         const r=await fetch(host.base+"/smart-contracts/"+t.address,{headers:host.headers,signal:AbortSignal.timeout(15000)});
         const j=await r.json();
         if(r.ok&&Array.isArray(j.abi)&&j.abi.length) {
           const layout=j.storage_layout??j.storageLayout??j.compiler_output?.storageLayout??j.compilerOutput?.storageLayout??j.metadata?.output?.storageLayout??null;
-          return {role:t.role,address:t.address,abi:t.role==="curve"&&Array.isArray(args.curveAbi)&&args.curveAbi.length?args.curveAbi:j.abi,verified:j.is_verified===true,
+          return {role:t.role,address:t.address,abi:suppliedCurveAbi??j.abi,verified:j.is_verified===true,
+            abi_source:suppliedCurveAbi?"caller_supplied_curve_abi":host.label,
             storage_layout:layout,storage_layout_status:layout&&Array.isArray(layout.storage)&&layout.types?"VERIFIED_LAYOUT_METADATA_PRESENT":"VERIFIED_LAYOUT_NOT_EXPOSED",
             layout_source_host:host.label,http_status:r.status,source_host:host.label};
         }
@@ -466,7 +472,7 @@ async function historicalPonsSettlementTrace(args:any) {
   const interfaces:any={};
   for(const x of abiResults) if(x.abi.length) { try { interfaces[x.role]=new Interface(x.abi); } catch {} }
   const patterns:any={
-    curve:/FeesSwept|FeesRescued|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
+    curve:/CurveBuy|CurveSell|SnipeTaxCharged|SnipeTaxExempted|CurveBuyRefunded|CurveCompleted|FeesSwept|FeesRescued|BuybackLocked|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     fee_escrow:/Credited|Withdraw|Claim|Paid|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     buyback_vault:/Locked|Released|Recipient|Vesting|Fee|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     factory:/CreatorFeeRecipient|TokenLaunched|Fee|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
