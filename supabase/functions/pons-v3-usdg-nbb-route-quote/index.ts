@@ -135,7 +135,7 @@ Deno.serve(async(req:Request)=>{
     return reply({
       ok:true,validator:"pons-v3-usdg-nbb-route-quote",version:2,read_only:true,
       chain_id:chainId,observed_block:String(BigInt(block)),factory:FACTORY,factory_runtime_code_verified:true,
-      quoter:QUOTER,quoter_runtime_code_verified:true,fee_tier_units:FEE,fee_tier_percent:"1.00",
+      quoter:QUOTER,quoter_runtime_code_verified:true,fee_tier_units:FEE,fee_tier_percent:"1.00%",
       tokens:{WETH,USDG,NBB},decimals:{WETH:decWeth,USDG:decUsdg,NBB:decNbb},
       pools:{USDG_WETH:usdWeth,WETH_NBB:wethNbb},pool_identity_verified:poolsValid,
       quotes:{nbb_to_usdg:nbbToUsdg,usdg_to_nbb:usdgToNbb},route_quotes_passed:routesPass,
