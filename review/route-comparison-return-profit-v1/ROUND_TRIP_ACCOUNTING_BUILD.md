@@ -36,3 +36,9 @@ The writer validates chain, asset, token address, leg order, positive input/outp
 After the route gates pass, a separate settlement workflow must attach the actual source/destination receipts to each leg, reconcile all six legs, verify native gas at transaction timestamps, reconcile provider/Relay/Pons fees, and only then update the cycle/round-trip status for independent realized-P&L review.
 
 Do not apply these migrations to production until the candidate SQL has been reviewed and separately approved.
+
+## Internal central-wallet conversion qualification
+
+The quote-only writer accepts `internal_central_wallet` for the two NBD↔NBB conversion legs as an alternative quote provider to Relay. It still values NBD and NBB independently and requires both source and destination inventory checks in the quote engine.
+
+Important: the current realized-P&L audit still requires Relay message correlation for every cross-chain leg. Therefore an internal central-wallet quote cannot be marked settled or P&L-eligible yet. A separate internal-conversion settlement-evidence contract must be implemented before this route can replace Relay for realized accounting. The candidate deliberately fails closed rather than treating an internal quote as a completed bridge.
