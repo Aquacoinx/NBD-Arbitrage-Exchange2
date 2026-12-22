@@ -90,40 +90,6 @@ function relayFeeDiagnostics(legs:any[]){
 function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative=n<0n,abs=negative?-n:n,base=10n**BigInt(decimals),whole=abs/base,frac=(abs%base).toString().padStart(decimals,"0").replace(/0+$/,"");return (negative?"-":"")+whole.toString()+(frac?"."+frac:"");}
 
 function parseNbd6(v:string){if(!/^\d+(\.\d{1,6})?$/.test(v))return 0n;const [w,f=""]=v.split(".");return BigInt(w)*1000000n+BigInt((f+"000000").slice(0,6));}
-async function centralWalletTopup(baseNbdRaw:string,startUsdcRaw:string,key:string,targetProfitBps:number=200){
- return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"platform_subsidy_sizing_disabled",reason:"Platform inventory must not be added to manufacture a participant profit target. The six-leg route must stand on its own economics; any future support subsidy requires a separately approved budget and positive system net after all verified costs.",central_wallet_topup_nbd:"0",topup_sizing_performed:false,topup_is_platform_subsidy:false}};
- const url=Deno.env.get("SUPABASE_URL")??"",service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
- if(!url||!service)return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"capacity_check_unavailable",reason:"Supabase service credentials missing"}};
- try{
-  const admin=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
-  if(!admin)throw new Error("NBD_ADMIN_PASSWORD missing; cannot refresh sellability valuation inside preflight");
-  const balanceResponse=await fetch(url+"/functions/v1/central-wallet-nbd-balance-refresh",{method:"POST",headers:{"content-type":"application/json","x-admin-password":admin},body:"{}",signal:AbortSignal.timeout(25000)});
-  const balanceBody:any=await balanceResponse.json().catch(()=>null);
-  if(!balanceResponse.ok||balanceBody?.ok!==true)throw new Error("Fresh central-wallet balance refresh failed: "+JSON.stringify(balanceBody).slice(0,500));
-  const valuationResponse=await fetch(url+"/functions/v1/central-wallet-sell-valuation",{method:"POST",headers:{"content-type":"application/json","x-admin-password":admin},body:"{}",signal:AbortSignal.timeout(45000)});
-  const valuationBody:any=await valuationResponse.json().catch(()=>null);
-  const freshNbd=Array.isArray(valuationBody?.results)?valuationBody.results.find((x:any)=>x.chain==="solana"&&String(x.token??"").toUpperCase()==="NBD"):null;
-  if(!valuationResponse.ok||valuationBody?.ok!==true||freshNbd?.status!=="verified"||!freshNbd?.expires_at||Date.parse(freshNbd.expires_at)<=Date.now()+5000)throw new Error("Fresh NBD sellability valuation unavailable: "+JSON.stringify(freshNbd??valuationBody).slice(0,700));
-  const r=await fetch(url+"/rest/v1/rpc/get_verified_nbd_topup_capacity",{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},body:"{}",signal:AbortSignal.timeout(15000)});
-  const body:any=await r.json().catch(()=>null);if(!r.ok||!body)throw new Error("Verified central-wallet capacity RPC failed");
-  const cap=Array.isArray(body)?body[0]:body;
-  if(!cap?.topup_available)return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"capacity_unavailable",capacity:cap,central_wallet_topup_nbd:"0"}};
-  const free=parseNbd6(String(cap.free_nbd_amount??"0"));if(free<=0n)return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"no_free_verified_nbd",capacity:cap,central_wallet_topup_nbd:"0"}};
-  const start=BigInt(startUsdcRaw),min=(start*BigInt(10000+targetProfitBps)+9999n)/10000n,max=(start*10500n)/10000n;
-  let lo=0n,hi=free,best:any=null,probes=0;
-  for(let i=0;i<20&&lo<=hi;i++){
-   const mid=(lo+hi)/2n,q=await jup(NBD,USDC,(BigInt(baseNbdRaw)+mid).toString(),key,"central_wallet_topup_sizing");probes++;
-   if(!q.quote_verified)throw new Error("Top-up sizing Jupiter quote failed verification: "+JSON.stringify({http_status:q.http_status,request_id:q.request_id,router:q.router,quote_found:q.quote_found,output_raw:q.output_raw,error:q.error,route_id:q.route_id,amount_raw:(BigInt(baseNbdRaw)+mid).toString(),capacity_free_nbd:formatUnitsRaw(free.toString(),6)}).slice(0,1200));
-   if(BigInt(q.output_raw)>=min){best={amount:mid,quote:q};if(mid===0n)break;hi=mid-1n;}else lo=mid+1n;
-  }
-  if(!best||BigInt(best.quote.output_raw)>max)return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"central_wallet_capacity_cannot_meet_2_to_5_percent_target",capacity:cap,minimum_target_usdc:formatUnitsRaw(min.toString(),6),maximum_target_usdc:formatUnitsRaw(max.toString(),6),max_available_topup_nbd:formatUnitsRaw(free.toString(),6),quote_probes:probes,central_wallet_topup_nbd:"0"}};
-  const opportunity=best.amount>0n?await jup(NBD,USDC,best.amount.toString(),key,"central_wallet_topup_opportunity_cost"):null;
-  if(!cap.valuation_expiry_at||Date.parse(cap.valuation_expiry_at)<=Date.now()+2000)throw new Error("Fresh NBD sellability valuation expired during top-up sizing; rerun preflight");
-  return {topup:best.amount,finalQuote:best.quote,opportunity:opportunity?.quote_verified?opportunity:null,diagnostics:{status:"topup_sized_for_participant_target",capacity:cap,central_wallet_topup_raw:best.amount.toString(),central_wallet_topup_nbd:formatUnitsRaw(best.amount.toString(),6),participant_target_min_usdc:formatUnitsRaw(min.toString(),6),participant_target_max_usdc:formatUnitsRaw(max.toString(),6),participant_target_profit_bps:targetProfitBps,participant_final_quote_includes_topup:true,quote_probes:probes,topup_is_platform_subsidy:true,profit_not_guaranteed:true}};
- }catch(e){return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"capacity_or_sizing_check_failed",reason:String(e),central_wallet_topup_nbd:"0"}};}
-}
-
-
 async function refreshMarketReferenceCollector(){
  return {ok:false,status:"not_called",reason:"Candidate preflight does not invoke the market-reference collector because that function writes observations; it only reads the existing snapshot.",read_only:true};
 }
