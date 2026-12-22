@@ -173,7 +173,7 @@ async function ponsV3RouteQuote(direction:"NBB_TO_USDG"|"USDG_TO_NBB",inputRaw:s
  const q=normalize(id,"Pons V3 Quoter",RH,RH,inputAsset,outputAsset,inputRaw,outputRaw,
    "pons-v3:"+block+":"+direction,[],{
     quote_found:true,observed_block:block,route_path:route,
-    pool_factory:body.factory,pool_fee_tier:body.fee_tier,
+    pool_factory:body.factory,pool_fee_tier_units:body.fee_tier_units,pool_fee_tier_percent:body.fee_tier_percent,
     pool_identity_verified:true,hop_quotes:[first,second],
     min_output_raw:minOutput.toString(),quoted_output_raw:outputRaw,
     pons_slippage_bps:slippageBps,minimum_output_calculated:true,
