@@ -85,6 +85,7 @@ Deno.serve(async (req: Request) => {
     // and a fresh live Relay message-correlation check both pass.
     const crossChainLegsNeedingCorrelation = legs.filter((l: any) =>
       String(l.from_chain ?? "").toLowerCase() !== String(l.to_chain ?? "").toLowerCase() &&
+      !String(l.quote_provider ?? "").toLowerCase().includes("internal_central_wallet") &&
       (pairsByLeg.get(String(l.id)) ?? []).length === 1 &&
       !!(l.source_tx_hash || l.tx_hash) && !!l.destination_tx_hash
     );
@@ -172,12 +173,14 @@ Deno.serve(async (req: Request) => {
         const expectedTransactionHashes = [...new Set([l.tx_hash,l.source_tx_hash,l.destination_tx_hash].filter(Boolean).map((h:any)=>String(h).toLowerCase()))];
         const isCrossChainLeg = String(l.from_chain??"").toLowerCase() !== String(l.to_chain??"").toLowerCase();
         const routeProvider = String(l.quote_provider ?? "").toLowerCase();
+        const isInternalCentralWalletLeg = isCrossChainLeg && routeProvider.includes("internal_central_wallet");
         const expectedSameChainProvider =
           String(l.from_asset).toUpperCase()==="USDC" || String(l.to_asset).toUpperCase()==="USDC" ? "jupiter" :
           String(l.from_asset).toUpperCase()==="USDG" || String(l.to_asset).toUpperCase()==="USDG" ? "pons" : "unknown";
-        const providerNameMatchesRoute = isCrossChainLeg ||
-          (expectedSameChainProvider==="jupiter" ? routeProvider.includes("jupiter") :
-           expectedSameChainProvider==="pons" ? routeProvider.includes("pons") : false);
+        const providerNameMatchesRoute = isCrossChainLeg
+          ? (isInternalCentralWalletLeg || routeProvider.includes("relay"))
+          : (expectedSameChainProvider==="jupiter" ? routeProvider.includes("jupiter") :
+             expectedSameChainProvider==="pons" ? routeProvider.includes("pons") : false);
         const providerFeeRows = verifiedFees.filter((f:any)=>["swap_fee","platform_fee"].includes(String(f.fee_category).toLowerCase()));
         const providerFeeDetails = providerFeeRows.map((f:any)=>{try{return {row:f,detail:JSON.parse(String(f.evidence_reference??"{}"))};}catch{return {row:f,detail:null};}});
         const expectedProviderFeeSourceAllowed = (f:any) => expectedSameChainProvider==="jupiter"
@@ -286,14 +289,20 @@ Deno.serve(async (req: Request) => {
         );
         const relayCorrelation = relayCorrelationByLeg.get(String(l.id)) ?? null;
         const relayMessageCorrelationProven = !isCrossChainLeg || (
+          !isInternalCentralWalletLeg &&
           relayCorrelation?.http_ok === true &&
           relayCorrelation?.ok === true &&
           relayCorrelation?.correlation_proven === true &&
           relayCorrelation?.settlement_accepted === false &&
           relayCorrelation?.counted_as_recovered_capital === false
         );
+        // Internal central-wallet quotes are not Relay bridges. Until a dedicated
+        // internal-conversion settlement evidence contract exists, they remain unmatched.
+        const internalConversionEvidenceProven = false;
         const matched = isCrossChainLeg
-          ? pairTwoSidedEvidenceComplete && relayMessageCorrelationProven
+          ? (isInternalCentralWalletLeg
+              ? pairTwoSidedEvidenceComplete && internalConversionEvidenceProven
+              : pairTwoSidedEvidenceComplete && relayMessageCorrelationProven)
           : matchedSettlementRecord;
         return {
           leg_number: l.leg_number,
@@ -305,14 +314,16 @@ Deno.serve(async (req: Request) => {
           cross_chain_pair_evidence_complete: pairTwoSidedEvidenceComplete,
           cross_chain_pair_status: pair?.pair_status ?? null,
           relay_message_correlation_proven: relayMessageCorrelationProven,
-          relay_message_correlation_status: relayCorrelation?.status ?? (isCrossChainLeg ? "NOT_CHECKED" : "NOT_APPLICABLE"),
+          relay_message_correlation_status: isInternalCentralWalletLeg ? "NOT_APPLICABLE_INTERNAL_CENTRAL_WALLET" : (relayCorrelation?.status ?? (isCrossChainLeg ? "NOT_CHECKED" : "NOT_APPLICABLE")),
+          internal_conversion_evidence_required: isInternalCentralWalletLeg,
+          internal_conversion_evidence_proven: internalConversionEvidenceProven,
           relay_message_correlation_failed_checks: relayCorrelation?.failed_checks ?? [],
-          settlement_source: isCrossChainLeg ? "two_sided_cross_chain_pair_plus_live_relay_message_correlation" : "settlement_reconciliation",
+          settlement_source: isInternalCentralWalletLeg ? "internal_central_wallet_settlement_evidence_not_implemented" : (isCrossChainLeg ? "two_sided_cross_chain_pair_plus_live_relay_message_correlation" : "settlement_reconciliation"),
           independently_confirmed_and_matched: matched,
           fee_evidence_records: feeRows.length,
           verified_fee_evidence_records: verifiedFees.length,
           verified_fee_breakdown_usd: verifiedFeeTotals,
-          expected_same_chain_provider: isCrossChainLeg ? "Relay" : expectedSameChainProvider,
+          expected_same_chain_provider: isInternalCentralWalletLeg ? "internal_central_wallet" : (isCrossChainLeg ? "Relay" : expectedSameChainProvider),
           recorded_quote_provider: l.quote_provider ?? null,
           provider_name_matches_route: providerNameMatchesRoute,
           verified_provider_swap_fee_records: providerSwapFeeRows.length,
