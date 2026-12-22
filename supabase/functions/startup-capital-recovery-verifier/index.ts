@@ -1,7 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 import { encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
-const URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const JUP_KEY=Deno.env.get("JUPITER_API_KEY")??"";
 const RH="https://rpc.mainnet.chain.robinhood.com", SOL="https://api.mainnet-beta.solana.com";
 const RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa", SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx", USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v", WSOL="So11111111111111111111111111111111111111112";
@@ -10,7 +11,7 @@ const TOPIC="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 const abi=parseAbi(["function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function realQuoteReserve() view returns(uint256)"]);
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"GET,POST,OPTIONS"};
 async function rpc(url:string,method:string,params:unknown[]){const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});const j:any=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message??method+" failed");return j.result;}
-async function db(path:string,method="GET",body?:unknown){const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};if(body!==undefined){h["content-type"]="application/json";h["content-profile"]="arbitrage";h.prefer="return=representation";}const r=await fetch(new URL("/rest/v1/"+path,URL),{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});const t=await r.text();if(!r.ok)throw new Error("Database error: "+t.slice(0,300));return t?JSON.parse(t):null;}
+async function db(path:string,method="GET",body?:unknown){const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};if(body!==undefined){h["content-type"]="application/json";h["content-profile"]="arbitrage";h.prefer="return=representation";}const r=await fetch(new URL("/rest/v1/"+path,SUPABASE_URL),{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});const t=await r.text();if(!r.ok)throw new Error("Database error: "+t.slice(0,300));return t?JSON.parse(t):null;}
 function raw(s:string,d:number){if(!/^\d+(\.\d+)?$/.test(s))throw new Error("Invalid token amount");const [w,f=""]=s.split(".");if(f.length>d)throw new Error("Too many token decimals");return BigInt(w)*10n**BigInt(d)+BigInt((f+"0".repeat(d)).slice(0,d)||"0");}
 function units(n:bigint,d:number){const b=10n**BigInt(d),w=n/b,f=(n%b).toString().padStart(d,"0").replace(/0+$/,"");return f?w+"."+f:w.toString();}
 async function verifyChain(row:any,hash:string){
@@ -33,7 +34,7 @@ async function verifyChain(row:any,hash:string){
 }
 async function solVal(mint:string,amount:string){
  const u=new URL("https://api.jup.ag/swap/v2/order");for(const [k,v] of Object.entries({inputMint:mint,outputMint:USDC,amount,taker:SW,maxSupportedTransactionVersion:"0"}))u.searchParams.set(k,v);
- const headers:Record<string,string>={};if(JUP)headers["x-api-key"]=JUP;
+ const headers:Record<string,string>={};if(JUP_KEY)headers["x-api-key"]=JUP_KEY;
  const r=await fetch(u,{headers,signal:AbortSignal.timeout(20000)}),q:any=await r.json();if(!r.ok||!q.outAmount||!q.transaction||!q.requestId||q.priceImpactPct==null)throw new Error("Jupiter did not provide a complete executable sell order");
  if(Number(q.priceImpactPct)>1||Number(q.priceImpactPct)<0)throw new Error("Sell quote price impact exceeds 1%");
  const sim=await rpc(SOL,"simulateTransaction",[q.transaction,{encoding:"base64",commitment:"confirmed",sigVerify:false,replaceRecentBlockhash:true}]);if(sim?.value?.err!==null)throw new Error("Unsigned sell transaction simulation failed");
@@ -89,7 +90,7 @@ Deno.serve(async(req:Request)=>{
    const event=String(b.event_type??"principal_returned");if(!["principal_returned","capital_replenished"].includes(event))throw new Error("Invalid recovery event type");
    const idem=String(b.idempotency_key??("recovery:"+id+":"+event));if(!idem.trim()||idem.length>200)throw new Error("Valid idempotency_key required");
    const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","accept-profile":"arbitrage","content-profile":"arbitrage"};
-   const rr=await fetch(new URL("/rest/v1/rpc/post_startup_capital_return",URL),{method:"POST",headers:h,body:JSON.stringify({p_proof_id:id,p_idempotency_key:idem,p_event_type:event}),signal:AbortSignal.timeout(20000)});
+   const rr=await fetch(new URL("/rest/v1/rpc/post_startup_capital_return",SUPABASE_URL),{method:"POST",headers:h,body:JSON.stringify({p_proof_id:id,p_idempotency_key:idem,p_event_type:event}),signal:AbortSignal.timeout(20000)});
    const rawResult=await rr.text();if(!rr.ok)throw new Error("Capital ledger RPC failed: "+rawResult.slice(0,300));
    const result=rawResult?JSON.parse(rawResult):null;
    return new Response(JSON.stringify({ok:result?.ok===true,ledger_result:result,trading_enabled:false,transfers_enabled:false,payouts_enabled:false}),{status:result?.ok===true?200:409,headers:H});
