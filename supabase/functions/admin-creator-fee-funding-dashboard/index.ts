@@ -1,11 +1,12 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure } from "../_shared/admin-auth.ts";
 const URL=Deno.env.get("SUPABASE_URL")!, SERVICE=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password,authorization,apikey"};
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type"};
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS") return new Response("ok",{headers:H});
  if(req.method!=="GET") return new Response(JSON.stringify({ok:false,error:"GET required"}),{status:405,headers:H});
- const expected=Deno.env.get("NBD_ADMIN_PASSWORD");
- if(!expected || req.headers.get("x-admin-password")!==expected) return new Response(JSON.stringify({ok:false,error:"Admin authentication failed or NBD_ADMIN_PASSWORD is not configured"}),{status:401,headers:H});
+
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  try{
   const apiHeaders={apikey:SERVICE,authorization:"Bearer "+SERVICE,"accept-profile":"arbitrage"};
   const [lr,sr]=await Promise.all([
