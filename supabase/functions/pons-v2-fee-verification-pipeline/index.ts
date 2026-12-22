@@ -1948,8 +1948,9 @@ Deno.serve(async (req: Request) => {
         curve,tradeBlock:tradeBlockNumber,latestBlock,quoteAsset,tokenAddress:inferredToken,
         semanticEvidence,blockscoutBase,blockscoutHeaders,tradeTxHash:txHash,
         tradeTxIndex:transaction.transactionIndex?BigInt(transaction.transactionIndex).toString():null,
-        launchBlock,curveAbi:abiMeta.abi,curveAbiVerified:abiMeta.is_verified===true,scanFromBlock,scanToBlock
-      scanOnly,});
+        launchBlock,curveAbi:abiMeta.abi,curveAbiVerified:abiMeta.is_verified===true,scanFromBlock,scanToBlock,
+        scanOnly
+      });
     } catch(e) {
       historicalSettlementTrace={status:"HISTORICAL_TRACE_FAILED",error:String(e),pnl_eligible:false,profitability_eligible:false,read_only:true,funds_moved:false};
     }
