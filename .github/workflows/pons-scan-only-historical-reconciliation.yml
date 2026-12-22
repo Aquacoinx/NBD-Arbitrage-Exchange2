@@ -1,0 +1,159 @@
+name: Restricted Pons scan-only historical reconciliation
+
+on:
+  workflow_dispatch:
+    inputs:
+      scan_confirmation:
+        description: Type RUN_SCAN_ONLY to authorize this one read-only scan invocation
+        required: true
+        type: string
+      trade_tx_hash:
+        description: Exact Robinhood Chain trade transaction hash
+        required: true
+        type: string
+      curve_address:
+        description: Verified Pons curve address for that trade
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pons-scan-only-historical-reconciliation
+  cancel-in-progress: false
+
+jobs:
+  scan-only:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.scan_confirmation == 'RUN_SCAN_ONLY' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: pons-historical-scan
+    steps:
+      - name: Validate manual inputs and required protected secret
+        env:
+          SCAN_CONFIRMATION: ${{ inputs.scan_confirmation }}
+          TRADE_TX_HASH: ${{ inputs.trade_tx_hash }}
+          CURVE_ADDRESS: ${{ inputs.curve_address }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          test "$SCAN_CONFIRMATION" = "RUN_SCAN_ONLY"
+          [[ "$TRADE_TX_HASH" =~ ^0x[0-9a-fA-F]{64}$ ]]
+          [[ "$CURVE_ADDRESS" =~ ^0x[0-9a-fA-F]{40}$ ]]
+          test -n "$SUPABASE_SERVICE_ROLE_KEY"
+          echo "Manual trigger and required service-role secret are present."
+
+      - name: Snapshot protected persistence tables and invoke strict scan-only paths
+        env:
+          SUPABASE_URL: https://crcjqloicrucpygrzszb.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TRADE_TX_HASH: ${{ inputs.trade_tx_hash }}
+          CURVE_ADDRESS: ${{ inputs.curve_address }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { writeFile } from "node:fs/promises";
+          const base = process.env.SUPABASE_URL.replace(/\/$/, "");
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          const tx = process.env.TRADE_TX_HASH.toLowerCase();
+          const curve = process.env.CURVE_ADDRESS.toLowerCase();
+          if (!key) throw new Error("SERVICE_ROLE_SECRET_MISSING");
+          const headers = { apikey: key, authorization: "Bearer " + key, accept: "application/json" };
+          async function rows(table) {
+            const all = [];
+            for (let offset = 0; ; offset += 1000) {
+              const u = new URL(base + "/rest/v1/" + table);
+              u.searchParams.set("select", "*");
+              u.searchParams.set("limit", "1000");
+              const r = await fetch(u, { headers: { ...headers, Range: offset + "-" + (offset + 999) } });
+              const body = await r.text();
+              if (!r.ok) throw new Error("SNAPSHOT_" + table + "_HTTP_" + r.status + ":" + body.slice(0, 500));
+              const page = body ? JSON.parse(body) : [];
+              if (!Array.isArray(page)) throw new Error("SNAPSHOT_INVALID_" + table);
+              all.push(...page);
+              if (page.length < 1000) return all;
+            }
+          }
+          const canonical = (v) => Array.isArray(v) ? v.map(canonical) :
+            v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
+          const same = (a,b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+          const before = {
+            feeCredits: await rows("pons_fee_credit_events"),
+            withdrawalReports: await rows("pons_fee_escrow_withdrawal_reconciliations"),
+            checkpoints: await rows("pons_fee_scan_checkpoints")
+          };
+          const params = new URLSearchParams({ trade_tx_hash: tx, curve_address: curve, scan_only: "true" });
+          const invoke = async (query, label) => {
+            const r = await fetch(base + "/functions/v1/pons-v2-fee-verification-pipeline?" + query, { headers });
+            const body = await r.text();
+            let data;
+            try { data = JSON.parse(body); } catch { throw new Error(label + "_NON_JSON_HTTP_" + r.status); }
+            if (!r.ok) throw new Error(label + "_HTTP_" + r.status + ":" + JSON.stringify(data).slice(0, 1200));
+            return data;
+          };
+          const historical = await invoke(params.toString(), "HISTORICAL_TRACE");
+          const creditPersistence = historical?.historical_settlement_trace?.escrow_credit_reconciliation?.persistence;
+          if (creditPersistence?.status !== "SKIPPED_SCAN_ONLY" || Number(creditPersistence?.stored) !== 0) {
+            throw new Error("FEE_CREDIT_SCAN_ONLY_GUARD_NOT_CONFIRMED:" + JSON.stringify(creditPersistence));
+          }
+          const withdrawalParams = new URLSearchParams({
+            action: "fee_escrow_withdrawal_reconciliation",
+            trade_tx_hash: tx,
+            scan_only: "true",
+            compact: "1"
+          });
+          const withdrawal = await invoke(withdrawalParams.toString(), "WITHDRAWAL_RECONCILIATION");
+          if (withdrawal?.persistence?.status !== "SKIPPED_SCAN_ONLY") {
+            throw new Error("WITHDRAWAL_REPORT_SCAN_ONLY_GUARD_NOT_CONFIRMED:" + JSON.stringify(withdrawal?.persistence));
+          }
+          for (const [name, result] of [["historical", historical], ["withdrawal", withdrawal]]) {
+            if (result?.funds_moved !== false || result?.signing_enabled === true ||
+                result?.broadcasting_enabled === true || result?.swaps_enabled === true ||
+                result?.transfers_enabled === true || result?.payouts_enabled === true) {
+              throw new Error(name + "_EXECUTION_GUARD_FAILURE");
+            }
+          }
+          const after = {
+            feeCredits: await rows("pons_fee_credit_events"),
+            withdrawalReports: await rows("pons_fee_escrow_withdrawal_reconciliations"),
+            checkpoints: await rows("pons_fee_scan_checkpoints")
+          };
+          if (!same(before.feeCredits, after.feeCredits)) throw new Error("FEE_CREDIT_ROWS_CHANGED_DURING_SCAN_ONLY");
+          if (!same(before.withdrawalReports, after.withdrawalReports)) throw new Error("WITHDRAWAL_REPORT_ROWS_CHANGED_DURING_SCAN_ONLY");
+          const summary = {
+            result: "PASS_SCAN_ONLY_PERSISTENCE_GUARDS",
+            trade_tx_hash: tx,
+            curve_address: curve,
+            fee_credit_rows_before: before.feeCredits.length,
+            fee_credit_rows_after: after.feeCredits.length,
+            withdrawal_report_rows_before: before.withdrawalReports.length,
+            withdrawal_report_rows_after: after.withdrawalReports.length,
+            checkpoint_rows_before: before.checkpoints.length,
+            checkpoint_rows_after: after.checkpoints.length,
+            checkpoint_changes_allowed: true,
+            fee_credit_persistence: creditPersistence,
+            withdrawal_report_persistence: withdrawal.persistence,
+            historical_pipeline: historical.pipeline ?? null,
+            historical_status: historical.status ?? null,
+            historical_trace_status: historical.historical_settlement_trace?.status ?? null,
+            withdrawal_status: withdrawal.status ?? null,
+            funds_moved: false,
+            signing_enabled: false,
+            broadcasting_enabled: false,
+            swaps_enabled: false,
+            transfers_enabled: false,
+            payouts_enabled: false
+          };
+          await writeFile("pons-scan-only-result.json", JSON.stringify(summary, null, 2) + "\n");
+          console.log(JSON.stringify(summary, null, 2));
+          NODE
+
+      - name: Preserve scan-only verification summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pons-scan-only-verification
+          path: pons-scan-only-result.json
+          if-no-files-found: ignore
+          retention-days: 14
