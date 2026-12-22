@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { adminAuthFailure } from "../_shared/admin-auth.ts";
 import { encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
-const URL=Deno.env.get("SUPABASE_URL")!;
+const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!;
 const KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const RPC="https://api.mainnet-beta.solana.com";
 const RH_RPC="https://rpc.mainnet.chain.robinhood.com";
@@ -21,8 +21,8 @@ const H={"content-type":"application/json","cache-control":"no-store","access-co
 const out=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function rpc(method:string,params:unknown[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});const j:any=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message??method+" failed");return j.result;}
 async function rhRpc(method:string,params:unknown[]){const r=await fetch(RH_RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});const j:any=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message??method+" failed");return j.result;}
-async function load(id:string){const u=new URL("/rest/v1/creator_fee_revenue_ledger",URL);u.searchParams.set("id","eq."+id);u.searchParams.set("select","*");const r=await fetch(u,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"}});if(!r.ok)throw new Error("Ledger read failed");const a=await r.json();if(!Array.isArray(a)||a.length!==1)throw new Error("Ledger record not found");return a[0];}
-async function patch(id:string,v:Record<string,unknown>){const u=new URL("/rest/v1/creator_fee_revenue_ledger",URL);u.searchParams.set("id","eq."+id);const r=await fetch(u,{method:"PATCH",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","content-profile":"arbitrage",prefer:"return=representation"},body:JSON.stringify(v)});const a=await r.json().catch(()=>[]);if(!r.ok||!Array.isArray(a)||a.length!==1)throw new Error("Valuation ledger update failed");return a[0];}
+async function load(id:string){const u=new URL("/rest/v1/creator_fee_revenue_ledger",SUPABASE_URL);u.searchParams.set("id","eq."+id);u.searchParams.set("select","*");const r=await fetch(u,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"}});if(!r.ok)throw new Error("Ledger read failed");const a=await r.json();if(!Array.isArray(a)||a.length!==1)throw new Error("Ledger record not found");return a[0];}
+async function patch(id:string,v:Record<string,unknown>){const u=new URL("/rest/v1/creator_fee_revenue_ledger",SUPABASE_URL);u.searchParams.set("id","eq."+id);const r=await fetch(u,{method:"PATCH",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","content-profile":"arbitrage",prefer:"return=representation"},body:JSON.stringify(v)});const a=await r.json().catch(()=>[]);if(!r.ok||!Array.isArray(a)||a.length!==1)throw new Error("Valuation ledger update failed");return a[0];}
 async function jupiterNbdValue(raw:string){
  const u=new URL("https://api.jup.ag/swap/v2/order");u.searchParams.set("inputMint",NBD);u.searchParams.set("outputMint",USDC);u.searchParams.set("amount",raw);u.searchParams.set("taker",WALLET);u.searchParams.set("maxSupportedTransactionVersion","0");
  const headers:Record<string,string>={};if(JUP_KEY)headers["x-api-key"]=JUP_KEY;
@@ -72,7 +72,7 @@ Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("o
  const row=await load(id);
  if(row.deposit_status!=="verified"||!row.deposit_verified_at||!row.central_wallet_deposit_tx_hash)throw new Error("Only independently verified central-wallet deposits can be valued");
  if(["independent_verified_usdc_deposit_face_value","independent_jupiter_swap_v2_exact_in_simulated_net_usdc","independent_pons_nbb_full_deposit_eth_call_net_usdg"].includes(String(row.valuation_source)))return out({ok:true,idempotent_replay:true,valuation_source:row.valuation_source,fee_value_usd:String(row.fee_value_usd),read_only_quotes:true,funds_moved:false});
- const chain=String(row.chain).toLowerCase();const mint=String(row.token_address);
+ const chain=String(row.chain).toLowerCase();
  if((chain==="robinhood_chain"||chain==="robinhood")&&mint.toLowerCase()===NBB.toLowerCase()){
   const txHash=String(row.central_wallet_deposit_tx_hash);
   const [chainId,receipt,tx]=await Promise.all([rhRpc("eth_chainId",[]),rhRpc("eth_getTransactionReceipt",[txHash]),rhRpc("eth_getTransactionByHash",[txHash])]);
