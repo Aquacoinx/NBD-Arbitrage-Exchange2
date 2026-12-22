@@ -1,5 +1,7 @@
 import { assertEquals, assert } from "jsr:@std/assert@1";
 
+const config = Deno.readTextFileSync(new URL("../../supabase/config.toml", import.meta.url));
+
 const FUNCTIONS = [
   "central-wallet-capital-refresh",
   "central-wallet-balance-snapshot",
