@@ -126,6 +126,34 @@ jobs:
             : null;
           const ponsCurveAddressVerifiedForNbb = !!resolvedNbbCurve;
           const CURVE = resolvedNbbCurve ?? CONFIGURED_CURVE_CANDIDATE;
+          let ponsCurveAbiInspection = { http_status: null, is_verified: false, abi_available: false, functions: [], error: "NBB_CURVE_NOT_RESOLVED" };
+          if (resolvedNbbCurve) {
+            try {
+              const response = await fetch("https://robinhoodchain.blockscout.com/api/v2/smart-contracts/" + resolvedNbbCurve, {
+                headers: { accept: "application/json" },
+                signal: AbortSignal.timeout(timeout),
+              });
+              const data = await response.json().catch(() => null);
+              const abi = Array.isArray(data?.abi) ? data.abi : [];
+              ponsCurveAbiInspection = {
+                http_status: response.status,
+                is_verified: data?.is_verified === true,
+                contract_name: data?.name ?? null,
+                abi_available: abi.length > 0,
+                abi_entry_count: abi.length,
+                functions: abi.filter((entry) => entry?.type === "function").map((entry) => ({
+                  name: entry.name,
+                  signature: entry.name + "(" + (entry.inputs ?? []).map((input) => input.type).join(",") + ")",
+                  state_mutability: entry.stateMutability ?? null,
+                  inputs: entry.inputs ?? [],
+                  outputs: entry.outputs ?? [],
+                })),
+                error: response.ok ? null : "BLOCKSCOUT_ABI_LOOKUP_FAILED",
+              };
+            } catch (error) {
+              ponsCurveAbiInspection = { http_status: null, is_verified: false, abi_available: false, functions: [], error: String(error) };
+            }
+          }
           async function postJson(url, body) {
             for (let attempt = 0; attempt < 4; attempt++) {
               const response = await fetch(url, {
@@ -601,6 +629,7 @@ jobs:
               Jupiter_USDC_to_NBD_entry_quote: usdcToNbdEntryQuote,
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
               Pons_V2_NBB_curve_resolution: ponsCurveResolution,
+              Pons_V2_NBB_curve_abi: ponsCurveAbiInspection,
               Pons_NBB_to_USDG: {
                 configured_curve_candidate: CONFIGURED_CURVE_CANDIDATE,
                 curve_address_used: CURVE,
