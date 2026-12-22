@@ -1,8 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure } from "../_shared/admin-auth.ts";
 import { encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
 const URL=Deno.env.get("SUPABASE_URL")!;
 const KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")!;
 const RPC="https://api.mainnet-beta.solana.com";
 const RH_RPC="https://rpc.mainnet.chain.robinhood.com";
 const RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
@@ -17,7 +17,7 @@ const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
 const WSOL="So11111111111111111111111111111111111111112";
 const JUP_KEY=Deno.env.get("JUPITER_API_KEY")??"";
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"POST,OPTIONS"};
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers": "authorization, apikey, content-type","access-control-allow-methods":"POST,OPTIONS"};
 const out=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function rpc(method:string,params:unknown[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});const j:any=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message??method+" failed");return j.result;}
 async function rhRpc(method:string,params:unknown[]){const r=await fetch(RH_RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});const j:any=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message??method+" failed");return j.result;}
@@ -66,7 +66,7 @@ async function nbbDepositValue(raw:bigint){
  return {net_usd:net,source:"independent_pons_nbb_full_deposit_eth_call_net_usdg",evidence:{provider:"Pons sell eth_call + eth_estimateGas",input_nbb_raw:raw.toString(),output_usdg_raw:outRaw.toString(),gross_usd:gross,estimated_gas_units:String(gas),gas_price_wei:String(gasPrice),estimated_gas_usd:gasUsd,net_usd:net,allowance_raw:allowance.toString(),payout_capacity_usdg_raw:capacity.toString(),usdg_price:price,unsigned_call_only:true,quoted_at:new Date().toISOString()}};
 }
 function rawAmount(s:string,d:number){if(!/^\d+(\.\d+)?$/.test(s))throw new Error("Invalid recorded amount");const [w,f=""]=s.split(".");if(f.length>d)throw new Error("Amount precision exceeds token decimals");return BigInt(w)*10n**BigInt(d)+BigInt((f+"0".repeat(d)).slice(0,d)||"0");}
-Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("ok",{headers:H});if(req.method!=="POST")return out({ok:false,error:"POST_required",read_only_quotes:true},405);if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return out({ok:false,error:"Admin_authentication_failed"},401);try{
+Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("ok",{headers:H});if(req.method!=="POST")return out({ok:false,error:"POST_required",read_only_quotes:true},405);const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;try{
  if(!URL||!KEY)throw new Error("Supabase configuration unavailable");
  const body=await req.json();const id=String(body?.ledger_id??"");if(!/^[0-9a-fA-F-]{36}$/.test(id))throw new Error("Valid ledger_id required");
  const row=await load(id);
