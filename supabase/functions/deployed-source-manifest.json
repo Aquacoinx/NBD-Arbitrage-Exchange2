@@ -149,6 +149,14 @@
       "preserved_source_sha256": "a77c977008a64fd13cdd4e0d3e2221dfcb8e2ff28d37aaa0ee17bebd23ef6940"
     },
     {
+      "slug": "nbd-nbb-internal-conversion-quote",
+      "version": 2,
+      "verify_jwt": true,
+      "path": "supabase/functions/nbd-nbb-internal-conversion-quote/index.ts",
+      "deployed_bundle_sha256": "58c61361decf321aa77be4123c4137143a7d2145b4f0fa533b3d875a5128bd89",
+      "preserved_source_sha256": "8a58f9267cb95c5ff00b67954fcdeceb65c92f4f12e2ca3adb1c4dd374667dc4"
+    },
+    {
       "slug": "nbd-relay-sequential-cycle-evaluator",
       "version": 6,
       "verify_jwt": false,
