@@ -147,6 +147,7 @@ Deno.serve(async (req: Request) => {
     const curveActive = !isGraduated;
     const requestedUsdgRaw = amountRaw(requestedUsdg, usdgDecimals);
     const requestedNbbRaw = amountRaw(requestedNbb, nbbDecimals);
+    if (requestedUsdgRaw <= 0n || requestedNbbRaw <= 0n) throw new Error("QUOTE_AMOUNTS_MUST_BE_POSITIVE");
     const buyInput = min(requestedUsdgRaw, min(usdgBalance, usdgAllowance));
     const sellInput = min(requestedNbbRaw, min(nbbBalance, nbbAllowance));
     let buy: any = { ok: false, error: "CURVE_NOT_ACTIVE_OR_USDG_BALANCE_ALLOWANCE_ZERO" };
@@ -154,7 +155,12 @@ Deno.serve(async (req: Request) => {
     if (curveActive && buyInput > 0n) {
       try {
         const quote = await simulateBuy(curve, buyInput);
-        buy = { ok: true, input_raw: buyInput.toString(), output_raw: quote.output.toString(), output_nbb: fmt(quote.output, nbbDecimals), gas_estimate: quote.gas.toString(), estimated_gas_usd: Number(quote.gas * BigInt(gasPrice as string)) / 1e18 * 0 };
+        buy = {
+          ok: true, input_raw: buyInput.toString(), output_raw: quote.output.toString(),
+          output_nbb: fmt(quote.output, nbbDecimals), gas_estimate: quote.gas.toString(),
+          estimated_gas_fee_wei: (quote.gas * BigInt(gasPrice as string)).toString(),
+          estimated_gas_usd: null, gas_usd_valuation_status: "NOT_VALUED_NO_HISTORICAL_ETH_PRICE",
+        };
       } catch (error) {
         buy = { ok: false, input_raw: buyInput.toString(), error: error instanceof Error ? error.message : String(error) };
       }
@@ -162,7 +168,12 @@ Deno.serve(async (req: Request) => {
     if (curveActive && sellInput > 0n) {
       try {
         const quote = await simulateSell(curve, sellInput);
-        sell = { ok: true, input_raw: sellInput.toString(), output_raw: quote.output.toString(), output_usdg: fmt(quote.output, usdgDecimals), gas_estimate: quote.gas.toString() };
+        sell = {
+          ok: true, input_raw: sellInput.toString(), output_raw: quote.output.toString(),
+          output_usdg: fmt(quote.output, usdgDecimals), gas_estimate: quote.gas.toString(),
+          estimated_gas_fee_wei: (quote.gas * BigInt(gasPrice as string)).toString(),
+          estimated_gas_usd: null, gas_usd_valuation_status: "NOT_VALUED_NO_HISTORICAL_ETH_PRICE",
+        };
       } catch (error) {
         sell = { ok: false, input_raw: sellInput.toString(), error: error instanceof Error ? error.message : String(error) };
       }
@@ -197,6 +208,7 @@ Deno.serve(async (req: Request) => {
       },
       contract_fee_bps: Number(feeBps),
       creator_tax_bps: Number(creatorTaxBps),
+      current_gas_price_wei: BigInt(gasPrice as string).toString(),
       quotes: { usdg_to_nbb: buy, nbb_to_usdg: sell },
       quote_available: curveActive && buy.ok && sell.ok,
       quote_output_includes_curve_fees_and_creator_tax: true,
