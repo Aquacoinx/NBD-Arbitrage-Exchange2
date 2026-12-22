@@ -170,8 +170,7 @@ jobs:
             getJson("https://api.dexscreener.com/token-pairs/v1/solana/" + WSOL),
           ]);
           const solUsd = Number(solPrice?.[WSOL]?.usdPrice ?? 0);
-          const fullSimulationFee = Number(sizeQuotes.find((item) => item.percent === 100)?.simulation_fee_lamports ?? 0);
-          const solFeeUsd = solUsd > 0 && fullSimulationFee > 0 ? fullSimulationFee / 1e9 * solUsd : null;
+          let solFeeUsd = null;
 
           const sizePercents = [1, 5, 10, 100];
           const sizeQuotes = await Promise.all(sizePercents.map(async (percent) => {
@@ -211,6 +210,9 @@ jobs:
               simulation_error: value.err ?? null,
             };
           }));
+
+          const fullSimulationFee = Number(sizeQuotes.find((item) => item.percent === 100)?.simulation_fee_lamports ?? 0);
+          solFeeUsd = solUsd > 0 && fullSimulationFee > 0 ? fullSimulationFee / 1e9 * solUsd : null;
 
           const nbdPrice = Number(nbdPoolAttrs.base_token_price_usd ?? 0);
           const nbdLiquidity = Number(nbdPoolAttrs.reserve_in_usd ?? 0);
