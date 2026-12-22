@@ -1,10 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure } from "../_shared/admin-auth.ts";
 const BASE=(Deno.env.get("SUPABASE_URL")??"").replace(/\/$/,"");
 const KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
-const ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
 const RELAY_KEY=Deno.env.get("RELAY_API_KEY")??"";
 const CHAIN_IDS:Record<string,number>={solana:792703809,robinhood:4663};
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-admin-password","access-control-allow-methods":"GET,OPTIONS"};
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"GET,OPTIONS"};
 const out=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 const uuid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 function sameHash(chain:string,a:unknown,b:unknown){
@@ -21,7 +21,7 @@ Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="GET")return out({ok:false,error:"GET_ONLY",read_only:true},405);
  if(!(req.headers.get("authorization")??"").startsWith("Bearer "))return out({ok:false,error:"AUTH_REQUIRED"},401);
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return out({ok:false,error:"ADMIN_AUTHENTICATION_FAILED"},401);
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  if(!BASE||!KEY)return out({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE"},503);
  try{
   const u=new URL(req.url),legId=u.searchParams.get("leg_id")??"";
