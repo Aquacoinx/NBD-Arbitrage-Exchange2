@@ -1,12 +1,13 @@
+/// <reference lib="deno.ns" />
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { encodeFunctionData, decodeFunctionResult, parseAbi } from "npm:viem@2.21.54";
+import { encodeFunctionData, decodeFunctionResult, parseAbi, type Address, type Hex } from "npm:viem@2.21.54";
 
 const RPC = "https://rpc.mainnet.chain.robinhood.com";
-const FACTORY = "0x1f7d7550b1b028f7571e69a784071f0205fd2efa";
-const QUOTER = "0x33e885eD0Ec9bF04EcfB19341582aADCb4c8A9E7";
-const WETH = "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73";
-const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
-const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
+const FACTORY: Address = "0x1f7d7550b1b028f7571e69a784071f0205fd2efa";
+const QUOTER: Address = "0x33e885eD0Ec9bF04EcfB19341582aADCb4c8A9E7";
+const WETH: Address = "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73";
+const USDG: Address = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
+const NBB: Address = "0xfc786a3d29753aea901020c628e57354a1361690";
 const FEE = 10000;
 
 const factoryAbi = parseAbi(["function getPool(address tokenA,address tokenB,uint24 fee) view returns(address pool)"]);
@@ -35,10 +36,10 @@ async function rpc(method:string, params:unknown[]) {
   if (!r.ok || j.error) throw new Error(JSON.stringify({method,status:r.status,error:j.error??null}));
   return j.result;
 }
-async function call(to:string,data:string) {
+async function call(to:Address,data:Hex): Promise<Hex> {
   return await rpc("eth_call",[{to,data},"latest"]) as string;
 }
-async function decimals(token:string) {
+async function decimals(token:Address) {
   const raw = await call(token,encodeFunctionData({abi:ercAbi,functionName:"decimals"}));
   return Number(decodeFunctionResult({abi:ercAbi,functionName:"decimals",data:raw}));
 }
@@ -54,9 +55,9 @@ function fmt(raw:string,d:number) {
 }
 function same(a:string,b:string){return a.toLowerCase()===b.toLowerCase();}
 
-async function pool(a:string,b:string) {
+async function pool(a:Address,b:Address) {
   const raw=await call(FACTORY,encodeFunctionData({abi:factoryAbi,functionName:"getPool",args:[a,b,FEE]}));
-  const address="0x"+raw.slice(-40);
+  const address=("0x"+raw.slice(-40)) as Address;
   const exists=address.toLowerCase()!=="0x0000000000000000000000000000000000000000";
   const bytecode=exists?String(await rpc("eth_getCode",[address,"latest"])):"0x";
   if(!exists||bytecode==="0x") return {token_a:a,token_b:b,fee_bps:FEE,pool:address,exists,has_code:bytecode!=="0x",identity_verified:false,identity_error:"Pool missing or has no runtime bytecode."};
@@ -73,7 +74,7 @@ async function pool(a:string,b:string) {
   const identity=same(actual[0],expected[0])&&same(actual[1],expected[1])&&fee===FEE;
   return {token_a:a,token_b:b,fee_bps:FEE,pool:address,exists,has_code:true,token0,token1,observed_fee_bps:fee,identity_verified:identity,identity_error:identity?null:"Pool token order or fee tier does not match the requested market."};
 }
-async function quote(input:string,output:string,amount:string) {
+async function quote(input:Address,output:Address,amount:string) {
   const data=encodeFunctionData({abi:quoterAbi,functionName:"quoteExactInputSingle",args:[{
     tokenIn:input,tokenOut:output,amountIn:BigInt(amount),fee:FEE,sqrtPriceLimitX96:0n
   }]});
