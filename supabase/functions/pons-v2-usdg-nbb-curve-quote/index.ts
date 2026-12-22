@@ -176,7 +176,6 @@ Deno.serve(async (req: Request) => {
       rpc("eth_gasPrice", []),
     ]);
     const curveActive = graduationStatus === "ACTIVE_PRE_GRADUATION";
-    const isGraduated = graduationStatus === "GRADUATED";
     const requestedUsdgRaw = amountRaw(requestedUsdg, usdgDecimals);
     const requestedNbbRaw = amountRaw(requestedNbb, nbbDecimals);
     if (requestedUsdgRaw <= 0n || requestedNbbRaw <= 0n) throw new Error("QUOTE_AMOUNTS_MUST_BE_POSITIVE");
