@@ -74,7 +74,7 @@ Deno.serve(async(req:Request)=>{
     verified_deposit_value_usd:Number(feeTotals.verified_deposit_value_usd.toFixed(10)),
     startup_recovery_70_percent_allocated_usd:Number(feeTotals.startup_recovery_share_usd.toFixed(10)),
     working_capital_30_percent_allocated_usd:Number(feeTotals.working_capital_share_usd.toFixed(10)),
-    allocation_policy_validation:{startup_capital_outstanding_usd:startupOutstanding,70_30_required:startupOutstanding!==null&&startupOutstanding>0,mismatched_verified_deposit_ids:allocationMismatches},
+    allocation_policy_validation:{startup_capital_outstanding_usd:startupOutstanding,"70_30_required":startupOutstanding!==null&&startupOutstanding>0,mismatched_verified_deposit_ids:allocationMismatches},
     unverified_or_claim_only_records_excluded:fees.length-verifiedFees.length,
     verified_records:verifiedFees.map((f:any)=>({id:f.id,launchpad_source:f.launchpad_source,claim_tx_hash:f.claim_tx_hash,central_wallet_deposit_tx_hash:f.central_wallet_deposit_tx_hash,deposit_verified_at:f.deposit_verified_at,fee_value_usd:f.fee_value_usd,reserve_allocation_usd:f.reserve_allocation_usd,platform_retained_usd:f.platform_retained_usd}))
    },
