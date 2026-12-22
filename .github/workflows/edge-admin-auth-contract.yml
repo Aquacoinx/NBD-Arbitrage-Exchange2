@@ -1,4 +1,4 @@
-name: Edge admin JWT contract tests
+name: Edge admin JWT migration tests
 
 on:
   workflow_dispatch:
@@ -6,10 +6,12 @@ on:
     branches:
       - "review/edge-admin-auth-migration-v1"
     paths:
+      - "supabase/functions/**"
       - "review/edge-admin-auth-migration-v1/**"
       - ".github/workflows/edge-admin-auth-contract.yml"
   pull_request:
     paths:
+      - "supabase/functions/**"
       - "review/edge-admin-auth-migration-v1/**"
       - ".github/workflows/edge-admin-auth-contract.yml"
 
@@ -17,7 +19,7 @@ permissions:
   contents: read
 
 jobs:
-  admin-auth-contract:
+  admin-auth-migration:
     runs-on: ubuntu-latest
     steps:
       - name: Check out review candidate
@@ -26,9 +28,16 @@ jobs:
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Type-check shared authorization helper and tests
+      - name: Type-check shared authorization helper and all 28 migrated functions
         run: |
-          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/admin-auth.ts
+          deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/admin-auth.ts
+          for file in supabase/functions/*/index.ts; do
+            deno check --node-modules-dir=auto --no-lock "$file"
+          done
+      - name: Type-check migration contract tests
+        run: |
           deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
-      - name: Run administrator authorization contract tests
-        run: deno test --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
+          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/migration-contract.test.ts
+      - name: Run authorization and migration contract tests
+        run: |
+          deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
