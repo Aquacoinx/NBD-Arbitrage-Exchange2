@@ -95,3 +95,34 @@ must remain untouched. The working candidate files are stored separately at
 
 Production trading, signing, broadcasting, swaps, transfers, approvals, and
 payouts must remain disabled throughout.
+
+## Operational readiness audit — 2026-12-22
+
+Read-only Supabase inspection confirms:
+
+- `cycle_accounting`: 0 rows; `cycle_leg_accounting`: 0 rows.
+- `round_trip_accounting`: 0 rows; `cross_chain_bridge_evidence` and
+  `cross_chain_settlement_pairs`: 0 rows.
+- `cycle_leg_fee_evidence` and `cycle_leg_fee_applicability`: 0 rows.
+- `inventory_ledger_accounts` and `inventory_balance_snapshots`: 0 rows.
+- `relay_quote_snapshots`: 2 rows; latest quote is from 2026-12-16.
+- `route_token_usd_valuations`: 44 rows, all expired; latest observation is
+  2026-12-17 13:51 UTC; zero rows are independently attested.
+- The database already has a `validate_round_trip_accounting_link` trigger.
+  It enforces exact equality between Cycle 1 USDG output, Cycle 2 USDG input,
+  and `usdg_link_amount`; a second trigger prevents later updates from
+  breaking the linked invariant. This schema contract is present, but no
+  round-trip records currently exist.
+- `public_trading_enabled=false`, `automatic_trading_enabled=false`,
+  `queue_enabled=false`, `automatic_loss_coverage_enabled=false`, and
+  `automatic_wallet_transfers_enabled=false`.
+
+The previously recorded six-leg preflight was materially negative (about
+-4,148 bps) and does not meet the 200–500 bps target. A new preflight was not
+run because the connected Supabase tools available for this review expose
+function source/metadata and read-only SQL, but do not provide a safe function
+invocation path with a real administrator session.
+
+Consequently, market freshness/independent attestation, fee and settlement
+evidence, inventory snapshots, and a positive-net-profit preflight remain hard
+launch blockers. No data was inserted or modified during this audit.
