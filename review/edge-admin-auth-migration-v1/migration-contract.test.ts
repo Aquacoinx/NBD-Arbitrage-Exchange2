@@ -234,3 +234,15 @@ Deno.test("Pons V2 fee pipeline decodes documented curve trade events without cl
   assert(pipeline.includes("verified:false"), "fallback ABI must not claim verified contract source");
   assert(pipeline.includes("CurveBuy|CurveSell|SnipeTaxCharged|SnipeTaxExempted"), "curve trade and tax events must be included in the scan pattern");
 });
+
+Deno.test("new Pons V2 curve quote candidate is admin-gated, read-only and uses both curve directions", () => {
+  const quote = source("pons-v2-usdg-nbb-curve-quote");
+  assert(quote.includes("adminAuthFailure(req)"), "new Pons curve quote must require verified admin authorization");
+  assert(quote.includes("PONS_V2_CURVE_TRADE_ABI"), "Pons V2 buy/sell ABI must be used");
+  assert(quote.includes('functionName: "buy"') && quote.includes('functionName: "sell"'), "both Pons V2 curve directions must be simulated");
+  assert(quote.includes("eth_call") && quote.includes("eth_estimateGas"), "quote must be read-only simulation");
+  assert(quote.includes("approval_requested: false") && quote.includes("signing_enabled: false") && quote.includes("funds_moved: false"), "quote must not approve, sign or move funds");
+  assert(quote.includes("quote_output_includes_curve_fees_and_creator_tax"), "curve fees must not be double-counted downstream");
+  assert(!quote.includes("eth_sendRawTransaction"), "quote candidate must not broadcast transactions");
+  assert(config.includes("[functions.pons-v2-usdg-nbb-curve-quote]") && config.includes("verify_jwt = true"), "new function must require gateway JWT");
+});
