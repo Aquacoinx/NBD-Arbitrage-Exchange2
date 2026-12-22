@@ -69,6 +69,8 @@ Deno.test("reward evidence is scoped to matching round trip and both settlement 
 
 Deno.test("Cycle 2 sizes a central-wallet NBD reward against the requested final USDC return", () => {
   assertStringIncludes(source, "targetFinalUsdcRaw=(startUsdcRaw*BigInt(10000+targetProfitBps)+9999n)/10000n");
+  assertStringIncludes(source, "maxFinalUsdcRaw=(startUsdcRaw*10500n)/10000n");
+  assertStringIncludes(source, "CENTRAL_WALLET_QUOTE_EXCEEDS_5_PERCENT_CEILING");
   assertStringIncludes(source, "rewardWallet?.verified===true");
   assertStringIncludes(source, "CENTRAL_WALLET_TOPUP_QUOTED_TO_TARGET");
   assertStringIncludes(source, 'funding_source:"central_wallet_verified_free_nbd_inventory"');
