@@ -250,6 +250,54 @@ jobs:
             };
           });
 
+          const solSignatures = await solRpc("getSignaturesForAddress", [WALLET_SOL, { limit: 5, commitment: "confirmed" }]);
+          const solReceiptRows = await Promise.all((solSignatures ?? []).map(async (signatureRow) => {
+            try {
+              const tx = await solRpc("getTransaction", [signatureRow.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" }]);
+              if (!tx?.meta) return { signature: signatureRow.signature, receipt_status: "UNAVAILABLE", cycle_leg_linkage: "NONE", pnl_eligible: false };
+              const ownerMintRaw = (balances, mint) => (balances ?? []).filter((item) => item.owner === WALLET_SOL && item.mint === mint)
+                .reduce((sum, item) => sum + BigInt(item.uiTokenAmount?.amount ?? "0"), 0n);
+              const deltaNbd = ownerMintRaw(tx.meta.postTokenBalances, NBD) - ownerMintRaw(tx.meta.preTokenBalances, NBD);
+              const deltaUsdc = ownerMintRaw(tx.meta.postTokenBalances, USDC) - ownerMintRaw(tx.meta.preTokenBalances, USDC);
+              const signed = (value, decimals) => (value < 0n ? "-" : "") + fmt(value < 0n ? -value : value, decimals);
+              return {
+                signature: signatureRow.signature,
+                block_time: tx.blockTime ?? signatureRow.blockTime ?? null,
+                transaction_status: tx.meta.err === null ? "SUCCESS" : "FAILED",
+                error: tx.meta.err ?? null,
+                fee_lamports: Number(tx.meta.fee ?? 0),
+                fee_sol: Number(tx.meta.fee ?? 0) / 1e9,
+                compute_units_consumed: tx.meta.computeUnitsConsumed ?? null,
+                token_deltas: { NBD: signed(deltaNbd, 6), USDC: signed(deltaUsdc, 6) },
+                cycle_leg_linkage: "NONE",
+                pnl_eligible: false,
+              };
+            } catch (error) {
+              return { signature: signatureRow.signature, receipt_error: String(error), cycle_leg_linkage: "NONE", pnl_eligible: false };
+            }
+          }));
+          const solReceiptTimes = solReceiptRows.map((item) => item.block_time).filter((value) => Number.isFinite(value));
+          let solHistoricalPrice = { http_status: null, samples: [] };
+          if (solReceiptTimes.length) {
+            const from = Math.min(...solReceiptTimes) - 3600, to = Math.max(...solReceiptTimes) + 3600;
+            const response = await getResponse("https://api.coingecko.com/api/v3/coins/solana/market_chart/range?vs_currency=usd&from=" + from + "&to=" + to);
+            solHistoricalPrice = { http_status: response.http_status, samples: response.data?.prices ?? [] };
+          }
+          const solReceiptFeeEvidence = solReceiptRows.map((item) => {
+            const nearest = item.block_time === null || item.block_time === undefined ? null : solHistoricalPrice.samples.reduce((best, sample) => {
+              const delta = Math.abs(Number(sample[0]) / 1000 - item.block_time);
+              return !best || delta < best.delta ? { time: Number(sample[0]) / 1000, price: Number(sample[1]), delta } : best;
+            }, null);
+            return {
+              ...item,
+              historical_sol_usd: nearest?.price ?? null,
+              historical_price_sample_time: nearest ? new Date(nearest.time * 1000).toISOString() : null,
+              historical_price_delta_seconds: nearest?.delta ?? null,
+              fee_usd_at_nearest_historical_sample: nearest && item.fee_sol !== undefined ? item.fee_sol * nearest.price : null,
+              historical_price_source: nearest ? "CoinGecko SOL/USD hourly sample" : "UNAVAILABLE",
+            };
+          });
+
           const v3PoolChecks = await Promise.all([
             ["USDG_WETH", USDG, WETH],
             ["WETH_NBB", WETH, NBB],
@@ -364,7 +412,7 @@ jobs:
               transactions_broadcast: false,
               approvals_requested: false,
               wallet_funds_changed: false,
-              note: "RPC eth_call/eth_estimateGas, Jupiter unsigned order requests and Solana simulateTransaction only.",
+              note: "Read-only RPC account/receipt/log reads, Jupiter unsigned order requests and Solana simulateTransaction only; no signatures or broadcasts.",
             },
             inventory: {
               solana_slot: nbdAccounts.context?.slot ?? null,
@@ -421,6 +469,7 @@ jobs:
               USDG_to_NBB_Uniswap_V3_pool_checks: v3PoolChecks,
               Relay_cross_chain_quote_smoke_tests: relaySmokeQuotes,
               Robinhood_recent_receipt_fee_evidence: { lookback_blocks: 10000000, log_errors: rhLogErrors, receipts: rhReceiptFeeEvidence },
+              Solana_recent_receipt_fee_evidence: solReceiptFeeEvidence,
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
               Pons_NBB_to_USDG: {
                 amount_nbb: fmt(nbbSellRaw, 18),
@@ -446,6 +495,7 @@ jobs:
                 ...(v3PoolChecks.some((item) => !item.exists) ? ["The configured 1% Pons V3 USDG→WETH→NBB route is missing at least one required pool."] : []),
                 ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
                 ...(rhReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Robinhood ETH gas valuation is unavailable for one or more receipt rows; retain native ETH fees only."] : []),
+                ...(solReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Solana SOL gas valuation is unavailable for one or more recent receipt rows; retain native SOL fees only."] : []),
                 "Two-sided cross-chain settlement and all-in realized fees are not proven by these market and wallet diagnostics.",
                 "Jupiter reports priceImpactPct=-1 and guaranteedPrice=false on this route; unsigned simulation is diagnostic, not an execution guarantee.",
               ],
