@@ -1,18 +1,19 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 const BASE=Deno.env.get("SUPABASE_URL")??"";
 const KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
-const ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type","access-control-allow-methods":"GET,OPTIONS"};
 const out=(x:unknown,s=200)=>new Response(JSON.stringify(x),{status:s,headers:H});
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="GET")return out({ok:false,error:"GET required",read_only:true},405);
  try{
-  if(!BASE||!KEY||!ADMIN)throw new Error("Server configuration unavailable.");
+  if(!BASE||!KEY)throw new Error("Server configuration unavailable.");
+  const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
   const u=new URL(req.url);
   const principal=Number(u.searchParams.get("principal_usdc")??"10");
   if(!Number.isFinite(principal)||principal<=0||principal>1000) return out({ok:false,error:"principal_usdc must be greater than 0 and at most 1000"},400);
-  const refresh=await fetch(BASE+"/functions/v1/central-wallet-balance-snapshot",{method:"POST",headers:{apikey:KEY,Authorization:"Bearer "+KEY,"x-admin-password":ADMIN,"content-type":"application/json"},body:"{}",signal:AbortSignal.timeout(60000)});
+  const refresh=await fetch(BASE+"/functions/v1/central-wallet-balance-snapshot",{method:"POST",headers:forwardedAdminHeaders(req),body:"{}",signal:AbortSignal.timeout(60000)});
   const refreshBody=await refresh.json().catch(()=>null);
   if(!refresh.ok||refreshBody?.ok!==true)throw new Error("Central wallet live balance refresh failed: "+JSON.stringify(refreshBody).slice(0,500));
   const headers={apikey:KEY,Authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};
