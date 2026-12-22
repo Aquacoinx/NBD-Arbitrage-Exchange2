@@ -111,7 +111,7 @@ jobs:
           const sumOwnerMint = (items, owner, mint) => (items ?? []).reduce((sum, item) =>
             item.owner === owner && item.mint === mint ? sum + BigInt(item.uiTokenAmount?.amount ?? "0") : sum, 0n);
 
-          const [nbdAccounts, usdcAccounts, solBalance, dexPairs, nbdPool, nbbPriceResponse, nbbPoolsResponse, usdgPriceResponse] =
+          const [nbdAccounts, usdcAccounts, solBalance, dexPairs, nbdPool, nbbPriceResponse, nbbPoolsResponse, usdgPriceResponse, geckoNbbPoolResponse] =
             await Promise.all([
               solRpc("getTokenAccountsByOwner", [WALLET_SOL, { mint: NBD }, { encoding: "jsonParsed", commitment: "confirmed" }]),
               solRpc("getTokenAccountsByOwner", [WALLET_SOL, { mint: USDC }, { encoding: "jsonParsed", commitment: "confirmed" }]),
@@ -121,6 +121,7 @@ jobs:
               getJson("https://api.crius.sh/v1/robinhood/token/" + NBB + "/price"),
               getJson("https://api.crius.sh/v1/robinhood/token/" + NBB + "/pools"),
               getJson("https://api.crius.sh/v1/robinhood/token/" + USDG + "/price"),
+              getJson("https://api.geckoterminal.com/api/v2/networks/robinhood/pools/" + CURVE + "?include=base_token,quote_token"),
             ]);
 
           const nbdRaw = sumTokenAccounts(nbdAccounts);
@@ -136,6 +137,7 @@ jobs:
           const usdg = usdgPriceResponse?.data ?? {};
           const nbbPoolRows = nbbPoolsResponse?.data ?? [];
           const nbbPool = nbbPoolRows.find((pool) => pool.pool?.toLowerCase() === CURVE.toLowerCase()) ?? null;
+          const geckoNbbAttrs = geckoNbbPoolResponse?.data?.attributes ?? {};
 
           const [nbbBalanceHex, usdgBalanceHex, nbbAllowanceHex, usdgAllowanceHex, ethBalanceHex, gasPriceHex,
                  ponsReserveHex, ponsFeeHex, creatorTaxHex] = await Promise.all([
@@ -168,7 +170,8 @@ jobs:
             getJson("https://api.dexscreener.com/token-pairs/v1/solana/" + WSOL),
           ]);
           const solUsd = Number(solPrice?.[WSOL]?.usdPrice ?? 0);
-          const solFeeUsd = solUsd > 0 ? 5570 / 1e9 * solUsd : null;
+          const fullSimulationFee = Number(sizeQuotes.find((item) => item.percent === 100)?.simulation_fee_lamports ?? 0);
+          const solFeeUsd = solUsd > 0 && fullSimulationFee > 0 ? fullSimulationFee / 1e9 * solUsd : null;
 
           const sizePercents = [1, 5, 10, 100];
           const sizeQuotes = await Promise.all(sizePercents.map(async (percent) => {
@@ -259,6 +262,12 @@ jobs:
                 DexScreener_exact_pairs: nbdPairsExact.length,
                 meets_1000_liquidity_100_volume_gate: nbdLiquidity >= 1000 && nbdVolume >= 100,
               },
+              NBB_GeckoTerminal: {
+                price_usd: Number(geckoNbbAttrs.base_token_price_usd ?? 0),
+                reserve_usd: Number(geckoNbbAttrs.reserve_in_usd ?? 0),
+                volume_24h_usd: Number(geckoNbbAttrs.volume_usd?.h24 ?? 0),
+                transactions_24h: geckoNbbAttrs.transactions?.h24 ?? null,
+              },
               NBB_Crius: {
                 price_usd: nbbSpot,
                 confidence: nbb.confidence ?? null,
@@ -303,7 +312,9 @@ jobs:
               blockers: [
                 ...(nbdVolume < 100 ? ["NBD pool has insufficient 24h volume for the configured gate."] : []),
                 ...(nbdPairsExact.length === 0 ? ["DexScreener returned no exact-address NBD pair."] : []),
-                ...(nbb.confidence !== "high" || nbbLiquidity < 1000 || nbbVolume < 100 ? ["NBB market reference is low-confidence or below liquidity/volume thresholds."] : []),
+                ...(nbb.confidence !== "high" || nbbLiquidity < 1000 || nbbVolume < 100 ? ["NBB Crius reference is low-confidence or below liquidity/volume thresholds."] : []),
+                ...(Number(geckoNbbAttrs.volume_usd?.h24 ?? 0) < 100 ? ["NBB GeckoTerminal pool has insufficient 24h volume."] : []),
+                ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
                 "Two-sided cross-chain settlement and all-in realized fees are not proven by these market and wallet diagnostics.",
                 "Jupiter reports priceImpactPct=-1 and guaranteedPrice=false on this route; unsigned simulation is diagnostic, not an execution guarantee.",
               ],
