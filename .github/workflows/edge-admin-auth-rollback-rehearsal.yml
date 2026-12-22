@@ -41,7 +41,7 @@ jobs:
           git show "$BASE_SHA:supabase/config.toml" | grep -A1 "^\[functions.${FUNCTION_SLUG}\]" | grep -q 'verify_jwt = true'
           echo "Rollback rehearsal passed: exact deployed source restored, manifest hash matches, and original verify_jwt=false restored."
       - name: Type-check restored original function
-        run: deno check "supabase/functions/${FUNCTION_SLUG}/index.ts"
+        run: deno check --node-modules-dir=auto "supabase/functions/${FUNCTION_SLUG}/index.ts"
       - name: Confirm rehearsal changed only the target function, config and rehearsal workflow
         shell: bash
         run: |
