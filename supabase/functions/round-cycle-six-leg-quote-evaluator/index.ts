@@ -73,7 +73,8 @@ Deno.serve(async(req:Request)=>{
   }else return reply({ok:false,error:"UNSUPPORTED_CREATOR_FEE_TOKEN_FOR_INDEPENDENT_USD_VALUATION",chain,token_address:token},409);
   const value=Number(valueUsd.toFixed(12));
   if(!Number.isFinite(value)||value<=0)return reply({ok:false,error:"INDEPENDENT_USD_VALUE_INVALID"},409);
-  const updated=await write("creator_fee_revenue_ledger?id=eq."+encodeURIComponent(id)+"&deposit_status=eq.verified&deposit_valuation_status=eq.pending&deposit_amount_verified_raw=eq."+encodeURIComponent(raw),{fee_value_usd:value,valuation_source:"independent_exact_amount_deposit_valuation",deposit_valuation_status:"verified",deposit_valuation_snapshot:snapshot,deposit_value_verified_at:observedAt});
+  const reserveShare=Number((value*0.7).toFixed(12)),workingShare=Number((value-reserveShare).toFixed(12));
+  const updated=await write("creator_fee_revenue_ledger?id=eq."+encodeURIComponent(id)+"&deposit_status=eq.verified&deposit_valuation_status=eq.pending&deposit_amount_verified_raw=eq."+encodeURIComponent(raw),{fee_value_usd:value,valuation_source:"independent_exact_amount_deposit_valuation",allocation_bps:7000,reserve_allocation_usd:reserveShare,platform_retained_usd:workingShare,deposit_valuation_status:"verified",deposit_valuation_snapshot:snapshot,deposit_value_verified_at:observedAt});
   if(!updated.ok||!Array.isArray(updated.data)||updated.data.length!==1)return reply({ok:false,error:"CREATOR_FEE_VALUATION_PERSIST_FAILED",detail:updated.data},502);
   const allocation=await allocate(id);
   return reply({ok:true,decision:allocation.ok?"CREATOR_FEE_DEPOSIT_VALUED_AND_TREASURY_ALLOCATED":"CREATOR_FEE_DEPOSIT_VALUED_TREASURY_ALLOCATION_PENDING",creator_fee_id:id,fee_value_usd:value,valuation_snapshot:snapshot,treasury_allocation:allocation.data,treasury_allocation_posted:allocation.ok,internal_accounting_only:true,wallet_transfer_enabled:false,signing_enabled:false,broadcasting_enabled:false,funds_moved:false});
