@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168",NBB="0xfc786a3d29753aea901020c628e57354a1361690",CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b",RPC="https://rpc.mainnet.chain.robinhood.com";
@@ -49,17 +50,15 @@ function relayFeeDiagnostics(legs:any[]){
 function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative=n<0n,abs=negative?-n:n,base=10n**BigInt(decimals),whole=abs/base,frac=(abs%base).toString().padStart(decimals,"0").replace(/0+$/,"");return (negative?"-":"")+whole.toString()+(frac?"."+frac:"");}
 
 function parseNbd6(v:string){if(!/^\d+(\.\d{1,6})?$/.test(v))return 0n;const [w,f=""]=v.split(".");return BigInt(w)*1000000n+BigInt((f+"000000").slice(0,6));}
-async function centralWalletTopup(baseNbdRaw:string,startUsdcRaw:string,key:string,targetProfitBps:number=200){
+async function centralWalletTopup(baseNbdRaw:string,startUsdcRaw:string,key:string,request:Request,targetProfitBps:number=200){
  return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"platform_subsidy_sizing_disabled",reason:"Platform inventory must not be added to manufacture a participant profit target. The six-leg route must stand on its own economics; any future support subsidy requires a separately approved budget and positive system net after all verified costs.",central_wallet_topup_nbd:"0",topup_sizing_performed:false,topup_is_platform_subsidy:false}};
  const url=Deno.env.get("SUPABASE_URL")??"",service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
  if(!url||!service)return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"capacity_check_unavailable",reason:"Supabase service credentials missing"}};
  try{
-  const admin=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
-  if(!admin)throw new Error("NBD_ADMIN_PASSWORD missing; cannot refresh sellability valuation inside preflight");
-  const balanceResponse=await fetch(url+"/functions/v1/central-wallet-nbd-balance-refresh",{method:"POST",headers:{"content-type":"application/json","x-admin-password":admin},body:"{}",signal:AbortSignal.timeout(25000)});
+const balanceResponse=await fetch(url+"/functions/v1/central-wallet-nbd-balance-refresh",{method:"POST",headers:forwardedAdminHeaders(request),body:"{}",signal:AbortSignal.timeout(25000)});
   const balanceBody:any=await balanceResponse.json().catch(()=>null);
   if(!balanceResponse.ok||balanceBody?.ok!==true)throw new Error("Fresh central-wallet balance refresh failed: "+JSON.stringify(balanceBody).slice(0,500));
-  const valuationResponse=await fetch(url+"/functions/v1/central-wallet-sell-valuation",{method:"POST",headers:{"content-type":"application/json","x-admin-password":admin},body:"{}",signal:AbortSignal.timeout(45000)});
+  const valuationResponse=await fetch(url+"/functions/v1/central-wallet-sell-valuation",{method:"POST",headers:forwardedAdminHeaders(request),body:"{}",signal:AbortSignal.timeout(45000)});
   const valuationBody:any=await valuationResponse.json().catch(()=>null);
   const freshNbd=Array.isArray(valuationBody?.results)?valuationBody.results.find((x:any)=>x.chain==="solana"&&String(x.token??"").toUpperCase()==="NBD"):null;
   if(!valuationResponse.ok||valuationBody?.ok!==true||freshNbd?.status!=="verified"||!freshNbd?.expires_at||Date.parse(freshNbd.expires_at)<=Date.now()+5000)throw new Error("Fresh NBD sellability valuation unavailable: "+JSON.stringify(freshNbd??valuationBody).slice(0,700));
@@ -184,7 +183,7 @@ async function ponsV3RouteQuote(direction:"NBB_TO_USDG"|"USDG_TO_NBB",inputRaw:s
  return q;
 }
 
-Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("ok",{headers:H});if(req.method!=="GET")return response({ok:false,error:"GET only",read_only:true},405);const u=new URL(req.url),usd=Number(u.searchParams.get("amount_usdc")??"0.30"),targetProfitBps=Number(u.searchParams.get("target_profit_bps")??"200"),ponsSlippageBps=Number(u.searchParams.get("pons_slippage_bps")??"100");if(!Number.isFinite(usd)||usd<=0||usd>1000)return response({ok:false,error:"amount_usdc must be >0 and <=1000"},400);if(!Number.isInteger(targetProfitBps)||targetProfitBps<200||targetProfitBps>500)return response({ok:false,error:"target_profit_bps must be an integer from 200 to 500"},400);if(!Number.isInteger(ponsSlippageBps)||ponsSlippageBps<25||ponsSlippageBps>500)return response({ok:false,error:"pons_slippage_bps must be an integer from 25 to 500"},400);let stage="starting";const legs:any[]=[];let allowanceReadiness:any=null;let marketReferenceSnapshot:any={ok:false,status:"not_loaded",read_only:true};try{
+Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("ok",{headers:H});if(req.method!=="GET")return response({ok:false,error:"GET only",read_only:true},405);const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;const u=new URL(req.url),usd=Number(u.searchParams.get("amount_usdc")??"0.30"),targetProfitBps=Number(u.searchParams.get("target_profit_bps")??"200"),ponsSlippageBps=Number(u.searchParams.get("pons_slippage_bps")??"100");if(!Number.isFinite(usd)||usd<=0||usd>1000)return response({ok:false,error:"amount_usdc must be >0 and <=1000"},400);if(!Number.isInteger(targetProfitBps)||targetProfitBps<200||targetProfitBps>500)return response({ok:false,error:"target_profit_bps must be an integer from 200 to 500"},400);if(!Number.isInteger(ponsSlippageBps)||ponsSlippageBps<25||ponsSlippageBps>500)return response({ok:false,error:"pons_slippage_bps must be an integer from 25 to 500"},400);let stage="starting";const legs:any[]=[];let allowanceReadiness:any=null;let marketReferenceSnapshot:any={ok:false,status:"not_loaded",read_only:true};try{
  stage="market_reference_refresh";const marketReferenceRefresh=await refreshMarketReferenceCollector();stage="market_reference_snapshot";marketReferenceSnapshot=await loadMarketReferenceSnapshot();marketReferenceSnapshot.collector_refresh=marketReferenceRefresh;
  const marketSymbols=["NBD","NBB","USDG"];
  const marketBlockers:string[]=[];
