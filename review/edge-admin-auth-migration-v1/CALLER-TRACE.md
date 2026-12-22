@@ -69,3 +69,7 @@ No production deployment, merge, secret change, or trading activation occurred.
 ## Rollback rehearsal
 
 An isolated, non-production rollback rehearsal passed on branch `review/edge-admin-auth-rollback-rehearsal-v1`: [run 51006033900](https://github.com/Aquacoinx/NBD-Arbitrage-Exchange2/actions/runs/51006033900). It restored `central-wallet-capital-refresh` from the preserved deployed original, matched the manifest SHA-256, restored its original `verify_jwt=false` setting, type-checked the original source using an isolated Deno config, and confirmed only the rehearsal function/config/workflow files changed. No deployment or production config push was run. The main migration branch remains unchanged.
+
+## Two-admin recovery activation status
+
+Read-only database check: the recovery-admin registry contains exactly two rows and both match the shared JWT allowlist, but active_admin_count=0, confirmation_rows=0, and distinct_confirmers=0. `confirm_recovery_admin_activation()` requires both registered users to confirm from separate authenticated sessions before activating the pair. This gate is intentionally not bypassed; neither session was impersonated and no confirmation row was written.
