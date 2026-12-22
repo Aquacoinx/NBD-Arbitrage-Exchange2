@@ -77,13 +77,14 @@ Deno.serve(async(req:Request)=>{
   if(!result.http_ok||!result.quote_found)return reply({ok:false,engine:"nbd-nbb-two-cycle-engine",...result,read_only:true,quote_only:true,funds_moved:false},502);
   if(roundTripId){
    if(!uuid(roundTripId))return reply({ok:false,error:"INVALID_ROUND_TRIP_ID"},400);
-   const query=await db("nbd_nbb_round_trips?id=eq."+roundTripId+"&select=id,queue_id,participant_user_id,status,initial_nbd_amount,forward_nbb_amount,return_quote_expires_at&limit=1");
+   const query=await db("nbd_nbb_round_trips?id=eq."+roundTripId+"&select=id,queue_id,participant_user_id,status,initial_nbd_amount,forward_nbb_amount,return_quote_expires_at,return_quote_at&limit=1");
    const trip=Array.isArray(query.data)?query.data[0]:null;
    if(!query.ok||!trip)return reply({ok:false,error:"ROUND_TRIP_LOOKUP_FAILED",status:query.status},404);
    if(uid!=="internal_scheduler"&&trip.participant_user_id!==uid)return reply({ok:false,error:"ROUND_TRIP_NOT_OWNED_BY_USER"},403);
    if(isForward&&(trip.status!=="planned"||raw(String(trip.initial_nbd_amount),6)!==raw(amount,6)))return reply({ok:false,error:"FORWARD_QUOTE_MUST_MATCH_PLANNED_INITIAL_NBD_AMOUNT"},409);
    const expiry=trip.return_quote_expires_at?Date.parse(String(trip.return_quote_expires_at)):NaN;
-   const returnQuoteExpired=trip.status==="return_quoted"&&(!Number.isFinite(expiry)||expiry<=Date.now());
+   const quoteAt=trip.return_quote_at?Date.parse(String(trip.return_quote_at)):NaN;
+   const returnQuoteExpired=trip.status==="return_quoted"&&(Number.isFinite(expiry)?expiry<=Date.now():(!Number.isFinite(quoteAt)||Date.now()-quoteAt>60000));
    if(!isForward&&(!["waiting_for_return","return_quoted"].includes(trip.status)||raw(String(trip.forward_nbb_amount),18)!==raw(amount,18)||(trip.status==="return_quoted"&&!returnQuoteExpired)))return reply({ok:false,error:"RETURN_QUOTE_MUST_MATCH_SETTLED_FORWARD_NBB_AMOUNT_AND_BE_DUE"},409);
    const patch=isForward?{status:"forward_quoted",forward_quoted_nbb_amount:result.output.amount,forward_quote_provider:"Relay",forward_quote_reference:result.request_id,forward_quote_snapshot:result,forward_quote_at:new Date().toISOString(),forward_quote_expires_at:result.quote_expires_at}:{status:"return_quoted",return_quoted_nbd_amount:result.output.amount,return_quote_provider:"Relay",return_quote_reference:result.request_id,return_quote_snapshot:result,return_quote_at:new Date().toISOString(),return_quote_expires_at:result.quote_expires_at};
    const saved=await db("nbd_nbb_round_trips?id=eq."+roundTripId+"&status=eq."+trip.status,"PATCH",patch);
