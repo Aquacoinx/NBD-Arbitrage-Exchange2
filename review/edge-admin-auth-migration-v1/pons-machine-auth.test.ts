@@ -33,3 +33,12 @@ Deno.test("machine evidence worker accepts only the exact configured service rol
 Deno.test("machine evidence worker fails closed when service credentials are unavailable", () => {
   if (isServiceRoleRequest(req(SERVICE_KEY), "")) throw new Error("Accepted without configured secret");
 });
+
+Deno.test("Pons V2 pipeline enforces the machine-auth helper and gateway JWT", () => {
+  const source = Deno.readTextFileSync(new URL("../../supabase/functions/pons-v2-fee-verification-pipeline/index.ts", import.meta.url));
+  const config = Deno.readTextFileSync(new URL("../../supabase/config.toml", import.meta.url));
+  if (!source.includes("serviceRoleFailure(req)")) throw new Error("Pons V2 pipeline is missing the strict service-role gate");
+  if (source.includes('startsWith("Bearer ")')) throw new Error("Pons V2 pipeline still accepts bearer presence only");
+  const section = config.split("[functions.pons-v2-fee-verification-pipeline]")[1]?.split("\n\n")[0] ?? "";
+  if (!section.includes("verify_jwt = true")) throw new Error("Pons V2 gateway JWT verification must remain enabled");
+});
