@@ -46,3 +46,8 @@ No active cron job directly targets any of the 28 affected functions. The schedu
 ## Completeness boundary
 
 The scan detects literal function-slug references in deployed Edge Function source and direct HTTP cron targets. It cannot prove the absence of dynamically assembled URLs, calls from Vercel or other external systems, or indirect dispatch hidden behind SQL functions. These require separate caller evidence before deployment approval.
+
+
+## CI execution note
+
+The first helper-contract workflow run failed at dependency resolution because Deno 2 did not auto-install the `npm:@supabase/supabase-js@2` dependency. The workflow now passes `--node-modules-dir=auto` to Deno check and test commands. The follow-up workflow run is still pending/unobserved; no test pass is claimed.
