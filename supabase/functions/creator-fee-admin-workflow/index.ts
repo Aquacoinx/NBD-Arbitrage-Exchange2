@@ -1,12 +1,13 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-const URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")!;
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password,authorization,apikey","access-control-allow-methods":"POST,OPTIONS"};
+const URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS") return new Response("ok",{headers:H});
  if(req.method!=="POST") return reply({ok:false,error:"POST required"},405);
- if(!ADMIN || req.headers.get("x-admin-password")!==ADMIN) return reply({ok:false,error:"Admin authentication failed or NBD_ADMIN_PASSWORD is not configured"},401);
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  if(!URL||!KEY) return reply({ok:false,error:"Supabase service configuration missing"},500);
  try{
   const b=await req.json();
@@ -34,7 +35,7 @@ Deno.serve(async(req:Request)=>{
   if(b.action==="verify_deposit"){
    const id=String(b.ledger_id??"").trim(),tx=String(b.deposit_tx_hash??"").trim();
    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)||!tx||tx.length>128) return reply({ok:false,error:"Valid ledger_id and deposit_tx_hash required"},400);
-   const response=await fetch(URL+"/functions/v1/creator-fee-central-wallet-deposit-verifier",{method:"POST",headers:{"content-type":"application/json","x-admin-password":ADMIN},body:JSON.stringify({ledger_id:id,deposit_tx_hash:tx})});
+   const response=await fetch(URL+"/functions/v1/creator-fee-central-wallet-deposit-verifier",{method:"POST",headers:forwardedAdminHeaders(req),body:JSON.stringify({ledger_id:id,deposit_tx_hash:tx})});
    const result=await response.json();
    return reply(result,response.status);
   }
