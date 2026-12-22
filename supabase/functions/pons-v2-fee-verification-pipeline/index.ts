@@ -1137,7 +1137,7 @@ Deno.serve(async (req: Request) => {
       const bsHeaders:Record<string,string> = {accept:"application/json"};
       const bsBase = blockscoutKey ? "https://api.blockscout.com/4663/api/v2" : "https://robinhoodchain.blockscout.com/api/v2";
       if (blockscoutKey) bsHeaders["authorization"] = "Bearer " + blockscoutKey;
-      const result = await feeEscrowWithdrawalReconciliation(requestedTradeHash,bsBase,bsHeaders);
+      const result: any = await feeEscrowWithdrawalReconciliation(requestedTradeHash,bsBase,bsHeaders);
       if (u.searchParams.get("compact") === "1") {
         const pools = Array.isArray(result.beneficiary_token_reconciliations)
           ? result.beneficiary_token_reconciliations : [];
@@ -1486,7 +1486,7 @@ Deno.serve(async (req: Request) => {
           ?"PRIOR_SAME_BLOCK_SETTER_CALL_MATCHES_CANDIDATE"
           :sameBlockPriorCalls.length?"PRIOR_SAME_BLOCK_INTERACTIONS_FOUND_ASSIGNMENT_NOT_PROVEN"
           :"NO_PRIOR_SAME_BLOCK_ASSIGNMENT_CALL_IDENTIFIED",
-      transaction_block:txBlockTag,target_transaction_index:targetTxIndex.toString(),
+      transaction_block:txBlockTag,
       traced_block_transaction_count:sameBlockRows.length,
       block_transaction_count:blockTransactions.length,
       target_transaction_index:targetTxIndex.toString(),
