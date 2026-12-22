@@ -51,6 +51,7 @@ Deno.serve(async(req:Request)=>{
    const refreshSucceeded=walletRefresh?.payout_readiness?.payout_status==="wallet_funds_verified";
    return out({ok:true,...base,decision:paid?"PARTICIPANT_PAYOUT_VERIFIED":!target?"BLOCKED_RETURN_OUTSIDE_2_TO_5_PERCENT_TARGET":wallet?"PAYOUT_READY_REQUIRES_APPROVED_TRANSFER":refreshSucceeded?"CENTRAL_WALLET_PAYOUT_FUNDS_VERIFIED_REQUIRES_TRANSFER_APPROVAL":"REALIZED_RETURN_VERIFIED_CENTRAL_WALLET_CHECK_REQUIRED",reason:paid?"PAYOUT_TRANSACTION_INDEPENDENTLY_VERIFIED":!target?"VERIFIED_RETURN_OUTSIDE_CONFIGURED_TARGET":"NO_TRANSFER_EXECUTED",target_check:{required_net_profit_bps:required,observed_net_return_bps:bps,observed_net_return_percent:bps/100,within_2_to_5_percent_band:band,target_met:target},payout:{asset:trip.participant_payout_asset,amount_nbd:trip.participant_payout_nbd_amount,destination:trip.participant_payout_destination,status:trip.payout_status,central_wallet_available_nbd:trip.central_wallet_available_nbd,central_wallet_verified_at:trip.central_wallet_verified_at,payout_tx_hash:trip.payout_tx_hash,payout_verified_at:trip.payout_verified_at,treasury_reconciliation_status:trip.treasury_reconciliation_status},wallet_refresh:walletRefresh,round_trip:trip});
   }
+  if(trip.status==="blocked")return out({ok:true,...base,decision:"BLOCKED",reason:"ROUND_TRIP_REVIEW_REJECTED_OR_VERIFIED_RETURN_OUTSIDE_CONFIGURED_TARGET",round_trip:trip});
   if(trip.status==="return_settled"){
    let finalValuation:any=null;
    if(!trip.final_valuation_snapshot?.exact_amount_valuation){
