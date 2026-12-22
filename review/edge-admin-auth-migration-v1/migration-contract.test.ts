@@ -184,6 +184,8 @@ Deno.test("quoted round-trip writer enforces six-leg continuity without claiming
   assert(migration.includes("jsonb_array_length(p_legs) <> 6"), "exact six-leg payload check missing");
   assert(migration.includes("x.observed_at < now() - interval '60 seconds'"), "stale quote rejection missing");
   assert(migration.includes("cycle_1_usdg_output_must_equal_cycle_2_usdg_input"), "USDG cross-cycle equality check missing");
+  assert(migration.includes("quote_provider_does_not_match_six_leg_route"), "provider-to-leg route validation missing");
+  assert(migration.includes("internal_central_wallet"), "internal central-wallet quote option missing for cross-chain conversion legs");
   assert(migration.includes("v_c1_l1.output_amount <> v_c1_l2.input_amount"), "Cycle 1 amount continuity check missing");
   assert(migration.includes("v_c2_l2.output_amount <> v_c2_l3.input_amount"), "Cycle 2 amount continuity check missing");
   assert(migration.includes("x.price_impact_bps,0,0,0,x.quote_provider"), "unverified fee fields must not be recorded as verified costs");
