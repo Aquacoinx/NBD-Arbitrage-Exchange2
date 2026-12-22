@@ -60,7 +60,7 @@ async function pool(a:Address,b:Address) {
   const address=("0x"+raw.slice(-40)) as Address;
   const exists=address.toLowerCase()!=="0x0000000000000000000000000000000000000000";
   const bytecode=exists?String(await rpc("eth_getCode",[address,"latest"])):"0x";
-  if(!exists||bytecode==="0x") return {token_a:a,token_b:b,fee_bps:FEE,pool:address,exists,has_code:bytecode!=="0x",identity_verified:false,identity_error:"Pool missing or has no runtime bytecode."};
+  if(!exists||bytecode==="0x") return {token_a:a,token_b:b,fee_tier_units:FEE,pool:address,exists,has_code:bytecode!=="0x",identity_verified:false,identity_error:"Pool missing or has no runtime bytecode."};
   const [t0raw,t1raw,feeRaw]=await Promise.all([
     call(address,encodeFunctionData({abi:poolAbi,functionName:"token0"})),
     call(address,encodeFunctionData({abi:poolAbi,functionName:"token1"})),
@@ -72,7 +72,7 @@ async function pool(a:Address,b:Address) {
   const expected=[a,b].sort((x,y)=>x.toLowerCase().localeCompare(y.toLowerCase()));
   const actual=[token0,token1];
   const identity=same(actual[0],expected[0])&&same(actual[1],expected[1])&&fee===FEE;
-  return {token_a:a,token_b:b,fee_bps:FEE,pool:address,exists,has_code:true,token0,token1,observed_fee_bps:fee,identity_verified:identity,identity_error:identity?null:"Pool token order or fee tier does not match the requested market."};
+  return {token_a:a,token_b:b,fee_bps:FEE,pool:address,exists,has_code:true,token0,token1,observed_fee_tier_units:fee,identity_verified:identity,identity_error:identity?null:"Pool token order or fee tier does not match the requested market."};
 }
 async function quote(input:Address,output:Address,amount:string) {
   const data=encodeFunctionData({abi:quoterAbi,functionName:"quoteExactInputSingle",args:[{
@@ -135,7 +135,7 @@ Deno.serve(async(req:Request)=>{
     return reply({
       ok:true,validator:"pons-v3-usdg-nbb-route-quote",version:2,read_only:true,
       chain_id:chainId,observed_block:String(BigInt(block)),factory:FACTORY,factory_runtime_code_verified:true,
-      quoter:QUOTER,quoter_runtime_code_verified:true,fee_tier:FEE,fee_tier_percent:"1.00",
+      quoter:QUOTER,quoter_runtime_code_verified:true,fee_tier_units:FEE,fee_tier_percent:"1.00",
       tokens:{WETH,USDG,NBB},decimals:{WETH:decWeth,USDG:decUsdg,NBB:decNbb},
       pools:{USDG_WETH:usdWeth,WETH_NBB:wethNbb},pool_identity_verified:poolsValid,
       quotes:{nbb_to_usdg:nbbToUsdg,usdg_to_nbb:usdgToNbb},route_quotes_passed:routesPass,
