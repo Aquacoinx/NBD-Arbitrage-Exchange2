@@ -305,8 +305,8 @@ jobs:
                 confidence: usdg.confidence ?? null,
                 liquidity_usd: Number(usdg.liquidity_usd ?? 0),
                 source_pool: usdg.source_pool ?? null,
-                block: usdgPrice?.meta?.block ?? null,
-                lag_ms: usdgPrice?.meta?.lag_ms ?? null,
+                block: usdgPriceResponse?.meta?.block ?? null,
+                lag_ms: usdgPriceResponse?.meta?.lag_ms ?? null,
               },
               SOL: {
                 jupiter_price_usd: solUsd,
