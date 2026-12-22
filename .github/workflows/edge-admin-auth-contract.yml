@@ -47,4 +47,4 @@ jobs:
           deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/migration-contract.test.ts
       - name: Run authorization and migration contract tests
         run: |
-          deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
+          deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions,supabase/config.toml review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
