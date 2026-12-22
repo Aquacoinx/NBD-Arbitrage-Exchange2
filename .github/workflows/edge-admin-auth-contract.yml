@@ -70,6 +70,9 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Refresh independent market, wallet, quote and simulation evidence
+        env:
+          SUPABASE_URL: https://crcjqloicrucpygrzszb.supabase.co
+          SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNyY2pxbG9pY3J1Y3B5Z3J6c3piIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNjc1OTIsImV4cCI6MjExMTc0MzU5Mn0.uW0lA82byM4rx0hyqwEgioC0vICpt1rj8OlhHplj-gQ"
         run: |
           node --input-type=module <<'NODE'
           const SOL_RPC = "https://api.mainnet-beta.solana.com";
@@ -82,7 +85,7 @@ jobs:
           const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
           const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
           const WETH = "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73";
-          const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
+          const CONFIGURED_CURVE_CANDIDATE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
           const V3_FACTORY = "0x1f7d7550b1b028f7571e69a784071f0205fd2efa";
           const NBD_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
           const NBB_AMOUNT = 100000n * 10n ** 18n;
@@ -99,6 +102,30 @@ jobs:
             const data = await response.json().catch(() => null);
             return { http_status: response.status, data };
           }
+          const SUPABASE_URL = process.env.SUPABASE_URL ?? "";
+          const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? "";
+          let ponsCurveResolution = { http_status: null, data: null, error: "SUPABASE_ANON_KEY_UNAVAILABLE" };
+          if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+            try {
+              const resolverUrl = new URL(SUPABASE_URL + "/functions/v1/pons-v2-token-curve-resolver");
+              resolverUrl.searchParams.set("token_address", NBB);
+              const response = await fetch(resolverUrl, {
+                headers: { apikey: SUPABASE_ANON_KEY, authorization: "Bearer " + SUPABASE_ANON_KEY, accept: "application/json" },
+                signal: AbortSignal.timeout(timeout),
+              });
+              const data = await response.json().catch(() => null);
+              ponsCurveResolution = { http_status: response.status, data };
+            } catch (error) {
+              ponsCurveResolution = { http_status: null, data: null, error: String(error) };
+            }
+          }
+          const resolvedNbbCurve = ponsCurveResolution.data?.resolution_status === "RESOLVED_FROM_VERIFIED_ABI_AND_RECEIPT"
+            && String(ponsCurveResolution.data?.token_address ?? "").toLowerCase() === NBB.toLowerCase()
+            && /^0x[0-9a-fA-F]{40}$/.test(String(ponsCurveResolution.data?.curve_address ?? ""))
+            ? String(ponsCurveResolution.data.curve_address)
+            : null;
+          const ponsCurveAddressVerifiedForNbb = !!resolvedNbbCurve;
+          const CURVE = resolvedNbbCurve ?? CONFIGURED_CURVE_CANDIDATE;
           async function postJson(url, body) {
             for (let attempt = 0; attempt < 4; attempt++) {
               const response = await fetch(url, {
@@ -573,7 +600,12 @@ jobs:
               Solana_recent_receipt_fee_evidence: solReceiptFeeEvidence,
               Jupiter_USDC_to_NBD_entry_quote: usdcToNbdEntryQuote,
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
+              Pons_V2_NBB_curve_resolution: ponsCurveResolution,
               Pons_NBB_to_USDG: {
+                configured_curve_candidate: CONFIGURED_CURVE_CANDIDATE,
+                curve_address_used: CURVE,
+                curve_address_verified_for_nbb: ponsCurveAddressVerifiedForNbb,
+                quote_eligible: ponsCurveAddressVerifiedForNbb,
                 amount_nbb: fmt(nbbSellRaw, 18),
                 full_wallet_balance_nbb: fmt(nbbRaw, 18),
                 current_allowance_nbb: fmt(nbbAllowanceRaw, 18),
@@ -602,6 +634,7 @@ jobs:
                 ...(!v3RoutePoolAvailable ? ["No USDG/WETH plus WETH/NBB Pons V3 pool combination was found across 0.01%, 0.05%, 0.30% and 1.00% fee tiers."] : []),
                 ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
                 ...(!usdcToNbdEntryQuote.ok ? ["Jupiter USDC→NBD entry quote/simulation failed for the available test amount."] : []),
+                ...(!ponsCurveAddressVerifiedForNbb ? ["Pons V2 NBB token-specific bonding curve was not resolved from its verified factory launch receipt; the configured curve address remains an unverified diagnostic candidate."] : []),
                 ...(nbbAllowanceRaw < nbbRaw ? ["Pons NBB→USDG quote covers only the current allowance, not the full NBB wallet inventory; no approval was changed."] : []),
                 ...(rhReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Robinhood ETH gas valuation is unavailable for one or more receipt rows; retain native ETH fees only."] : []),
                 ...(solReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Solana SOL gas valuation is unavailable for one or more recent receipt rows; retain native SOL fees only."] : []),
