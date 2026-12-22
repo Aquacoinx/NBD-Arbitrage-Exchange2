@@ -152,6 +152,8 @@ Deno.test("Pons V3 route quote uses the deployed Quoter's actual factory and rem
   assert(!ponsV3.includes("0x1f7d7551B0B028f7571E69A784071F0205FD2EfA"), "incorrect Pons V3 factory address remains");
   assert(ponsV3.includes("quoteExactInputSingle"), "Pons V3 quote method is missing");
   assert(ponsV3.includes("fee_tier_units:FEE") && !ponsV3.includes("fee_bps:FEE"), "V3 fee tier units must not be mislabeled as basis points");
+  const preflight = source("round-cycle-live-six-leg-preflight");
+  assert(preflight.includes("pool_fee_tier_units:body.fee_tier_units"), "six-leg preflight must consume corrected V3 fee tier units");
   assert(ponsV3.includes('req.method!=="GET"'), "Pons V3 diagnostic must remain GET-only");
   assert(!ponsV3.includes("eth_sendRawTransaction"), "Pons V3 diagnostic must not broadcast EVM transactions");
 });
