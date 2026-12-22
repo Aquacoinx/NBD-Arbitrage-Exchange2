@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 
 /**
- * This endpoint is a machine-to-machine evidence worker. Its only current
+ * This endpoint is a machine-to-machine evidence worker. Its known intended
  * caller is the realized-P&L audit, which forwards SUPABASE_SERVICE_ROLE_KEY.
  * Human administrator JWTs and arbitrary authenticated-user JWTs are not
  * accepted here. Keep the gateway verify_jwt setting enabled as a second gate.
