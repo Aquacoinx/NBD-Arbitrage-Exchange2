@@ -21,7 +21,7 @@ Jupiter USDC ↔ NBD and Pons NBB ↔ USDG remain independent trading routes. Th
 - `return-cycle-participant-profit-gate`: replaces the old six-leg participant gate. It waits for the first settlement, obtains/persists a return quote, then waits for actual return settlement and valuation/cost evidence.
 - `central-wallet-nbd-valuation-pipeline`: captures exact-amount candidate NBD→USDC valuations using Jupiter exact-in and Meteora DBC SDK quotes, cross-checked against the qualifying NBD/USDC market reference. Candidate values are stored separately from verified values.
 - `transaction-settlement-evidence-reader`: adds historical SOL/ETH gas-cost evidence for the four source/destination transactions. It counts gas only when the central wallet paid it. Relay fees are not deducted again; cost completion remains blocked unless Relay metadata explicitly proves fee inclusion.
-- `round-cycle-realized-pnl-audit`: audits the two-cycle realized P&L and the separate creator-fee/payout ledgers.
+- `round-cycle-realized-pnl-audit`: audits the two-cycle realized P&L and separate creator-fee/payout ledgers. Its POST review action requires two distinct active Supabase Auth users registered as `project_admin` and `independent_reviewer`; both must approve the same evidence digest before net P&L is marked verified.
 - `central-wallet-balance-snapshot`: can refresh inventory and, when passed a round-trip ID, check live central-wallet NBD after existing reservations against the participant's registered Solana destination. This is readiness only, not a transfer.
 
 ## Accounting tables
@@ -41,7 +41,7 @@ No function signs or broadcasts a transaction. Swaps, transfers, approvals, and 
 - Verified all-in costs remain blocked until both chains' historical gas costs and Relay fee inclusion semantics are evidenced.
 - Net P&L cannot be marked verified until both valuations, settlement linkage, and all costs are verified.
 - Payout remains disabled until that verified net return is inside 2–5%, a fresh central-wallet NBD balance is sufficient after reservations, and the payout is separately approved and reconciled.
-- No admin reviewer identities were guessed or registered.
+- The new two-person reviewer registry is empty. No admin identities were guessed or activated; the two correct Supabase Auth users must be explicitly registered before P&L can be finalized.
 
 ## Deployment and cleanup
 
