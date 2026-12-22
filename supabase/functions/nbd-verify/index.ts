@@ -10,7 +10,7 @@ const cors = {
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: cors });
 
-const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkGZwyTDt1v";
 const NBD = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
 const RPC = "https://api.mainnet-beta.solana.com";
 
