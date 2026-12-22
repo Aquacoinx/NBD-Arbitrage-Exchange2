@@ -21,7 +21,7 @@ Deno.serve(async(req:Request)=>{
    db("trade_queue?id=eq."+encodeURIComponent(queueId)+"&select=id,user_id,cycle_direction,original_usdc,refund_due_usdc,return_wait_window_number&limit=1"),
    db("rpc/return_cycle_wait_terms","POST",{p_queue_id:queueId}),
    db("rpc/get_return_cycle_eta","POST",{p_queue_id:queueId}),
-   db("nbd_nbb_round_trips?queue_id=eq."+encodeURIComponent(queueId)+"&select=id,round_trip_key,status,initial_nbd_amount,initial_value_usdc,initial_valuation_verified,forward_nbb_amount,forward_settled_at,return_nbd_amount,return_settled_at,return_quote_snapshot,return_quote_expires_at,return_quote_reference,return_quoted_nbd_amount,final_nbd_value_usdc,final_valuation_verified,settlement_evidence_verified,verified_costs_complete,net_pnl_usdc,net_return_bps,net_pnl_verified,target_return_bps,participant_payout_usdc,participant_payout_asset,participant_payout_nbd_amount,participant_payout_destination,payout_status,central_wallet_available_usdc,central_wallet_available_nbd,central_wallet_verified_at,payout_tx_hash,payout_verified_at,treasury_reconciliation_status&limit=1")
+   db("nbd_nbb_round_trips?queue_id=eq."+encodeURIComponent(queueId)+"&select=id,round_trip_key,status,initial_nbd_amount,initial_value_usdc,initial_valuation_verified,forward_nbb_amount,forward_settled_at,return_nbd_amount,return_settled_at,final_nbd_value_usdc,final_valuation_snapshot,final_valuation_verified,return_quote_snapshot,return_quote_expires_at,return_quote_reference,return_quoted_nbd_amount,final_nbd_value_usdc,final_valuation_verified,settlement_evidence_verified,verified_costs_complete,net_pnl_usdc,net_return_bps,net_pnl_verified,target_return_bps,participant_payout_usdc,participant_payout_asset,participant_payout_nbd_amount,participant_payout_destination,payout_status,central_wallet_available_usdc,central_wallet_available_nbd,central_wallet_verified_at,payout_tx_hash,payout_verified_at,treasury_reconciliation_status&limit=1")
   ]);
   const q=Array.isArray(qR.data)?qR.data[0]:null;
   if(!qR.ok)return out({ok:false,error:"QUEUE_LOOKUP_FAILED",read_only:true},502);
@@ -39,6 +39,21 @@ Deno.serve(async(req:Request)=>{
    const paid=trip.payout_status==="paid"&&!!trip.payout_tx_hash&&!!trip.payout_verified_at;
    return out({ok:true,...base,decision:paid?"PARTICIPANT_PAYOUT_VERIFIED":!target?"BLOCKED_RETURN_OUTSIDE_2_TO_5_PERCENT_TARGET":wallet?"PAYOUT_READY_REQUIRES_APPROVED_TRANSFER":"REALIZED_RETURN_VERIFIED_CENTRAL_WALLET_CHECK_REQUIRED",reason:paid?"PAYOUT_TRANSACTION_INDEPENDENTLY_VERIFIED":!target?"VERIFIED_RETURN_OUTSIDE_CONFIGURED_TARGET":"NO_TRANSFER_EXECUTED",target_check:{required_net_profit_bps:required,observed_net_return_bps:bps,observed_net_return_percent:bps/100,within_2_to_5_percent_band:band,target_met:target},payout:{asset:trip.participant_payout_asset,amount_nbd:trip.participant_payout_nbd_amount,destination:trip.participant_payout_destination,status:trip.payout_status,central_wallet_available_nbd:trip.central_wallet_available_nbd,central_wallet_verified_at:trip.central_wallet_verified_at,payout_tx_hash:trip.payout_tx_hash,payout_verified_at:trip.payout_verified_at,treasury_reconciliation_status:trip.treasury_reconciliation_status},round_trip:trip});
   }
+  if(trip.status==="return_settled"){
+   let finalValuation:any=null;
+   if(!trip.final_valuation_snapshot?.exact_amount_valuation){
+    const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
+    if(adminPassword){
+     try{
+      const vr=await fetch(URL+"/functions/v1/central-wallet-nbd-valuation-pipeline",{method:"POST",headers:{"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id,stage:"final"}),signal:AbortSignal.timeout(95000)});
+      finalValuation=await vr.json().catch(()=>({ok:false,error:"VALUATION_RESPONSE_NOT_JSON"}));
+      finalValuation.http_status=vr.status;
+     }catch(e){finalValuation={ok:false,error:e instanceof Error?e.message:String(e)};}
+    }
+   }
+   return out({ok:true,...base,decision:"WAIT",reason:"ROUND_TRIP_SETTLED_USDC_VALUATION_CANDIDATE_CAPTURED_BUT_INDEPENDENT_ATTESTATION_AND_VERIFIED_COSTS_ARE_STILL_REQUIRED",final_valuation_candidate:finalValuation,round_trip:trip});
+  }
+  if(trip.status==="valued"&&!pnlVerified)return out({ok:true,...base,decision:"WAIT",reason:"VALUED_ROUND_TRIP_STILL_MISSING_VERIFIED_NET_PNL_OR_COST_EVIDENCE",round_trip:trip});
   if(terms.window_expired)return out({ok:true,...base,decision:"PARTICIPANT_DECISION_REQUIRED",reason:"RETURN_WAIT_WINDOW_EXPIRED",round_trip:trip});
   if(trip.status==="return_quoted"&&trip.return_quote_snapshot?.quote_found===true&&trip.return_quote_expires_at&&Date.parse(trip.return_quote_expires_at)>Date.now()){
    return out({ok:true,...base,decision:"RETURN_QUOTE_OBSERVED_AWAITING_USDC_VALUATION_AND_SETTLEMENT",reason:"The current return quote is still within its provider expiry window; it is not realized profit.",return_quote:{provider:"Relay",input_nbb_amount:String(trip.forward_nbb_amount),indicative_output_nbd_amount:trip.return_quoted_nbd_amount??trip.return_quote_snapshot?.output?.amount,request_id:trip.return_quote_reference??trip.return_quote_snapshot?.request_id,quote_expires_at:trip.return_quote_expires_at,quote_only:true},target_check:{required_net_profit_bps:Number(terms.required_net_profit_bps),realized_return_bps:null,target_met:false},round_trip:trip});
