@@ -149,7 +149,7 @@ Deno.serve(async(req:Request)=>{
  if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",read_only:true},401);
  if(!URL||!KEY)return reply({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE",read_only:true},503);
  try{
-  const [trips,events,fees,reserve,funding,startup,feeRecoveryTarget,feeRecoveryLedger]=await Promise.all([
+  const [trips,events,fees,reserve,funding,startup,feeRecoveryTarget,feeRecoveryLedger,reviewers,reviewRecords]=await Promise.all([
    rows("nbd_nbb_round_trips?select=*&order=created_at.desc&limit=500"),
    rows("nbd_nbb_round_trip_events?select=id,round_trip_id,event_type,evidence,evidence_digest,observed_at&order=observed_at.desc&limit=2000"),
    rows("creator_fee_revenue_ledger?select=id,fee_value_usd,allocation_bps,reserve_allocation_usd,platform_retained_usd,deposit_status,deposit_amount_verified_raw,deposit_amount_verified_at,deposit_valuation_status,deposit_valuation_snapshot,deposit_value_verified_at,treasury_allocation_status,treasury_allocation_snapshot,central_wallet_deposit_tx_hash,deposit_verified_at,deposit_verification_source,launchpad_source,claim_tx_hash&order=created_at.desc&limit=2000"),
@@ -157,7 +157,9 @@ Deno.serve(async(req:Request)=>{
    rows("central_wallet_funding_deposits?select=id,chain,token_symbol,token_amount,value_usd,deposit_status,deposit_tx_hash,verification_source,verified_at,valuation_status,valuation_verified_at,valuation_expires_at&order=created_at.desc&limit=2000"),
    rows("startup_capital_status?select=verified_sellable_wallet_usd,allocated_usd,returned_usd,outstanding_startup_capital_usd,realized_loss_usd,available_startup_capital_usd,new_startup_cycle_allowed,startup_allocation_bps,protected_wallet_bps,require_full_principal_replenishment"),
    rows("creator_fee_startup_recovery_target?select=id,target_usd,recovered_usd,updated_at"),
-   rows("creator_fee_startup_recovery_ledger?select=creator_fee_id,amount_usd,central_wallet_deposit_tx_hash,created_at&order=created_at.asc&limit=2000")
+   rows("creator_fee_startup_recovery_ledger?select=creator_fee_id,amount_usd,central_wallet_deposit_tx_hash,created_at&order=created_at.asc&limit=2000"),
+   rows("nbd_nbb_round_trip_admin_registry?select=user_id,reviewer_role,is_active"),
+   rows("nbd_nbb_round_trip_reviews?select=round_trip_id,reviewer_user_id,reviewer_role,decision,evidence_digest,created_at&order=created_at.desc&limit=1000")
   ]);
   const digestPairs=await Promise.all(trips.map(async (t:any)=>[t.id,await digestEvidence(t,events.filter((e:any)=>e.round_trip_id===t.id))] as const));
   const digestMap=new Map(digestPairs);
@@ -208,6 +210,10 @@ Deno.serve(async(req:Request)=>{
   const validFeeReserveCredits=feeReserveCredits.filter((x:any)=>validReserveFeeIds.has(String(x.source_id)));
   const verifiedCreatorFeeReserveAvailable=Math.max(0,sumAmount(validFeeReserveCredits)-sumAmount(payoutDebits));
   const pendingPayoutRequirement=audited.filter((t:any)=>["eligible_pending_wallet_check","wallet_funds_verified"].includes(t.payout_status)).reduce((n:number,t:any)=>n+(num(t.participant_payout_usdc)??0),0);
+  const activeReviewers=(reviewers??[]).filter((x:any)=>x.is_active===true);
+  const activeProjectAdminCount=activeReviewers.filter((x:any)=>x.reviewer_role==="project_admin").length;
+  const activeIndependentReviewerCount=activeReviewers.filter((x:any)=>x.reviewer_role==="independent_reviewer").length;
+  const reviewerGateReady=activeProjectAdminCount===1&&activeIndependentReviewerCount===1&&activeReviewers.length===2&&activeReviewers[0]?.user_id!==activeReviewers[1]?.user_id;
   const startupRow=Array.isArray(startup)?startup[0]??null:null;
   const feeRecoveryTargetRow=Array.isArray(feeRecoveryTarget)?feeRecoveryTarget[0]??null:null;
   const feeStartupTarget=num(feeRecoveryTargetRow?.target_usd);
@@ -222,6 +228,7 @@ Deno.serve(async(req:Request)=>{
   }).map((f:any)=>f.id):[];
   const blockers:string[]=[];
   if(!trips.length)blockers.push("NO_NBD_NBB_TWO_CYCLE_RECORDS");
+  if(trips.some((t:any)=>t.status==="return_settled")&&!reviewerGateReady)blockers.push("TWO_PERSON_REVIEWER_REGISTRY_NOT_READY");
   if(audited.some((t:any)=>!t.realized_round_trip_verified))blockers.push("ONE_OR_MORE_ROUND_TRIPS_NOT_FULLY_VERIFIED");
   if(fees.some((f:any)=>f.deposit_status==="verified"&&(!f.central_wallet_deposit_tx_hash||!f.deposit_verified_at)))blockers.push("CREATOR_FEE_MARKED_VERIFIED_WITHOUT_CENTRAL_DEPOSIT_EVIDENCE");
   if(!feeRecoveryTargetRow)blockers.push("CREATOR_FEE_STARTUP_RECOVERY_TARGET_NOT_CONFIGURED");
@@ -237,6 +244,7 @@ Deno.serve(async(req:Request)=>{
    status:blockers.length===0?"TWO_CYCLE_ACCOUNTING_EVIDENCE_COMPLETE_REQUIRES_FINAL_ADMIN_REVIEW":"BLOCKED_INCOMPLETE_TWO_CYCLE_OR_TREASURY_EVIDENCE",
    counts:{round_trips:trips.length,events:events.length,creator_fee_records:fees.length,verified_creator_fee_central_deposits:verifiedFees.length,creator_payout_reserve_entries:reserve.length,posted_reserve_entries:posted.length,verified_general_central_wallet_deposits:verifiedFunding.length},
    round_trips:audited,
+   reviewer_gate:{ready:reviewerGateReady,active_project_admin_count:activeProjectAdminCount,active_independent_reviewer_count:activeIndependentReviewerCount,review_records_count:(reviewRecords??[]).length,required_distinct_roles:["project_admin","independent_reviewer"]},
    creator_fee_treasury:{
     separate_from_arbitrage_pnl:true,
     only_actual_verified_central_wallet_deposits_count:true,
