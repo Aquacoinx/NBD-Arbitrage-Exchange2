@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD");
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"GET,OPTIONS"};
+import { adminAuthFailure } from "../_shared/admin-auth.ts";
+const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"GET,OPTIONS"};
 const out=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function rows(path:string){
  const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"},signal:AbortSignal.timeout(15000)});
@@ -9,7 +10,7 @@ async function rows(path:string){
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="GET")return out({ok:false,error:"GET_required",read_only:true},405);
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return out({ok:false,error:"Admin_authentication_failed"},401);
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  try{
   if(!SUPABASE_URL||!KEY)throw new Error("Supabase server configuration unavailable");
   const [policyRows,inventory,fees,ledger,queue]=await Promise.all([
