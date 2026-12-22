@@ -1,6 +1,8 @@
 import {
   ADMIN_USER_IDS,
   authorizeAdminRequest,
+  adminAuthFailure,
+  forwardedAdminHeaders,
   type UserVerifier,
 } from "./admin-auth.ts";
 
@@ -95,4 +97,35 @@ Deno.test("does not accept the legacy x-admin-password header as authentication"
   if (result.ok || result.status !== 401) {
     throw new Error("Legacy password header unexpectedly authenticated a caller");
   }
+});
+
+Deno.test("forwarding preserves the original user Bearer JWT and uses only the anon key", () => {
+  const req = request("Bearer original-user-access-token");
+  const headers = forwardedAdminHeaders(req, "anon-public-key");
+  if (headers.authorization !== "Bearer original-user-access-token") {
+    throw new Error("Original user JWT was not forwarded unchanged");
+  }
+  if (headers.apikey !== "anon-public-key") throw new Error("Anon API key not used");
+  if ("x-admin-password" in headers) throw new Error("Legacy password header was forwarded");
+});
+
+Deno.test("forwarding rejects missing user identity and missing anon key", () => {
+  let missingBearer = false;
+  try { forwardedAdminHeaders(request(), "anon-public-key"); } catch { missingBearer = true; }
+  if (!missingBearer) throw new Error("Forwarder accepted a missing user JWT");
+  let missingAnon = false;
+  try { forwardedAdminHeaders(request("Bearer user-token"), ""); } catch { missingAnon = true; }
+  if (!missingAnon) throw new Error("Forwarder accepted missing anon key");
+});
+
+Deno.test("shared HTTP gate returns 403 for verified non-admin users", async () => {
+  const response = await adminAuthFailure(request("Bearer valid-token"), async () => ({ id: OTHER_USER }));
+  if (!response || response.status !== 403) throw new Error("HTTP gate did not deny non-admin user");
+  const body = await response.json();
+  if (body.error !== "ADMIN_USER_NOT_ALLOWLISTED") throw new Error("Unexpected denial response");
+});
+
+Deno.test("shared HTTP gate returns 401 for missing user JWT", async () => {
+  const response = await adminAuthFailure(request(), async () => ({ id: PROJECT_ADMIN }));
+  if (!response || response.status !== 401) throw new Error("HTTP gate accepted missing JWT");
 });
