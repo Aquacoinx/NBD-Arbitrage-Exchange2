@@ -48,15 +48,15 @@ Deno.test("all 28 affected Edge Functions use the shared verified-admin gate", (
 
 Deno.test("all known user-initiated child calls preserve the original administrator JWT", () => {
   const requiredForwarders: Record<string, string[]> = {
-    "central-wallet-capital-refresh": ["forwardedAdminHeaders(req)", 'call(req,"central-wallet-balance-snapshot"'],
+    "central-wallet-capital-refresh": ["forwardedAdminHeaders(req)", 'call(req,"central-wallet-balance-snapshot"', 'call(req,"central-wallet-sell-valuation"', 'call(req,"central-wallet-capital-allocator"'],
     "central-wallet-capital-plan": ["forwardedAdminHeaders(req)"],
-    "central-wallet-nbd-valuation-pipeline": ["forwardedAdminHeaders(req)", 'call("central-wallet-nbd-balance-refresh",req)'],
+    "central-wallet-nbd-valuation-pipeline": ["forwardedAdminHeaders(req)", 'call("central-wallet-nbd-balance-refresh",req)', 'call("central-wallet-sell-valuation",req)'],
     "capital-readiness-smoke-test": ["forwardedAdminHeaders(request)", 'probe("central-wallet-capital-allocator",req)', 'probe("queue-capital-coverage-gate",req)', 'probe("outgoing-funds-recovery-gate",req)'],
     "queue-capital-coverage-gate": ["forwardedAdminHeaders(req)"],
     "round-cycle-route-readiness-gate": ["forwardedAdminHeaders(req)"],
     "creator-fee-admin-workflow": ["forwardedAdminHeaders(req)"],
     "round-cycle-live-six-leg-preflight": ["forwardedAdminHeaders(request)", "centralWalletTopup(e.output_raw,raw,jk,req,targetProfitBps)"],
-    "round-cycle-realized-pnl-audit": ["forwardedAdminHeaders(req)"],
+    "round-cycle-realized-pnl-audit": ["forwardedAdminHeaders(req)", '"/functions/v1/relay-message-correlation-verifier"', '"/functions/v1/pons-v2-fee-verification-pipeline"'],
   };
   for (const [slug, markers] of Object.entries(requiredForwarders)) {
     const text = source(slug);
