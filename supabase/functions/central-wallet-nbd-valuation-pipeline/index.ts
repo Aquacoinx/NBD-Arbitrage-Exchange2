@@ -32,7 +32,9 @@ Deno.serve(async(req:Request)=>{
   const timeAnchor=stage==="initial"?trip.created_at:trip.return_settled_at;
   const ageMs=timeAnchor?Date.now()-Date.parse(timeAnchor):Number.POSITIVE_INFINITY;
   const timeAligned=Number.isFinite(ageMs)&&ageMs>=0&&ageMs<=60000;
-  const snapshot={stage,round_trip_id:id,input_nbd_amount:amount,input_nbd_raw:amountRaw,conservative_value_usdc:value,exact_amount_valuation:exact,market_data:evaluator.market_prices?.solana_nbd??null,valuation_eligible:exact.valuation_eligible===true,time_alignment_passed:timeAligned,attestation_status:"CANDIDATE_NOT_INDEPENDENTLY_ATTESTED",observed_at:new Date().toISOString()};
+  const geckoAttestation=exact.market_cross_check?.geckoterminal??null;
+  const independentMarketPassed=geckoAttestation?.provider==="GeckoTerminal"&&geckoAttestation?.accepted===true&&Number.isFinite(Number(exact.market_cross_check?.gecko_dexscreener_price_difference_bps))&&Number(exact.market_cross_check.gecko_dexscreener_price_difference_bps)<=100;
+  const snapshot={stage,round_trip_id:id,input_nbd_amount:amount,input_nbd_raw:amountRaw,conservative_value_usdc:value,exact_amount_valuation:exact,market_data:evaluator.market_prices?.solana_nbd??null,independent_market_attestation:geckoAttestation,independent_market_source_passed:independentMarketPassed,valuation_eligible:exact.valuation_eligible===true&&independentMarketPassed,time_alignment_passed:timeAligned,attestation_status:independentMarketPassed?"INDEPENDENT_MARKET_SOURCE_PASSED_PENDING_TWO_PERSON_REVIEW":"INDEPENDENT_MARKET_SOURCE_FAILED",observed_at:new Date().toISOString()};
   const patch=stage==="initial"?{initial_value_usdc:value,initial_valuation_source:"Jupiter exact-in sell quote + Meteora DBC SDK minimum-output cross-check; candidate only",initial_valuation_snapshot:snapshot,initial_valuation_verified:false}:{final_nbd_value_usdc:value,final_valuation_source:"Jupiter exact-in sell quote + Meteora DBC SDK minimum-output cross-check; candidate only",final_valuation_snapshot:snapshot,final_valued_at:new Date().toISOString(),final_valuation_verified:false};
   if(value!==null&&value!==undefined){
    const saved=await db("nbd_nbb_round_trips?id=eq."+encodeURIComponent(id),"PATCH",patch);
@@ -41,9 +43,9 @@ Deno.serve(async(req:Request)=>{
   const event=await db("nbd_nbb_round_trip_events","POST",{round_trip_id:id,event_type:"valuation_candidate_observed",evidence:snapshot});
   if(!event.ok)return reply({ok:false,error:"VALUATION_EVENT_PERSIST_FAILED",status:event.status},502);
   const blockers:string[]=[];
-  if(exact.valuation_eligible!==true)blockers.push("EXACT_QUOTES_OR_MARKET_LIQUIDITY_CROSS_CHECK_FAILED");
+  if(exact.valuation_eligible!==true||!independentMarketPassed)blockers.push("EXACT_QUOTES_OR_INDEPENDENT_GECKOTERMINAL_MARKET_CROSS_CHECK_FAILED");
   if(!timeAligned)blockers.push("VALUATION_NOT_CAPTURED_WITHIN_60_SECONDS_OF_ROUND_TRIP_BOUNDARY");
-  blockers.push("INDEPENDENT_VALUATION_ATTESTATION_NOT_CONNECTED");
+  blockers.push("TWO_PERSON_HUMAN_VALUATION_REVIEW_REQUIRED");
   return reply({ok:true,pipeline:"central_wallet_nbd_round_trip_valuation",version:1,stage,round_trip_id:id,input_nbd_amount:amount,candidate_value_usdc:value,exact_quote_cross_check_eligible:exact.valuation_eligible===true,time_alignment_passed:timeAligned,valuation_verified:false,net_pnl_calculated:false,blockers,snapshot,read_only_on_chain:true,database_candidate_snapshot_written:value!==null&&value!==undefined,signing_enabled:false,broadcasting_enabled:false,swaps_enabled:false,transfers_enabled:false,payouts_enabled:false,funds_moved:false,checked_at:new Date().toISOString()});
  }catch(e){return reply({ok:false,pipeline:"central_wallet_nbd_round_trip_valuation",version:1,error:e instanceof Error?e.message:String(e),funds_moved:false},500);}
 });
