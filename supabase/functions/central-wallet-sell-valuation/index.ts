@@ -1,9 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 import { encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
 
 const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!;
 const KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD");
 const JUP_KEY=Deno.env.get("JUPITER_API_KEY")??"";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
 const RH_RPC="https://rpc.mainnet.chain.robinhood.com";
@@ -14,7 +14,7 @@ const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const NBB="0xfc786a3d29753aea901020c628e57354a1361690";
 const USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168";
 const CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"POST,OPTIONS"};
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"POST,OPTIONS"};
 const abi=parseAbi(["function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function realQuoteReserve() view returns(uint256)"]);
 const erc20=parseAbi(["function allowance(address owner,address spender) view returns(uint256)"]);
 async function rpc(url:string,method:string,params:unknown[]){const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});const j:any=await r.json();if(!r.ok||j.error){const e=j.error??{};throw new Error(JSON.stringify({rpc_method:method,rpc_code:e.code??null,rpc_message:e.message??"RPC request failed",rpc_data:e.data??null}));}return j.result;}
@@ -102,7 +102,7 @@ async function nbbSell(amount:bigint){
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="POST")return new Response(JSON.stringify({ok:false,error:"POST required"}),{status:405,headers:H});
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return new Response(JSON.stringify({ok:false,error:"Admin authentication failed or NBD_ADMIN_PASSWORD is not configured"}),{status:401,headers:H});
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  try{
   const rows:any[]=await db("inventory?select=chain,token_symbol,token_address,available_amount,reserved_amount,token_decimals,verification_status,observed_at&order=chain,token_symbol");
   const now=Date.now(),results:any[]=[];
