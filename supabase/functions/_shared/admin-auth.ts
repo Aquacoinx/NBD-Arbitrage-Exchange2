@@ -82,12 +82,14 @@ export async function authorizeAdminRequest(
  * Forward the original human administrator's JWT to a protected child
  * function. Never substitute the service-role key for the user identity.
  */
-export function forwardedAdminHeaders(request: Request): Record<string, string> {
+export function forwardedAdminHeaders(
+  request: Request,
+  anonKey: string = Deno.env.get("SUPABASE_ANON_KEY") ?? "",
+): Record<string, string> {
   const authorization = request.headers.get("authorization") ?? "";
   if (!/^Bearer\\s+[^\\s]+$/i.test(authorization)) {
     throw new Error("AUTH_REQUIRED");
   }
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   if (!anonKey) {
     throw new Error("SUPABASE_AUTH_CONFIGURATION_MISSING");
   }
@@ -99,8 +101,11 @@ export function forwardedAdminHeaders(request: Request): Record<string, string> 
 }
 
 /** Uniform fail-closed response used by every migrated Edge Function. */
-export async function adminAuthFailure(request: Request): Promise<Response | null> {
-  const result = await authorizeAdminRequest(request);
+export async function adminAuthFailure(
+  request: Request,
+  verifyUser: UserVerifier = verifySupabaseUser,
+): Promise<Response | null> {
+  const result = await authorizeAdminRequest(request, verifyUser);
   if (result.ok) return null;
   return new Response(JSON.stringify({ ok: false, error: result.error, read_only: true }), {
     status: result.status,
