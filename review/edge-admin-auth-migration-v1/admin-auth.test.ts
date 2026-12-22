@@ -84,7 +84,7 @@ Deno.test("fails closed when token verification throws", async () => {
     request("Bearer unverifiable-token"),
     async () => { throw new Error("Auth service unavailable"); },
   );
-  if (result.ok || result.status !== 401) throw new Error("Verifier failure did not fail closed");
+  if (result.ok || result.status !== 503) throw new Error("Auth outage did not fail closed with 503");
 });
 
 Deno.test("does not accept the legacy x-admin-password header as authentication", async () => {
