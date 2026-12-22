@@ -1,0 +1,32 @@
+import { id } from "https://esm.sh/ethers@6.14.4";
+import { PONS_V2_CURVE_EVENT_ABI, PONS_V2_CURVE_EVENT_TOPICS } from "../../supabase/functions/_shared/pons-v2-curve-events.ts";
+
+Deno.test("Pons V2 CurveBuy and CurveSell event signatures match documented topic0 values", () => {
+  const buy = "CurveBuy(address,address,uint256,uint256,uint256,uint256)";
+  const sell = "CurveSell(address,address,uint256,uint256,uint256,uint256)";
+  if (id(buy).toLowerCase() !== PONS_V2_CURVE_EVENT_TOPICS.CurveBuy) throw new Error("CurveBuy topic0 mismatch");
+  if (id(sell).toLowerCase() !== PONS_V2_CURVE_EVENT_TOPICS.CurveSell) throw new Error("CurveSell topic0 mismatch");
+});
+
+Deno.test("Pons V2 fee and snipe-tax event signatures match documented topic0 values", () => {
+  const signatures = {
+    SnipeTaxCharged: "SnipeTaxCharged(address,uint256)",
+    SnipeTaxExempted: "SnipeTaxExempted(address)",
+    FeesSwept: "FeesSwept(uint256,uint256,uint256)",
+    CurveBuyRefunded: "CurveBuyRefunded(address,uint256)",
+    CurveCompleted: "CurveCompleted(address,uint256,uint256)",
+    BuybackLocked: "BuybackLocked(uint256,uint256)",
+    Initialized: "Initialized(address)",
+  };
+  for (const [name, signature] of Object.entries(signatures)) {
+    if (id(signature).toLowerCase() !== PONS_V2_CURVE_EVENT_TOPICS[name as keyof typeof PONS_V2_CURVE_EVENT_TOPICS]) {
+      throw new Error(name + " topic0 mismatch");
+    }
+  }
+});
+
+Deno.test("documented curve event fallback remains event-only and explicitly non-authoritative", () => {
+  if (PONS_V2_CURVE_EVENT_ABI.length !== 9) throw new Error("Expected nine documented curve events");
+  if (!PONS_V2_CURVE_EVENT_ABI.some((item) => item.startsWith("event CurveBuy("))) throw new Error("CurveBuy ABI missing");
+  if (!PONS_V2_CURVE_EVENT_ABI.some((item) => item.startsWith("event CurveSell("))) throw new Error("CurveSell ABI missing");
+});
