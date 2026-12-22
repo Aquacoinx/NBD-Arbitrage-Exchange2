@@ -71,13 +71,13 @@ jobs:
             echo "Missing repository secret SUPABASE_READONLY_DATABASE_URL. Configure a dedicated database role with SELECT-only privileges on the five evidence tables; do not use service_role or postgres credentials."
             exit 1
           fi
-          deno run --allow-env=SUPABASE_READONLY_DATABASE_URL,PGIDLE_TIMEOUT,PGMAX_LIFETIME,PGMAX_PIPELINE,PGBACKOFF,PGKEEP_ALIVE,PGDEBUG,PGFETCH_TYPES,PGPUBLICATIONS,PGTARGETSESSIONATTRS,PGHOST,PGPORT,PGDATABASE,PGUSER,PGUSERNAME,PGPASSWORD,PGSSL,PGSSLMODE,PGAPPNAME,PGOPTIONS,PGCONNECT_TIMEOUT,PGMAX,PGCHANNELBINDING --allow-net review/route-comparison-return-profit-v1/internal-inventory-bridge/read-only-db-preflight.ts
+          deno run --allow-env=SUPABASE_READONLY_DATABASE_URL,PGIDLE_TIMEOUT,PGMAX_LIFETIME,PGMAX_PIPELINE,PGBACKOFF,PGKEEP_ALIVE,PGDEBUG,PGFETCH_TYPES,PGPUBLICATIONS,PGPREPARE,PGTARGETSESSIONATTRS,PGHOST,PGPORT,PGDATABASE,PGUSER,PGUSERNAME,PGPASSWORD,PGSSL,PGSSLMODE,PGAPPNAME,PGOPTIONS,PGCONNECT_TIMEOUT,PGMAX,PGCHANNELBINDING --allow-net review/route-comparison-return-profit-v1/internal-inventory-bridge/read-only-db-preflight.ts
       - name: Run authenticated two-direction candidate validation (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
         env:
           SUPABASE_READONLY_DATABASE_URL: ${{ secrets.SUPABASE_READONLY_DATABASE_URL }}
         run: |
-          deno run --allow-env=SUPABASE_READONLY_DATABASE_URL,PGIDLE_TIMEOUT,PGMAX_LIFETIME,PGMAX_PIPELINE,PGBACKOFF,PGKEEP_ALIVE,PGDEBUG,PGFETCH_TYPES,PGPUBLICATIONS,PGTARGETSESSIONATTRS,PGHOST,PGPORT,PGDATABASE,PGUSER,PGUSERNAME,PGPASSWORD,PGSSL,PGSSLMODE,PGAPPNAME,PGOPTIONS,PGCONNECT_TIMEOUT,PGMAX,PGCHANNELBINDING --allow-net review/route-comparison-return-profit-v1/internal-inventory-bridge/authenticated-candidate-validation.ts
+          deno run --allow-env=SUPABASE_READONLY_DATABASE_URL,PGIDLE_TIMEOUT,PGMAX_LIFETIME,PGMAX_PIPELINE,PGBACKOFF,PGKEEP_ALIVE,PGDEBUG,PGFETCH_TYPES,PGPUBLICATIONS,PGPREPARE,PGTARGETSESSIONATTRS,PGHOST,PGPORT,PGDATABASE,PGUSER,PGUSERNAME,PGPASSWORD,PGSSL,PGSSLMODE,PGAPPNAME,PGOPTIONS,PGCONNECT_TIMEOUT,PGMAX,PGCHANNELBINDING --allow-net review/route-comparison-return-profit-v1/internal-inventory-bridge/authenticated-candidate-validation.ts
       - name: Stop isolated candidate evaluator
         if: always() && github.event_name == 'workflow_dispatch'
         run: |
