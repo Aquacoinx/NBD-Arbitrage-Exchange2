@@ -67,12 +67,12 @@ async function nbbDepositValue(raw:bigint){
 }
 function rawAmount(s:string,d:number){if(!/^\d+(\.\d+)?$/.test(s))throw new Error("Invalid recorded amount");const [w,f=""]=s.split(".");if(f.length>d)throw new Error("Amount precision exceeds token decimals");return BigInt(w)*10n**BigInt(d)+BigInt((f+"0".repeat(d)).slice(0,d)||"0");}
 Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("ok",{headers:H});if(req.method!=="POST")return out({ok:false,error:"POST_required",read_only_quotes:true},405);const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;try{
- if(!URL||!KEY)throw new Error("Supabase configuration unavailable");
+ if(!SUPABASE_URL||!KEY)throw new Error("Supabase configuration unavailable");
  const body=await req.json();const id=String(body?.ledger_id??"");if(!/^[0-9a-fA-F-]{36}$/.test(id))throw new Error("Valid ledger_id required");
  const row=await load(id);
  if(row.deposit_status!=="verified"||!row.deposit_verified_at||!row.central_wallet_deposit_tx_hash)throw new Error("Only independently verified central-wallet deposits can be valued");
  if(["independent_verified_usdc_deposit_face_value","independent_jupiter_swap_v2_exact_in_simulated_net_usdc","independent_pons_nbb_full_deposit_eth_call_net_usdg"].includes(String(row.valuation_source)))return out({ok:true,idempotent_replay:true,valuation_source:row.valuation_source,fee_value_usd:String(row.fee_value_usd),read_only_quotes:true,funds_moved:false});
- const chain=String(row.chain).toLowerCase();
+ const chain=String(row.chain).toLowerCase();const mint=String(row.token_address);
  if((chain==="robinhood_chain"||chain==="robinhood")&&mint.toLowerCase()===NBB.toLowerCase()){
   const txHash=String(row.central_wallet_deposit_tx_hash);
   const [chainId,receipt,tx]=await Promise.all([rhRpc("eth_chainId",[]),rhRpc("eth_getTransactionReceipt",[txHash]),rhRpc("eth_getTransactionByHash",[txHash])]);
@@ -91,7 +91,6 @@ Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("o
  
  const tx:any=await rpc("getTransaction",[row.central_wallet_deposit_tx_hash,{encoding:"jsonParsed",commitment:"confirmed",maxSupportedTransactionVersion:0}]);
  if(!tx||tx.meta?.err)throw new Error("Deposit transaction is missing, unconfirmed or failed");
- const mint=String(row.token_address);
  const post=(tx.meta?.postTokenBalances??[]).filter((b:any)=>b.mint===mint&&b.owner===WALLET);
  const pre=(tx.meta?.preTokenBalances??[]).filter((b:any)=>b.mint===mint&&b.owner===WALLET);
  if(!post.length)throw new Error("USDC destination balance evidence is missing");
