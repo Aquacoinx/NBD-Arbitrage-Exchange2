@@ -3,6 +3,7 @@ import {
   PONS_V2_CURVE_EVENT_TOPICS,
   PONS_V2_CURVE_TRADE_ABI,
   PONS_V2_FACTORY_LIFECYCLE_TOPICS,
+  PONS_V2_CURVE_EVENT_TOPICS,
 } from "../../supabase/functions/_shared/pons-v2-curve-events.ts";
 
 const MASK64 = (1n << 64n) - 1n;
@@ -150,5 +151,16 @@ Deno.test("Pons V2 factory lifecycle topics match documented event signatures", 
     if (keccak256(signature) !== PONS_V2_FACTORY_LIFECYCLE_TOPICS[name as keyof typeof PONS_V2_FACTORY_LIFECYCLE_TOPICS]) {
       throw new Error(name + " topic0 mismatch");
     }
+  }
+});
+
+Deno.test("read-only CI workflow uses the same Pons V2 event topic constants", () => {
+  const workflow = Deno.readTextFileSync(new URL("../../.github/workflows/edge-admin-auth-contract.yml", import.meta.url));
+  const curveNames = ["CurveBuy", "CurveSell", "SnipeTaxCharged", "SnipeTaxExempted"] as const;
+  for (const name of curveNames) {
+    if (!workflow.includes(PONS_V2_CURVE_EVENT_TOPICS[name])) throw new Error("Workflow topic drift: " + name);
+  }
+  for (const [name, topic] of Object.entries(PONS_V2_FACTORY_LIFECYCLE_TOPICS)) {
+    if (!workflow.includes(topic)) throw new Error("Workflow topic drift: " + name);
   }
 });
