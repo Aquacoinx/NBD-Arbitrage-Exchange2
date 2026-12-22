@@ -55,3 +55,104 @@ jobs:
       - name: Run authorization and migration contract tests
         run: |
           deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions,supabase/config.toml review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
+
+  read-only-inventory-evidence:
+    needs: admin-auth-migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Query deployed read-only inventory evaluator
+        env:
+          INVENTORY_ENDPOINT: https://crcjqloicrucpygrzszb.supabase.co/functions/v1/nbd-independent-inventory-evaluator
+        run: |
+          node --input-type=module <<'NODE'
+          const response = await fetch(process.env.INVENTORY_ENDPOINT, {
+            method: "GET",
+            headers: { accept: "application/json" },
+            signal: AbortSignal.timeout(210000),
+          });
+          const body = await response.json().catch(() => null);
+          if (!response.ok || !body || body.ok !== true) {
+            throw new Error(`Inventory evaluator failed (HTTP ${response.status}): ${JSON.stringify(body).slice(0, 500)}`);
+          }
+          const safety = body.safety ?? {};
+          const controls = {
+            trading_enabled: body.trading_enabled,
+            signing_enabled: body.signing_enabled,
+            broadcasting_enabled: body.broadcasting_enabled,
+            swaps_enabled: body.swaps_enabled,
+            no_transaction_signed: safety.no_transaction_signed,
+            no_transaction_broadcast: safety.no_transaction_broadcast,
+            no_approval_requested: safety.no_approval_requested,
+            wallet_funds_unchanged: safety.all_wallet_funds_unchanged,
+          };
+          const unsafe = Object.entries(controls).filter(([key, value]) =>
+            key.endsWith("_enabled") ? value !== false :
+            ["no_transaction_signed", "no_transaction_broadcast", "no_approval_requested", "wallet_funds_unchanged"].includes(key)
+              ? value !== true : false
+          );
+          if (unsafe.length) throw new Error(`Read-only safety invariant failed: ${unsafe.map(([key]) => key).join(", ")}`);
+          const prices = body.market_prices ?? {};
+          const quotes = body.liquidation_quotes ?? {};
+          console.log(JSON.stringify({
+            evaluator: body.evaluator,
+            version: body.version,
+            read_only: body.read_only,
+            controls,
+            observed: body.observed,
+            market: {
+              nbd: prices.solana_nbd && {
+                ok: prices.solana_nbd.ok,
+                usd: prices.solana_nbd.usd,
+                source: prices.solana_nbd.price_source,
+                dex_liquidity_usd: prices.solana_nbd.dexscreener?.liquidity_usd,
+                dex_volume_24h_usd: prices.solana_nbd.dexscreener?.volume_24h_usd,
+                corroboration_passed: prices.solana_nbd.price_corroboration_gate?.passed,
+              },
+              nbb: prices.nbb && {
+                ok: prices.nbb.ok,
+                usd: prices.nbb.usd,
+                confidence: prices.nbb.confidence,
+                thin_liquidity: prices.nbb.thin_liquidity,
+                quote_liquidity_usd: prices.nbb.quote_liquidity_usd,
+                source_pool: prices.nbb.source_pool,
+                block: prices.nbb.block,
+                lag_ms: prices.nbb.lag_ms,
+              },
+              usdg: prices.usdg && {
+                ok: prices.usdg.ok,
+                usd: prices.usdg.usd,
+                confidence: prices.usdg.confidence,
+                source_pool: prices.usdg.source_pool,
+                block: prices.usdg.block,
+                lag_ms: prices.usdg.lag_ms,
+              },
+            },
+            liquidation: {
+              nbd_to_usdc: {
+                ok: quotes.solana_NBD_to_USDC?.ok,
+                output_usdc: quotes.solana_NBD_to_USDC?.output_usdc,
+                price_impact_pct: quotes.solana_NBD_to_USDC?.price_impact_pct,
+                error: quotes.solana_NBD_to_USDC?.error,
+              },
+              nbb_to_usdg: {
+                ok: quotes.robinhood_NBB_to_USDG?.ok,
+                gross_usdg: quotes.robinhood_NBB_to_USDG?.gross_usdg,
+                reserve_covers_quote: quotes.robinhood_NBB_to_USDG?.reserve_covers_quote,
+                error: quotes.robinhood_NBB_to_USDG?.error,
+              },
+              nbd_size_ladder: (quotes.solana_NBD_size_ladder ?? []).map((item) => ({
+                inventory_percent: item.inventory_percent,
+                jupiter_ok: item.jupiter?.ok,
+                jupiter_output_usdc: item.jupiter?.output_usdc,
+                meteora_sdk_ok: item.meteora_sdk?.ok,
+                meteora_output_usdc: item.meteora_sdk_output_usdc,
+                simulation_ok: item.meteora_sdk?.simulation?.ok,
+                error: item.jupiter?.error ?? item.meteora_sdk?.error,
+              })),
+            },
+            gas_costs: body.gas_costs,
+            qualification: body.qualification,
+          }, null, 2));
+          if (body.read_only !== true) throw new Error("Evaluator did not identify itself as read-only");
+          NODE
