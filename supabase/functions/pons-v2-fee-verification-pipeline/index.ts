@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { Interface, id, keccak256 } from "https://esm.sh/ethers@6.14.4";
 import { serviceRoleFailure } from "../_shared/service-role-auth.ts";
+import { PONS_V2_CURVE_EVENT_ABI, PONS_V2_HOOK_EVENT_ABI } from "../_shared/pons-v2-curve-events.ts";
 
 const RPC = "https://rpc.mainnet.chain.robinhood.com";
 const TRANSFER_TOPIC = id("Transfer(address,address,uint256)");
@@ -470,13 +471,24 @@ async function historicalPonsSettlementTrace(args:any) {
     return last;
   }));
   const interfaces:any={};
+  const abiFallbacks:any={};
   for(const x of abiResults) if(x.abi.length) { try { interfaces[x.role]=new Interface(x.abi); } catch {} }
+  // Documented event signatures are discovery/decoding fallbacks only. They
+  // are not verified full ABIs and cannot establish fee-recipient authority.
+  if(!interfaces.curve) {
+    interfaces.curve=new Interface([...PONS_V2_CURVE_EVENT_ABI]);
+    abiFallbacks.curve={source:"documented_curve_event_signature_fallback",verified:false,authoritative:false};
+  }
+  if(!interfaces.hook) {
+    interfaces.hook=new Interface([...PONS_V2_HOOK_EVENT_ABI]);
+    abiFallbacks.hook={source:"documented_hook_event_signature_fallback",verified:false,authoritative:false};
+  }
   const patterns:any={
-    curve:/FeesSwept|FeesRescued|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
+    curve:/CurveBuy|CurveSell|SnipeTaxCharged|SnipeTaxExempted|FeesSwept|FeesRescued|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     fee_escrow:/Credited|Withdraw|Claim|Paid|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     buyback_vault:/Locked|Released|Recipient|Vesting|Fee|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     factory:/CreatorFeeRecipient|TokenLaunched|Fee|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
-    hook:/ProtocolFeeRecipient|FeeRecipient|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/
+    hook:/PoolRegistered|HookFeeCollected|PoolFeesSwept|ProtocolFeeRecipient|FeeRecipient|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/
   };
   // v29 had already advanced FeeEscrow through one window before inbound
   // recipient-filtered transfers existed. Replay that last completed window
