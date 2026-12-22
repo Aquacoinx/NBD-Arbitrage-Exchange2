@@ -647,11 +647,13 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
   const names=["swap","execution","platform","app","sponsored"];
   const components:any={};
   const currency=v.currency;
-  let complete=!!currency&&typeof currency==="object"&&Number.isInteger(Number(currency.chainId))&&typeof currency.address==="string"&&currency.address.length>0&&typeof currency.symbol==="string"&&currency.symbol.length>0&&Number.isInteger(Number(currency.decimals))&&Number(currency.decimals)>=0&&Number(currency.decimals)<=36;
+  let complete=!!currency&&typeof currency==="object"&&currency.chainId!==null&&currency.chainId!==undefined&&Number.isInteger(Number(currency.chainId))&&Number(currency.chainId)>0&&typeof currency.address==="string"&&currency.address.length>0&&typeof currency.symbol==="string"&&currency.symbol.length>0&&currency.decimals!==null&&currency.decimals!==undefined&&Number.isInteger(Number(currency.decimals))&&Number(currency.decimals)>=0&&Number(currency.decimals)<=36;
   for(const name of names){
    const c=v[name];
    const usd=Number(c?.usd),amount=Number(c?.amount);
-   const valid=!!c&&Number.isFinite(usd)&&Number.isFinite(amount)&&amount>=0;
+   const hasUsd=c?.usd!==null&&c?.usd!==undefined&&String(c.usd).trim()!=="";
+   const hasAmount=c?.amount!==null&&c?.amount!==undefined&&String(c.amount).trim()!=="";
+   const valid=!!c&&hasUsd&&hasAmount&&Number.isFinite(usd)&&Number.isFinite(amount)&&amount>=0;
    if(!valid)complete=false;
    components[name]=valid?{usd:c.usd,amount:c.amount,amount_formatted:c.amountFormatted??null}:null;
   }
