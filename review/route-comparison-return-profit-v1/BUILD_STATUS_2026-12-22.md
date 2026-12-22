@@ -70,3 +70,5 @@ No merge or deployment. No secret changes. No approvals, signing, broadcasting, 
 ## Branch-safety correction
 
 A review-only Pons V2 quote file was briefly created on `main` due to a branch-targeting mistake, then immediately deleted in a follow-up commit. The candidate now exists only on `review/edge-admin-auth-migration-v1`. A Vercel deployment-history check for the linked project found no deployment created during that interval. No Supabase function deployment occurred.
+
+- If the factory lifecycle scan finds NBB already graduated, the next provider path is Uniswap V4 through the registered Pons hook and the chain's V4Quoter (`0x8dc178efb8111bb0973dd9d722ebeff267c98f94`), not the old V3 pool. The actual `PoolRegistered` event/hook address must be used because hook generations can differ.
