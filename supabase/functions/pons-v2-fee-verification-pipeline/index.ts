@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { Interface, id, keccak256 } from "https://esm.sh/ethers@6.14.4";
-import { serviceRoleFailure } from "../_shared/service-role-auth.ts";
+import { serviceRoleEnvDiagnostic, serviceRoleFailure } from "../_shared/service-role-auth.ts";
 import { PONS_V2_CURVE_EVENT_ABI, PONS_V2_HOOK_EVENT_ABI } from "../_shared/pons-v2-curve-events.ts";
 
 const RPC = "https://rpc.mainnet.chain.robinhood.com";
@@ -1148,31 +1148,11 @@ Deno.serve(async (req: Request) => {
   const u = new URL(req.url);
   if (u.searchParams.get("action") === "service_role_env_diagnostic") {
     // Supabase verify_jwt=true validates the JWT signature before this handler.
-    // Restrict this temporary diagnostic further to this project's service_role JWT.
-    const bearer = /^Bearer\\s+([^\\s]+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
-    let verifiedServiceRole = false;
-    try {
-      const payloadPart = bearer.split(".")[1];
-      if (payloadPart) {
-        const normalized = payloadPart.replace(/-/g, "+").replace(/_/g, "/");
-        const payload = JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")));
-        verifiedServiceRole = payload.role === "service_role" && payload.ref === "crcjqloicrucpygrzszb";
-      }
-    } catch { /* Invalid payload remains unauthorized; never expose token data. */ }
-    if (!verifiedServiceRole) return response({ok:false,error:"VERIFIED_PROJECT_SERVICE_ROLE_REQUIRED",read_only:true,funds_moved:false},403);
-    const runtimeKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    const runtimeVariablePresent = runtimeKey.length > 0;
-    const incomingBearerPresent = bearer.length > 0;
-    return response({
-      ok: true,
-      diagnostic: "SERVICE_ROLE_ENV_MATCH",
-      runtime_variable_present: runtimeVariablePresent,
-      incoming_bearer_present: incomingBearerPresent,
-      lengths_match: runtimeVariablePresent && incomingBearerPresent && runtimeKey.length === bearer.length,
-      exact_match: runtimeVariablePresent && incomingBearerPresent && runtimeKey === bearer,
-      read_only: true,
-      funds_moved: false
-    });
+    return serviceRoleEnvDiagnostic(
+      req,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      "crcjqloicrucpygrzszb",
+    );
   }
   const machineAuthFailure = serviceRoleFailure(req);
   if (machineAuthFailure) return machineAuthFailure;
