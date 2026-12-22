@@ -1117,7 +1117,8 @@ async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutB
   let persistence:any={status:"NOT_ATTEMPTED"};
   try {
     const url=(base!.endsWith("/")?base!.slice(0,-1):base!)+"/rest/v1/pons_fee_escrow_withdrawal_reconciliations?on_conflict=trade_tx_hash";
-    const persistHeaders=new Headers(checkpointAuthHeaders()); persistHeaders.set("Content-Type","application/json"); persistHeaders.set("Accept-Profile","public"); persistHeaders.set("Content-Profile","public"); persistHeaders.set("Prefer","resolution=merge-duplicates,return=representation");\n    const r=await fetch(url,{method:"POST",headers:persistHeaders,body:JSON.stringify(persistBody),signal:AbortSignal.timeout(15000)});
+    const persistHeaders=new Headers(checkpointAuthHeaders()); persistHeaders.set("Content-Type","application/json"); persistHeaders.set("Accept-Profile","public"); persistHeaders.set("Content-Profile","public"); persistHeaders.set("Prefer","resolution=merge-duplicates,return=representation");
+    const r=await fetch(url,{method:"POST",headers:persistHeaders,body:JSON.stringify(persistBody),signal:AbortSignal.timeout(15000)});
     const body=await r.text(); persistence={status:r.ok?"PERSISTED":"PERSISTENCE_FAILED",http_status:r.status,response:body.slice(0,1000)};
   } catch(e) { persistence={status:"PERSISTENCE_FAILED",error:String(e)}; }
   return {...report,persistence};
