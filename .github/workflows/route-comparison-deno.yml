@@ -46,7 +46,7 @@ jobs:
       - name: Start isolated inventory evaluator candidate (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
         run: |
-          nohup deno run --allow-net --allow-env=JUPITER_API_KEY --allow-read review/route-comparison-return-profit-v1/inventory-evaluator-candidate/index.ts > /tmp/nbd-candidate-evaluator.log 2>&1 &
+          nohup deno run --allow-net --allow-env=JUPITER_API_KEY,WS_NO_BUFFER_UTIL,WS_NO_UTF_8_VALIDATE --allow-read review/route-comparison-return-profit-v1/inventory-evaluator-candidate/index.ts > /tmp/nbd-candidate-evaluator.log 2>&1 &
           echo $! > /tmp/nbd-candidate-evaluator.pid
           pid="$(cat /tmp/nbd-candidate-evaluator.pid)"
           for attempt in $(seq 1 15); do
