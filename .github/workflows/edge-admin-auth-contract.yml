@@ -208,6 +208,43 @@ jobs:
               if (!receipt || String(receipt.from).toLowerCase() !== WALLET_RH.toLowerCase()) return null;
               const block = await rhRpc("eth_getBlockByNumber", [receipt.blockNumber, false]);
               const feeWei = BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice);
+              const usdgTransfers = (receipt.logs ?? []).filter((log) =>
+                String(log.address).toLowerCase() === USDG.toLowerCase() &&
+                String(log.topics?.[0] ?? "").toLowerCase() === transferTopic
+              ).map((log) => ({
+                from: "0x" + String(log.topics[1]).slice(-40).toLowerCase(),
+                to: "0x" + String(log.topics[2]).slice(-40).toLowerCase(),
+                amount_raw: BigInt(log.data).toString(),
+                amount_usdg: fmt(BigInt(log.data), 6),
+                log_index: BigInt(log.logIndex).toString(),
+              }));
+              const curveBuyEvents = (receipt.logs ?? []).filter((log) =>
+                String(log.address).toLowerCase() === CURVE.toLowerCase() &&
+                String(log.topics?.[0] ?? "").toLowerCase() === "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455"
+              ).map((log) => {
+                const words = String(log.data).slice(2).match(/.{64}/g) ?? [];
+                if (words.length < 4 || !log.topics?.[1] || !log.topics?.[2]) return { log_index: log.logIndex, decode_status: "INVALID_EVENT_DATA" };
+                const values = words.slice(0, 4).map((word) => BigInt("0x" + word));
+                const [quoteIn, tokensOut, fee, tax] = values;
+                return {
+                  log_index: BigInt(log.logIndex).toString(),
+                  event_signature: "CurveBuy(address indexed buyer,address indexed recipient,uint256 quoteIn,uint256 tokensOut,uint256 fee,uint256 tax)",
+                  topic0_source: "Public Pons/KingPad contract documentation; contract source ABI not independently verified",
+                  buyer: "0x" + String(log.topics[1]).slice(-40).toLowerCase(),
+                  recipient: "0x" + String(log.topics[2]).slice(-40).toLowerCase(),
+                  quote_in_raw: quoteIn.toString(),
+                  quote_in_usdg: fmt(quoteIn, 6),
+                  tokens_out_raw: tokensOut.toString(),
+                  tokens_out_nbb: fmt(tokensOut, 18),
+                  fee_raw: fee.toString(),
+                  fee_usdg: fmt(fee, 6),
+                  fee_bps_of_quote_in: quoteIn > 0n ? Number(fee * 10000n / quoteIn) : null,
+                  tax_raw: tax.toString(),
+                  tax_usdg: fmt(tax, 6),
+                  tax_bps_of_quote_in: quoteIn > 0n ? Number(tax * 10000n / quoteIn) : null,
+                  semantic_status: "DOCUMENTED_EVENT_LAYOUT; VERIFIED_CONTRACT_SOURCE_PENDING",
+                };
+              });
               return {
                 transaction_hash: hash,
                 block_number: BigInt(receipt.blockNumber).toString(),
@@ -222,6 +259,8 @@ jobs:
                   USDG: (delta.USDG < 0n ? "-" : "") + fmt(delta.USDG < 0n ? -delta.USDG : delta.USDG, 6),
                 },
                 transfer_log_count: delta.log_count,
+                usdg_transfer_logs: usdgTransfers,
+                pons_curve_buy_events: curveBuyEvents,
                 cycle_leg_linkage: "NONE",
                 pnl_eligible: false,
               };
