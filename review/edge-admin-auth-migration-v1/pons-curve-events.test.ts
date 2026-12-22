@@ -204,7 +204,8 @@ Deno.test("Pons scan-only reconciliation advances checkpoints without persisting
   const runner = Deno.readTextFileSync(new URL("../../.github/workflows/pons-scan-only-historical-reconciliation.yml", import.meta.url));
   if (!runner.includes("workflow_dispatch:")) throw new Error("Pons scan runner must be manually triggered");
   if (runner.includes("\n  pull_request:") || runner.includes("\n  push:")) throw new Error("Pons scan runner must not accept PR or push triggers");
-  if (!runner.includes("environment: pons-historical-scan") ||
+  if (!runner.includes("github.ref == 'refs/heads/main'") ||
+      !runner.includes("environment: pons-historical-scan") ||
       !runner.includes("secrets.SUPABASE_SERVICE_ROLE_KEY") ||
       !runner.includes("RUN_SCAN_ONLY") ||
       !runner.includes("FEE_CREDIT_ROWS_CHANGED_DURING_SCAN_ONLY") ||
