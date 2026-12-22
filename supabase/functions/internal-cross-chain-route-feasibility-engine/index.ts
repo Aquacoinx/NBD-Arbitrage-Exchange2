@@ -1,9 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure } from "../_shared/admin-auth.ts";
 
 const BASE=(Deno.env.get("SUPABASE_URL")??"").replace(/\/$/,"");
 const KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
-const ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-admin-password","access-control-allow-methods":"GET,OPTIONS"};
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"GET,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function call(slug:string,path=""){
  const r=await fetch(BASE+"/functions/v1/"+slug+path,{method:"GET",headers:{apikey:KEY,authorization:"Bearer "+KEY,accept:"application/json"},signal:AbortSignal.timeout(65000)});
@@ -16,7 +16,7 @@ Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="GET")return reply({ok:false,error:"GET_ONLY",read_only:true},405);
  if(!(req.headers.get("authorization")??"").startsWith("Bearer "))return reply({ok:false,error:"AUTH_REQUIRED"},401);
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED"},401);
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  if(!BASE||!KEY)return reply({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE"},503);
  try{
   const [inventory,pons]=await Promise.all([
