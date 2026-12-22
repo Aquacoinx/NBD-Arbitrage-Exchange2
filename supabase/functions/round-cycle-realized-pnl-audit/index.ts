@@ -1,6 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
-let currentAdminPassword:string|null=null;
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function rows(path:string){
@@ -67,9 +66,8 @@ async function registerReviewer(req:Request,body:any){
  }
  return reply({ok:false,error:"UNSUPPORTED_REGISTRATION_ACTION"},400);
 }
-async function allocateCreatorFeeTreasury(body:any){
- const adminPassword=reqAdminPassword();
- if(!ADMIN||adminPassword!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",treasury_allocation_posted:false},401);
+async function allocateCreatorFeeTreasury(req:Request,body:any){
+ if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",treasury_allocation_posted:false},401);
  const id=String(body?.creator_fee_id??"");
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return reply({ok:false,error:"VALID_CREATOR_FEE_ID_REQUIRED"},400);
  const result=await write("rpc/allocate_verified_creator_fee_treasury","POST",{p_creator_fee_id:id});
@@ -143,8 +141,7 @@ Deno.serve(async(req:Request)=>{
    if(body?.action==="submit_two_person_review")return await submitTwoPersonReview(req,body);
    if(body?.action==="bootstrap_project_admin"||body?.action==="register_independent_reviewer")return await registerReviewer(req,body);
    if(body?.action==="allocate_verified_creator_fee_treasury"){
-    currentAdminPassword=req.headers.get("x-admin-password");
-    return await allocateCreatorFeeTreasury(body);
+    return await allocateCreatorFeeTreasury(req,body);
    }
    return reply({ok:false,error:"UNSUPPORTED_POST_ACTION"},400);
   }catch(e){return reply({ok:false,error:e instanceof Error?e.message:String(e),review_submitted:false,funds_moved:false},500);}
