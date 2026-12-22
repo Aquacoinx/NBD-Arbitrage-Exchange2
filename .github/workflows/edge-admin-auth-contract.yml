@@ -383,7 +383,7 @@ jobs:
                 const pool = await ethCall(V3_FACTORY, data);
                 const address = pool === "0x" ? null : "0x" + pool.slice(-40);
                 const exists = !!address && address.toLowerCase() !== "0x0000000000000000000000000000000000000000";
-                return { pair, fee_bps: fee, pool_address: exists ? address : null, exists };
+                return { pair, fee_tier_units: fee, fee_tier_percent: String(fee / 10000) + "%", pool_address: exists ? address : null, exists };
               })
             )
           );
