@@ -17,3 +17,7 @@ The Pons fee-verification pipeline candidate now falls back to documented event 
 The event-only fallback enables raw receipt-log decoding and event topic checks. It is explicitly marked `documented_event_signature_fallback`, keeps `verified=false`, and does not supply storage layout. It cannot independently prove fee-recipient role storage, recipient ownership, or full fee attribution. The pipeline must continue to report fee attribution as unverified until receipt transfers and recipient roles are reconciled against authoritative evidence.
 
 This fallback is based on the documented Pons V2 event signatures and topic hashes. It is not a substitute for a verified full contract ABI.
+
+## Event field semantics
+
+The documented Pons V2 schema describes `CurveBuy.fee` as base fee plus any launch-window snipe tax, `CurveSell.fee` as base fee, and `tax` as creator tax paid in full. These are event amounts, not fee-rate fields. The workflow therefore preserves `fee` and `tax` as raw quote-asset amounts and does not relabel them as bps or fee-tier units. `SnipeTaxCharged` is a component event and must not be added a second time to the `CurveBuy.fee` total. Recipient transfers still require independent reconciliation.
