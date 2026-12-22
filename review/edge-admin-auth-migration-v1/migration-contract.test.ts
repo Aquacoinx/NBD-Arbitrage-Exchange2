@@ -85,6 +85,9 @@ Deno.test("Solana USDC and ERC-20 Transfer identifiers use canonical values", ()
   const verify = source("nbd-verify");
   assert(verify.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "nbd-verify must use the canonical Solana USDC mint");
   assert(!verify.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v"), "incorrect Solana USDC mint must not be present");
+  const recovery = source("startup-capital-recovery-verifier");
+  assert(recovery.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "startup recovery verifier must use the canonical Solana USDC mint");
+  assert(!recovery.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v"), "startup recovery verifier still contains the invalid mint");
   const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
   for (const slug of ["transaction-settlement-evidence-reader", "cross-chain-two-sided-settlement-reconciler"]) {
     assert(source(slug).includes(transferTopic), `${slug}: canonical ERC-20 Transfer topic missing`);
