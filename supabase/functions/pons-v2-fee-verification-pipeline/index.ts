@@ -155,7 +155,7 @@ function pickField(fields:any, pattern:RegExp) {
 }
 
 type CheckpointRow = { scan_key:string; next_block:string|number; target_to_block:string|number; windows_completed:number; last_completed_block:string|number|null };
-function checkpointAuthHeaders() {
+function checkpointAuthHeaders(): Record<string,string> {
   const legacy=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if(legacy) return {apikey:legacy,Authorization:"Bearer "+legacy,"Content-Type":"application/json"};
   const raw=Deno.env.get("SUPABASE_SECRET_KEYS");
@@ -167,7 +167,9 @@ function checkpointUrl() {
   return (base.endsWith("/")?base.slice(0,-1):base)+"/rest/v1/pons_fee_scan_checkpoints";
 }
 async function checkpointRequest(url:string,init:RequestInit={}) {
-  const r=await fetch(url,{...init,headers:{...checkpointAuthHeaders(),...(init.headers??{})},signal:AbortSignal.timeout(10000)});
+  const mergedHeaders=new Headers(checkpointAuthHeaders());
+  new Headers(init.headers).forEach((value,key)=>mergedHeaders.set(key,value));
+  const r=await fetch(url,{...init,headers:mergedHeaders,signal:AbortSignal.timeout(10000)});
   const body=await r.text(); if(!r.ok) throw new Error("CHECKPOINT_DB_HTTP_"+r.status+":"+body.slice(0,500));
   return body?JSON.parse(body):[];
 }
@@ -561,7 +563,7 @@ async function historicalPonsSettlementTrace(args:any) {
   const eventTokenAddresses:string[]=[...new Set<string>(escrowCredits.map((e:any)=>{
     const candidates=Object.entries(e.fields??{}).filter(([k,v]:any)=>/(token|asset|currency)/i.test(k)&&isAddress(v));
     return candidates.length===1?String(candidates[0][1]).toLowerCase():null;
-  }).filter((x): x is string => typeof x==="string"&&isAddress(x)))];
+  }).filter((x:unknown): x is string => typeof x==="string"&&isAddress(x)))];
   const eventTokenTransferScans:any[]=await Promise.all(eventTokenAddresses.map(async(token:string)=>{
     const related=escrowCredits.filter((e:any)=>{
       const candidates=Object.entries(e.fields??{}).filter(([k,v]:any)=>/(token|asset|currency)/i.test(k)&&isAddress(v));
