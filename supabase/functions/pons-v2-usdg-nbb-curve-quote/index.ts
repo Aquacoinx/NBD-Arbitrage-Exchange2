@@ -158,7 +158,7 @@ Deno.serve(async (req: Request) => {
         : topic === LAUNCH_GRADUATION_RESCUED_TOPIC ? "LaunchGraduationRescued" : "UNKNOWN";
       return { event, transaction_hash: log.transactionHash, block_number: log.blockNumber, log_index: log.logIndex };
     });
-    const isGraduated = graduationEvents.some((event) => event.event === "PoolGraduated");
+    const isGraduated = graduationEvents.some((event) => event.event === "PoolGraduated" || event.event === "GraduationTokensPermanentlyLocked");
     const isSwept = graduationEvents.some((event) => event.event === "LaunchSwept" || event.event === "LaunchForceSwept");
     const isRescued = graduationEvents.some((event) => event.event === "LaunchGraduationRescued");
     const graduationStatus = isGraduated ? "GRADUATED"
@@ -176,6 +176,7 @@ Deno.serve(async (req: Request) => {
       rpc("eth_gasPrice", []),
     ]);
     const curveActive = graduationStatus === "ACTIVE_PRE_GRADUATION";
+    const isGraduated = graduationStatus === "GRADUATED";
     const requestedUsdgRaw = amountRaw(requestedUsdg, usdgDecimals);
     const requestedNbbRaw = amountRaw(requestedNbb, nbbDecimals);
     if (requestedUsdgRaw <= 0n || requestedNbbRaw <= 0n) throw new Error("QUOTE_AMOUNTS_MUST_BE_POSITIVE");
