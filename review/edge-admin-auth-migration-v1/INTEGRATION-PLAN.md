@@ -37,7 +37,7 @@ internal authorization is implemented and tested.
 
 ## Required integration inventory
 
-The 28 deployed functions identified by the read-only audit are:
+The 29 protected deployed functions identified by the expanded read-only audit are:
 
 - central-wallet-capital-refresh
 - central-wallet-balance-snapshot
@@ -59,6 +59,7 @@ The 28 deployed functions identified by the read-only audit are:
 - creator-fee-deposit-valuation
 - nbd-admin
 - nbd-verify
+- nbd-relay-sequential-cycle-evaluator
 - cross-chain-recovery-qualification-gate
 - internal-cross-chain-route-feasibility-engine
 - round-cycle-live-six-leg-preflight
@@ -68,7 +69,7 @@ The 28 deployed functions identified by the read-only audit are:
 - cross-chain-two-sided-settlement-reconciler
 - round-cycle-realized-pnl-audit
 
-The exact deployed source for all 28 functions has now been exported read-only
+The exact deployed source for all 29 functions has now been exported read-only
 from Supabase and preserved under
 `supabase/functions/_deployed_originals/<function>/index.ts`. The deployed
 bundle versions and bundle SHA-256 values are recorded in
@@ -80,7 +81,7 @@ must remain untouched. The working candidate files are stored separately at
 
 ## Deployment sequence (not authorized by this review task)
 
-1. [x] Export and preserve exact deployed source for all 28 functions; see
+1. [x] Export and preserve exact deployed source for all 29 functions; see
    `DEPLOYED-SOURCE-MANIFEST.md`.
 2. [ ] Complete caller graph from pristine sources, including pg_cron,
    GitHub workflows, scheduled tasks, and function-to-function invocations.
@@ -127,7 +128,7 @@ invocation path with a real administrator session.
 
 Consequently, market freshness/independent attestation, fee and settlement
 evidence, inventory snapshots, and a positive-net-profit preflight remain hard
-launch blockers. No data was inserted or modified during this audit.
+launch blockers. No application/business evidence rows, secrets, or production configuration were changed during this audit. Read-only external probes created internal `pg_net` request/response records only.
 Additional verification on 2026-12-22:
 - Both allowlisted Auth UUIDs still exist, are not deleted or banned, and have
   confirmed email addresses. This confirms allowlist identity records only;
