@@ -218,8 +218,8 @@ jobs:
                 fee_wei: feeWei.toString(),
                 fee_eth: Number(feeWei) / 1e18,
                 token_deltas: {
-                  NBB: fmt(delta.NBB < 0n ? -delta.NBB : delta.NBB, 18) * (delta.NBB < 0n ? -1 : 1),
-                  USDG: fmt(delta.USDG < 0n ? -delta.USDG : delta.USDG, 6) * (delta.USDG < 0n ? -1 : 1),
+                  NBB: (delta.NBB < 0n ? "-" : "") + fmt(delta.NBB < 0n ? -delta.NBB : delta.NBB, 18),
+                  USDG: (delta.USDG < 0n ? "-" : "") + fmt(delta.USDG < 0n ? -delta.USDG : delta.USDG, 6),
                 },
                 transfer_log_count: delta.log_count,
                 cycle_leg_linkage: "NONE",
