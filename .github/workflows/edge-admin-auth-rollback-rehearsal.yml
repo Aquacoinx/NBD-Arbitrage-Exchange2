@@ -1,0 +1,52 @@
+name: Edge admin JWT rollback rehearsal (no deployment)
+
+on:
+  push:
+    branches:
+      - review/edge-admin-auth-rollback-rehearsal-v1
+
+permissions:
+  contents: read
+
+jobs:
+  restore-and-verify:
+    runs-on: ubuntu-latest
+    env:
+      BASE_SHA: 7741583ccf4b62875dc26c2cb17bfae29c14c82a
+      FUNCTION_SLUG: central-wallet-capital-refresh
+    steps:
+      - name: Check out rehearsal branch and base history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Verify exact original source and gateway setting restored
+        shell: bash
+        run: |
+          set -euo pipefail
+          original="supabase/functions/_deployed_originals/${FUNCTION_SLUG}/index.ts"
+          restored="supabase/functions/${FUNCTION_SLUG}/index.ts"
+          expected=$(jq -r --arg slug "$FUNCTION_SLUG" '.functions[] | select(.slug == $slug) | .preserved_source_sha256' supabase/functions/deployed-source-manifest.json)
+          actual=$(sha256sum "$restored" | awk '{print $1}')
+          preserved=$(sha256sum "$original" | awk '{print $1}')
+          test "$actual" = "$expected"
+          test "$actual" = "$preserved"
+          cmp -s "$original" "$restored"
+          jwt=$(awk -v section="[functions.${FUNCTION_SLUG}]" '$0 == section { active=1; next } /^\[/ { active=0 } active && $1 == "verify_jwt" { print $3; exit }' supabase/config.toml)
+          test "$jwt" = "false"
+          git show "$BASE_SHA:supabase/functions/${FUNCTION_SLUG}/index.ts" | grep -q 'adminAuthFailure(req)'
+          git show "$BASE_SHA:supabase/config.toml" | grep -A1 "^\[functions.${FUNCTION_SLUG}\]" | grep -q 'verify_jwt = true'
+          echo "Rollback rehearsal passed: exact deployed source restored, manifest hash matches, and original verify_jwt=false restored."
+      - name: Type-check restored original function
+        run: deno check "supabase/functions/${FUNCTION_SLUG}/index.ts"
+      - name: Confirm rehearsal changed only the target function, config and rehearsal workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --name-only "$BASE_SHA"...HEAD | sort > /tmp/changed.txt
+          printf '%s\n' '.github/workflows/edge-admin-auth-rollback-rehearsal.yml' 'supabase/config.toml' "supabase/functions/${FUNCTION_SLUG}/index.ts" | sort > /tmp/expected.txt
+          diff -u /tmp/expected.txt /tmp/changed.txt
+          echo "No deploy, config push, secret change or production action was run."
