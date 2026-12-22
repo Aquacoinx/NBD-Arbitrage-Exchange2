@@ -31,6 +31,9 @@ jobs:
           if (!response.ok || !body) {
             throw new Error(`Inventory evaluator HTTP ${response.status}: ${JSON.stringify(body).slice(0, 500)}`);
           }
+          if (body.ok !== true) {
+            throw new Error(`Inventory evaluator returned ok=false: ${JSON.stringify(body).slice(0, 500)}`);
+          }
 
           const safety = body.safety ?? {};
           const controls = {
