@@ -28,7 +28,7 @@ These source references are candidate call edges; the exact request method, payl
 
 ## Other active Edge Functions
 
-The earlier 72-function scan checked the then-out-of-scope functions for references to the original 28-function set. After adding `nbd-relay-sequential-cycle-evaluator` as the 29th protected function, a GitHub repository code search and active-cron search found no literal reference to that new slug. A complete re-scan of the remaining 71 deployed function sources for this 29th slug is still outstanding. This does not prove the absence of dynamically constructed URLs, external callers, or calls made through a generic dispatcher.
+All 71 other active deployed Edge Function sources were fetched and checked for literal references to `nbd-relay-sequential-cycle-evaluator`; no matches were found. A GitHub repository code search and active-cron search also found no references. This does not prove the absence of dynamically constructed URLs, external callers, or calls made through a generic dispatcher.
 
 ## Active scheduled jobs
 
