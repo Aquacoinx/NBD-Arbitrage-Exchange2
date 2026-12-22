@@ -28,14 +28,14 @@ These source references are candidate call edges; the exact request method, payl
 
 ## Other active Edge Functions
 
-All 71 other active Edge Function sources were fetched and checked for literal references to any of the 29 affected function slugs. No literal caller references were found. This does not prove the absence of dynamically constructed URLs, external callers, or calls made through a generic dispatcher.
+The earlier 72-function scan checked the then-out-of-scope functions for references to the original 28-function set. After adding `nbd-relay-sequential-cycle-evaluator` as the 29th protected function, a GitHub repository code search and active-cron search found no literal reference to that new slug. A complete re-scan of the remaining 71 deployed function sources for this 29th slug is still outstanding. This does not prove the absence of dynamically constructed URLs, external callers, or calls made through a generic dispatcher.
 
 ## Active scheduled jobs
 
 Read-only inspection of `cron.job` found six active jobs:
 
 - Jobs 1–4 run SQL functions for round-cycle batch closure, scheduler dispatch, confirmation expiry, and pending confirmation refresh. None directly invokes one of the 29 affected Edge Function endpoints.
-- Jobs 5–6 invoke `recovery-audit-external-anchor` and `recovery-audit-bitcoin-proof-verifier`, respectively. Neither endpoint is in the 28-function migration scope.
+- Jobs 5–6 invoke `recovery-audit-external-anchor` and `recovery-audit-bitcoin-proof-verifier`, respectively. Neither endpoint is in the 29-function migration scope.
 
 No active cron job directly targets any of the 29 affected functions. The scheduler SQL functions still require separate source review to determine whether they dispatch work indirectly through a queue or another service.
 
