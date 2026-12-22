@@ -1,0 +1,74 @@
+import { assertEquals, assert } from "jsr:@std/assert@1";
+
+const FUNCTIONS = [
+  "central-wallet-capital-refresh",
+  "central-wallet-balance-snapshot",
+  "central-wallet-sell-valuation",
+  "central-wallet-capital-allocator",
+  "central-wallet-capital-plan",
+  "central-wallet-funding-admin",
+  "central-wallet-nbd-balance-refresh",
+  "central-wallet-nbd-valuation-pipeline",
+  "capital-readiness-smoke-test",
+  "startup-capital-dashboard",
+  "startup-capital-recovery-verifier",
+  "queue-capital-coverage-gate",
+  "outgoing-funds-recovery-gate",
+  "round-cycle-route-readiness-gate",
+  "admin-creator-fee-funding-dashboard",
+  "creator-fee-admin-workflow",
+  "creator-fee-central-wallet-deposit-verifier",
+  "creator-fee-deposit-valuation",
+  "nbd-admin",
+  "nbd-verify",
+  "cross-chain-recovery-qualification-gate",
+  "internal-cross-chain-route-feasibility-engine",
+  "round-cycle-live-six-leg-preflight",
+  "relay-message-correlation-verifier",
+  "chain-settlement-reconciliation-writer",
+  "transaction-settlement-evidence-reader",
+  "cross-chain-two-sided-settlement-reconciler",
+  "round-cycle-realized-pnl-audit",
+];
+
+function source(slug: string): string {
+  return Deno.readTextFileSync(new URL(`../../supabase/functions/${slug}/index.ts`, import.meta.url));
+}
+
+Deno.test("all 28 affected Edge Functions use the shared verified-admin gate", () => {
+  assertEquals(FUNCTIONS.length, 28);
+  for (const slug of FUNCTIONS) {
+    const text = source(slug);
+    assert(text.includes('../_shared/admin-auth.ts'), `${slug}: shared helper import missing`);
+    assert(text.includes('adminAuthFailure(req)'), `${slug}: request is not checked against the admin allowlist`);
+    assert(!text.includes('NBD_ADMIN_PASSWORD'), `${slug}: legacy password secret remains`);
+    assert(!text.includes('x-admin-password'), `${slug}: legacy password header remains`);
+  }
+});
+
+Deno.test("all known user-initiated child calls preserve the original administrator JWT", () => {
+  const requiredForwarders: Record<string, string[]> = {
+    "central-wallet-capital-refresh": ["forwardedAdminHeaders(req)", 'call(req,"central-wallet-balance-snapshot"'],
+    "central-wallet-capital-plan": ["forwardedAdminHeaders(req)"],
+    "central-wallet-nbd-valuation-pipeline": ["forwardedAdminHeaders(req)", 'call("central-wallet-nbd-balance-refresh",req)'],
+    "capital-readiness-smoke-test": ["forwardedAdminHeaders(req)"],
+    "queue-capital-coverage-gate": ["forwardedAdminHeaders(req)"],
+    "round-cycle-route-readiness-gate": ["forwardedAdminHeaders(req)"],
+    "creator-fee-admin-workflow": ["forwardedAdminHeaders(req)"],
+    "round-cycle-live-six-leg-preflight": ["forwardedAdminHeaders(request)", "centralWalletTopup(e.output_raw,raw,jk,req,targetProfitBps)"],
+    "round-cycle-realized-pnl-audit": ["forwardedAdminHeaders(req)"],
+  };
+  for (const [slug, markers] of Object.entries(requiredForwarders)) {
+    const text = source(slug);
+    for (const marker of markers) assert(text.includes(marker), `${slug}: missing JWT forwarding marker ${marker}`);
+  }
+  const writer = source("chain-settlement-reconciliation-writer");
+  assert(writer.includes('authorization: req.headers.get("Authorization")!'), "settlement writer must forward original Authorization header");
+});
+
+Deno.test("shared helper does not identify administrators using service-role credentials", () => {
+  const helper = Deno.readTextFileSync(new URL("../../supabase/functions/_shared/admin-auth.ts", import.meta.url));
+  assert(helper.includes("supabase.auth.getUser(accessToken)"), "Supabase Auth getUser(token) verification missing");
+  assert(!helper.includes("SUPABASE_SERVICE_ROLE_KEY"), "service-role key must not be used to authenticate human administrators");
+  assert(!helper.includes("NBD_ADMIN_PASSWORD"), "legacy password fallback must not exist");
+});
