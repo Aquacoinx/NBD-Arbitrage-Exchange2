@@ -1,3 +1,4 @@
+/// <reference lib="deno.ns" />
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
 import { Connection, PublicKey } from "npm:@solana/web3.js@1.98.4";
@@ -37,7 +38,7 @@ async function meteoraPoolDiagnostics(){
    rpc(SOL_RPC,"getAccountInfo",[quoteVault.toBase58(),{encoding:"jsonParsed",commitment:"confirmed"}])
   ]);
   const tokenInfo=(a:any)=>{const i=a?.value?.data?.parsed?.info,t=i?.tokenAmount;return {exists:!!a?.value,address:a?.value?undefined:null,program_owner:a?.value?.owner??null,mint:i?.mint??null,token_authority:i?.owner??null,raw_amount:t?.amount??null,ui_amount:t?.uiAmountString??null,decimals:t?.decimals??null,lamports:a?.value?.lamports??null}};
-  const baseInfo=tokenInfo(base),quoteInfo=tokenInfo(quote);baseInfo.address=baseVault.toBase58();quoteInfo.address=quoteVault.toBase58();
+  const baseInfo={...tokenInfo(base),address:baseVault.toBase58()},quoteInfo={...tokenInfo(quote),address:quoteVault.toBase58()};
   const data=pool?.value?.data?.[0]??"";
   return {ok:!!pool?.value&&!!base?.value&&!!quote?.value,pool_address:DBC_POOL,pool_exists:!!pool?.value,pool_program_owner:pool?.value?.owner??null,expected_dbc_program:DBC_PROGRAM,program_owner_matches:pool?.value?.owner===DBC_PROGRAM,lamports:pool?.value?.lamports??null,account_data_bytes:typeof data==="string"?Math.floor(atob(data).length):null,base_vault:baseInfo,quote_vault:quoteInfo,vault_derivation:"PDA seeds: token_vault + mint + pool, under Meteora DBC program",note:"Directly derived DBC vault PDA account reads; balances are current account data, not an executable liquidation quote."};
  }catch(e){return {ok:false,error:String(e),pool_address:DBC_POOL}}
@@ -47,7 +48,7 @@ async function meteoraSdkSellQuote(amountRaw:string,slot:number){
   const connection=new Connection(SOL_RPC,"confirmed");
   const client=new DynamicBondingCurveClient(connection,"confirmed");
   const poolKey=new PublicKey(DBC_POOL),owner=new PublicKey(SOL_WALLET);
-  const state=await client.pool.getPoolWithConfig(poolKey);
+  const state=await (client.pool as any).getPoolWithConfig(poolKey);
   const virtualPool=state.virtualPool,config=state.poolConfigState;
   if(!virtualPool||!config)throw new Error("Meteora SDK did not return both pool and config state");
   const quote=client.pool.swapQuote2({virtualPool,config,swapBaseForQuote:true,swapMode:SwapMode.ExactIn,amountIn:new BN(amountRaw),slippageBps:50,hasReferral:false,currentPoint:new BN(slot)});
@@ -117,7 +118,7 @@ const meteoraPool=await meteoraPoolDiagnostics();
 const nbdDexPrice=await dexPrice(NBD,USDC);
 const priceIsTrusted=(p:any)=>p?.ok===true&&p.confidence==="high"&&p.thin_liquidity===false&&Number.isFinite(Number(p.usd))&&Number(p.usd)>0&&Number(p.meta?.lag_ms??999999)<=15000;
 const usdgUsd=priceIsTrusted(usdgPrice)?Number(usdgPrice.usd):null;
-const ethUsd=priceIsTrusted(usdgPrice)?(Number(usdgPrice.eth_usd)>0?Number(usdgPrice.eth_usd):(Number(usdgPrice.eth)>0?usdgUsd/Number(usdgPrice.eth):null)):null;
+const ethUsd=usdgUsd!==null?(Number(usdgPrice.eth_usd)>0?Number(usdgPrice.eth_usd):(Number(usdgPrice.eth)>0?usdgUsd/Number(usdgPrice.eth):null)):null;
 const rhGasUnits=rhLiquidation.estimated_gas?BigInt(rhLiquidation.estimated_gas):null;
 const rhGasWei=rhGasUnits===null?null:rhGasUnits*BigInt(gasH);
 const rhGasEth=rhGasWei===null?null:Number(rhGasWei)/1e18;
