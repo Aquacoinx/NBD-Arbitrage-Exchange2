@@ -1,8 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const ADMIN_PASSWORD = Deno.env.get("NBD_ADMIN_PASSWORD") ?? "";
 const RELAY_API_KEY = Deno.env.get("RELAY_API_KEY") ?? "";
 const SOLANA_RPC = "https://api.mainnet-beta.solana.com";
 const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
@@ -12,7 +12,7 @@ const H = {
   "content-type": "application/json",
   "cache-control": "no-store",
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "authorization,apikey,content-type,x-admin-password",
+  "access-control-allow-headers": "authorization, apikey, content-type",
   "access-control-allow-methods": "GET,POST,OPTIONS"
 };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: H });
@@ -592,11 +592,11 @@ async function reconcileRelayPlatformFeeDebit(cycleId: string, legId: string) {
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: H });
+   const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
   if (!(req.headers.get("Authorization") ?? "").startsWith("Bearer ")) return reply({ ok: false, error: "AUTH_REQUIRED" }, 401);
   if (!SUPABASE_URL || !SERVICE_KEY) return reply({ ok: false, error: "SERVER_CONFIGURATION_UNAVAILABLE" }, 503);
   if (req.method === "POST") {
-    if (!ADMIN_PASSWORD || req.headers.get("x-admin-password") !== ADMIN_PASSWORD) return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED"},401);
-    try {
+try {
       const body = await req.json();
       const action = String(body.action ?? "record_receipt_fee");
       const cycleId = String(body.cycle_id ?? ""), legId = String(body.leg_id ?? ""), hash = String(body.tx_hash ?? ""), chain = String(body.chain ?? "");
