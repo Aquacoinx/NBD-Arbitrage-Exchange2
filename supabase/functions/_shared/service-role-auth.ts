@@ -6,14 +6,52 @@
  * Human administrator JWTs and arbitrary authenticated-user JWTs are not
  * accepted here. Keep the gateway verify_jwt setting enabled as a second gate.
  */
+export function extractBearerToken(request: Request): string | null {
+  return /^Bearer\s+([^\s]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
+}
+
+export function serviceRoleEnvDiagnostic(
+  request: Request,
+  runtimeKey: string,
+  expectedProjectRef: string,
+): Response {
+  const bearer = extractBearerToken(request) ?? "";
+  let verifiedProjectServiceRole = false;
+  try {
+    const payloadPart = bearer.split(".")[1];
+    if (payloadPart) {
+      const normalized = payloadPart.replace(/-/g, "+").replace(/_/g, "/");
+      const payload = JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")));
+      verifiedProjectServiceRole = payload.role === "service_role" && payload.ref === expectedProjectRef;
+    }
+  } catch { /* Invalid payload remains unauthorized; never expose token data. */ }
+  if (!verifiedProjectServiceRole) {
+    return new Response(JSON.stringify({ok:false,error:"VERIFIED_PROJECT_SERVICE_ROLE_REQUIRED",read_only:true,funds_moved:false}), {
+      status:403, headers:{"content-type":"application/json","cache-control":"no-store"}
+    });
+  }
+  const runtimeVariablePresent = runtimeKey.length > 0;
+  const incomingBearerPresent = bearer.length > 0;
+  return new Response(JSON.stringify({
+    ok:true,
+    diagnostic:"SERVICE_ROLE_ENV_MATCH",
+    runtime_variable_present:runtimeVariablePresent,
+    incoming_bearer_present:incomingBearerPresent,
+    lengths_match:runtimeVariablePresent && incomingBearerPresent && runtimeKey.length === bearer.length,
+    exact_match:runtimeVariablePresent && incomingBearerPresent && runtimeKey === bearer,
+    read_only:true,
+    funds_moved:false
+  }), {headers:{"content-type":"application/json","cache-control":"no-store"}});
+}
+
 export function isServiceRoleRequest(
   request: Request,
   expectedKey: string = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
 ): boolean {
   if (!expectedKey) return false;
-  const match = /^Bearer\s+([^\s]+)$/i.exec(request.headers.get("authorization") ?? "");
-  if (!match) return false;
-  const actual = new TextEncoder().encode(match[1]);
+  const bearer = extractBearerToken(request);
+  if (!bearer) return false;
+  const actual = new TextEncoder().encode(bearer);
   const expected = new TextEncoder().encode(expectedKey);
   if (actual.length !== expected.length) return false;
   let difference = 0;
