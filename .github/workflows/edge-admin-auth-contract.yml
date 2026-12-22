@@ -1,0 +1,971 @@
+name: Edge admin JWT migration tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "review/edge-admin-auth-migration-v1"
+    paths:
+      - "supabase/functions/**"
+      - "review/edge-admin-auth-migration-v1/**"
+      - ".github/workflows/edge-admin-auth-contract.yml"
+  pull_request:
+    paths:
+      - "supabase/functions/**"
+      - "review/edge-admin-auth-migration-v1/**"
+      - ".github/workflows/edge-admin-auth-contract.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  admin-auth-migration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out review candidate
+        uses: actions/checkout@v4
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check shared authorization helper, 31 preserved protected functions, new Pons V2 quote and fee-pipeline candidates, and two diagnostic candidates
+        run: |
+          deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/admin-auth.ts
+          deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/service-role-auth.ts
+          deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/pons-v2-curve-events.ts
+          failures=0
+          for function in \
+            central-wallet-capital-refresh central-wallet-balance-snapshot central-wallet-sell-valuation central-wallet-capital-allocator central-wallet-capital-plan central-wallet-funding-admin central-wallet-nbd-balance-refresh central-wallet-nbd-valuation-pipeline capital-readiness-smoke-test startup-capital-dashboard startup-capital-recovery-verifier queue-capital-coverage-gate outgoing-funds-recovery-gate round-cycle-route-readiness-gate admin-creator-fee-funding-dashboard creator-fee-admin-workflow creator-fee-central-wallet-deposit-verifier creator-fee-deposit-valuation nbd-admin nbd-verify nbd-relay-sequential-cycle-evaluator nbd-independent-inventory-evaluator pons-v3-usdg-nbb-route-quote cross-chain-recovery-qualification-gate internal-cross-chain-route-feasibility-engine round-cycle-live-six-leg-preflight round-cycle-independent-market-reference-collector pons-v2-usdg-nbb-curve-quote pons-v2-fee-verification-pipeline relay-message-correlation-verifier chain-settlement-reconciliation-writer transaction-settlement-evidence-reader cross-chain-two-sided-settlement-reconciler round-cycle-realized-pnl-audit nbd-nbb-internal-conversion-quote; do
+            if ! deno check --node-modules-dir=auto --no-lock "supabase/functions/$function/index.ts"; then
+              failures=$((failures + 1))
+            fi
+          done
+          if [ "$failures" -gt 0 ]; then
+            echo "$failures Edge Function(s) failed type-checking"
+            exit 1
+          fi
+      - name: Reject legacy password authentication in migrated function sources
+        run: |
+          if grep -R -nE 'NBD_ADMIN_PASSWORD|x-admin-password' supabase/functions/central-wallet-capital-refresh supabase/functions/central-wallet-balance-snapshot supabase/functions/central-wallet-sell-valuation supabase/functions/central-wallet-capital-allocator supabase/functions/central-wallet-capital-plan supabase/functions/central-wallet-funding-admin supabase/functions/central-wallet-nbd-balance-refresh supabase/functions/central-wallet-nbd-valuation-pipeline supabase/functions/capital-readiness-smoke-test supabase/functions/startup-capital-dashboard supabase/functions/startup-capital-recovery-verifier supabase/functions/queue-capital-coverage-gate supabase/functions/outgoing-funds-recovery-gate supabase/functions/round-cycle-route-readiness-gate supabase/functions/admin-creator-fee-funding-dashboard supabase/functions/creator-fee-admin-workflow supabase/functions/creator-fee-central-wallet-deposit-verifier supabase/functions/creator-fee-deposit-valuation supabase/functions/nbd-admin supabase/functions/nbd-verify supabase/functions/nbd-relay-sequential-cycle-evaluator supabase/functions/cross-chain-recovery-qualification-gate supabase/functions/internal-cross-chain-route-feasibility-engine supabase/functions/round-cycle-live-six-leg-preflight supabase/functions/relay-message-correlation-verifier supabase/functions/chain-settlement-reconciliation-writer supabase/functions/transaction-settlement-evidence-reader supabase/functions/cross-chain-two-sided-settlement-reconciler supabase/functions/round-cycle-realized-pnl-audit supabase/functions/nbd-nbb-internal-conversion-quote supabase/functions/round-cycle-independent-market-reference-collector supabase/functions/pons-v2-usdg-nbb-curve-quote; then
+            echo "Legacy administrator password authentication remains"
+            exit 1
+          fi
+      - name: Type-check migration contract tests
+        run: |
+          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/pons-machine-auth.test.ts
+          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/pons-curve-events.test.ts
+          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
+          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/migration-contract.test.ts
+      - name: Run authorization and migration contract tests
+        run: |
+          deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions,supabase/config.toml,.github/workflows,review/route-comparison-return-profit-v1/migrations review/edge-admin-auth-migration-v1/pons-curve-events.test.ts review/edge-admin-auth-migration-v1/pons-machine-auth.test.ts review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
+      - name: Probe live Supabase Auth getUser rejection path
+        env:
+          SUPABASE_URL: https://crcjqloicrucpygrzszb.supabase.co
+          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNyY2pxbG9pY3J1Y3B5Z3J6c3piIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNjc1OTIsImV4cCI6MjExMTc0MzU5Mn0.uW0lA82byM4rx0hyqwEgioC0vICpt1rj8OlhHplj-gQ
+        run: |
+          deno run --node-modules-dir=auto --no-lock --allow-env=SUPABASE_URL,SUPABASE_ANON_KEY --allow-net=crcjqloicrucpygrzszb.supabase.co review/edge-admin-auth-migration-v1/admin-auth-runtime-smoke.ts
+
+  read-only-inventory-evidence:
+    needs: admin-auth-migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Refresh independent market, wallet, quote and simulation evidence
+        env:
+          SUPABASE_URL: https://crcjqloicrucpygrzszb.supabase.co
+          SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNyY2pxbG9pY3J1Y3B5Z3J6c3piIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxNjc1OTIsImV4cCI6MjExMTc0MzU5Mn0.uW0lA82byM4rx0hyqwEgioC0vICpt1rj8OlhHplj-gQ"
+        run: |
+          node --input-type=module <<'NODE'
+          const SOL_RPC = "https://api.mainnet-beta.solana.com";
+          const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
+          const WALLET_SOL = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
+          const WALLET_RH = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
+          const NBD = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
+          const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+          const WSOL = "So11111111111111111111111111111111111111112";
+          const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
+          const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
+          const WETH = "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73";
+          const CONFIGURED_CURVE_CANDIDATE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
+          const V3_FACTORY = "0x1f7d7550b1b028f7571e69a784071f0205fd2efa";
+          const NBD_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
+          const NBB_AMOUNT = 100000n * 10n ** 18n;
+          const timeout = 25000;
+
+          async function getJson(url) {
+            const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+            const data = await response.json().catch(() => null);
+            if (!response.ok) throw new Error("HTTP " + response.status + " from " + new URL(url).hostname);
+            return data;
+          }
+          async function getResponse(url) {
+            const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+            const data = await response.json().catch(() => null);
+            return { http_status: response.status, data };
+          }
+          const SUPABASE_URL = process.env.SUPABASE_URL ?? "";
+          const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY ?? "";
+          let ponsCurveResolution = { http_status: null, data: null, error: "SUPABASE_ANON_KEY_UNAVAILABLE" };
+          if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+            try {
+              const resolverUrl = new URL(SUPABASE_URL + "/functions/v1/pons-v2-token-curve-resolver");
+              resolverUrl.searchParams.set("token_address", NBB);
+              const response = await fetch(resolverUrl, {
+                headers: { apikey: SUPABASE_ANON_KEY, authorization: "Bearer " + SUPABASE_ANON_KEY, accept: "application/json" },
+                signal: AbortSignal.timeout(timeout),
+              });
+              const data = await response.json().catch(() => null);
+              ponsCurveResolution = { http_status: response.status, data };
+            } catch (error) {
+              ponsCurveResolution = { http_status: null, data: null, error: String(error) };
+            }
+          }
+          const resolvedNbbCurve = ponsCurveResolution.data?.resolution_status === "RESOLVED_FROM_VERIFIED_ABI_AND_RECEIPT"
+            && String(ponsCurveResolution.data?.token_address ?? "").toLowerCase() === NBB.toLowerCase()
+            && /^0x[0-9a-fA-F]{40}$/.test(String(ponsCurveResolution.data?.curve_address ?? ""))
+            ? String(ponsCurveResolution.data.curve_address)
+            : null;
+          const ponsCurveAddressVerifiedForNbb = !!resolvedNbbCurve;
+          const CURVE = resolvedNbbCurve ?? CONFIGURED_CURVE_CANDIDATE;
+          let ponsCurveAbiInspection = { http_status: null, is_verified: false, abi_available: false, functions: [], error: "NBB_CURVE_NOT_RESOLVED" };
+          if (resolvedNbbCurve) {
+            try {
+              const response = await fetch("https://robinhoodchain.blockscout.com/api/v2/smart-contracts/" + resolvedNbbCurve, {
+                headers: { accept: "application/json" },
+                signal: AbortSignal.timeout(timeout),
+              });
+              const data = await response.json().catch(() => null);
+              const abi = Array.isArray(data?.abi) ? data.abi : [];
+              ponsCurveAbiInspection = {
+                http_status: response.status,
+                is_verified: data?.is_verified === true,
+                contract_name: data?.name ?? null,
+                abi_available: abi.length > 0,
+                abi_entry_count: abi.length,
+                functions: abi.filter((entry) => entry?.type === "function").map((entry) => ({
+                  name: entry.name,
+                  signature: entry.name + "(" + (entry.inputs ?? []).map((input) => input.type).join(",") + ")",
+                  state_mutability: entry.stateMutability ?? null,
+                  inputs: entry.inputs ?? [],
+                  outputs: entry.outputs ?? [],
+                })),
+                error: response.ok ? null : "BLOCKSCOUT_ABI_LOOKUP_FAILED",
+              };
+            } catch (error) {
+              ponsCurveAbiInspection = { http_status: null, is_verified: false, abi_available: false, functions: [], error: String(error) };
+            }
+          }
+          async function postJson(url, body) {
+            for (let attempt = 0; attempt < 4; attempt++) {
+              const response = await fetch(url, {
+                method: "POST",
+                headers: { "content-type": "application/json", accept: "application/json" },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(timeout),
+              });
+              const data = await response.json().catch(() => null);
+              if (response.status === 429 && attempt < 3) {
+                await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+                continue;
+              }
+              if (!response.ok || data?.error) throw new Error(data?.error?.message ?? "RPC HTTP " + response.status);
+              return data.result;
+            }
+            throw new Error("RPC rate limit retry budget exhausted");
+          }
+          const solRpc = (method, params) => postJson(SOL_RPC, { jsonrpc: "2.0", id: 1, method, params });
+          const rhRpc = (method, params) => postJson(RH_RPC, { jsonrpc: "2.0", id: 1, method, params });
+          // Robinhood RPC rejects eth_getLogs ranges above 100,000 blocks.
+          // Scan in 90,000-block inclusive windows and fail closed on any missing window.
+          const rhGetLogsChunked = async (filter, fromBlock, toBlock, chunkSize = 90000n) => {
+            const logs = [];
+            let cursor = BigInt(fromBlock);
+            const endBlock = BigInt(toBlock);
+            let windows = 0;
+            while (cursor <= endBlock) {
+              const end = cursor + chunkSize - 1n > endBlock ? endBlock : cursor + chunkSize - 1n;
+              const batch = await rhRpc("eth_getLogs", [{
+                ...filter,
+                fromBlock: "0x" + cursor.toString(16),
+                toBlock: "0x" + end.toString(16),
+              }]);
+              if (!Array.isArray(batch)) throw new Error("ETH_GETLOGS_NON_ARRAY_WINDOW_" + cursor.toString());
+              logs.push(...batch);
+              windows++;
+              cursor = end + 1n;
+            }
+            return { logs, windows, from_block: fromBlock.toString(), to_block: endBlock.toString(), complete: true };
+          };
+          const word = (address) => address.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+          const ethCall = (token, data) => rhRpc("eth_call", [{ to: token, data }, "latest"]);
+          const decodeUint = (hex) => BigInt(hex || "0x0");
+          const fmt = (value, decimals) => {
+            const divisor = 10n ** BigInt(decimals);
+            const whole = value / divisor;
+            const fraction = (value % divisor).toString().padStart(decimals, "0").replace(/0+$/, "");
+            return fraction ? whole + "." + fraction : whole.toString();
+          };
+          const sumTokenAccounts = (result) => (result?.value ?? []).reduce((sum, item) =>
+            sum + BigInt(item.account?.data?.parsed?.info?.tokenAmount?.amount ?? "0"), 0n);
+          const sumOwnerMint = (items, owner, mint) => (items ?? []).reduce((sum, item) =>
+            item.owner === owner && item.mint === mint ? sum + BigInt(item.uiTokenAmount?.amount ?? "0") : sum, 0n);
+
+          const PONS_V2_CURVE_BUY_SELECTOR = "0x59a87bc1";
+          const PONS_V2_CURVE_SELL_SELECTOR = "0xd04c6983";
+          const PONS_CURVE_BUY_TOPIC = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455";
+          const PONS_CURVE_SELL_TOPIC = "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df";
+          const PONS_SNIPE_TAX_CHARGED_TOPIC = "0x3bc39a5562b28f5fe8f36cecabfbaa12bb969acf05717994709225fc412a9934";
+          const PONS_SNIPE_TAX_EXEMPTED_TOPIC = "0xe4b7e48fbd47c2f602bacadee76ad33b16542ddb4997cfc0de04c311adcfa8c7";
+          const PONS_V2_FACTORY = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
+          const PONS_LAUNCH_SWEPT_TOPIC = "0xcdb72f157fd3666758a6ce201387ffb52038c7562e4fff352828da1096c4b6b4";
+          const PONS_POOL_GRADUATED_TOPIC = "0x0a44ef75df69c534f43cd6c1aa3ef8983065fe5fe79ef9e79f6494e6f258c259";
+          const PONS_GRADUATION_LOCKED_TOPIC = "0xa0a18f5bf205becee8b268d7cf69addab8548ae8ef361791464cf0e0e17c1361";
+          const PONS_LAUNCH_FORCE_SWEPT_TOPIC = "0x52c1a28345695afc7f6b7629133124dec5d61ee745affd65e4fd2a776bc05840";
+          const PONS_LAUNCH_GRADUATION_RESCUED_TOPIC = "0x7017304fdd491394686dce984eac721f0be1a22228346210f16694772bde44ca";
+          let ponsCurveTradeEvidence = { query_status: "CURVE_NOT_RESOLVED", events: [], query_window_blocks: 0, error: null };
+          let ponsCurveTradeReceipts = [];
+          if (ponsCurveAddressVerifiedForNbb) {
+            try {
+              const latestBlock = BigInt(await rhRpc("eth_blockNumber", []));
+              const walletTopic = "0x" + word(WALLET_RH);
+              const filters = [
+                [[PONS_CURVE_BUY_TOPIC, PONS_CURVE_SELL_TOPIC], walletTopic],
+                [[PONS_CURVE_BUY_TOPIC, PONS_CURVE_SELL_TOPIC], null, walletTopic],
+              ];
+              const fromBlock = latestBlock > 5000000n ? latestBlock - 5000000n : 0n;
+              const tradeScans = await Promise.all([
+                ...filters.map((topics) => rhGetLogsChunked({ address: CURVE, topics }, fromBlock, latestBlock)),
+                rhGetLogsChunked({
+                  address: CURVE,
+                  topics: [[PONS_SNIPE_TAX_CHARGED_TOPIC, PONS_SNIPE_TAX_EXEMPTED_TOPIC], walletTopic],
+                }, fromBlock, latestBlock),
+              ]);
+              const rawLogs = tradeScans.slice(0, filters.length).flatMap((scan) => scan.logs);
+              const rawSnipeTaxLogs = tradeScans[filters.length]?.logs ?? [];
+              ponsCurveTradeEvidence.scan_windows = tradeScans.map((scan) => scan.windows);
+              ponsCurveTradeEvidence.history_complete = tradeScans.every((scan) => scan.complete);
+              const uniqueLogs = [...new Map(rawLogs.map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()].sort((a, b) => BigInt(a.blockNumber) < BigInt(b.blockNumber) ? -1 : BigInt(a.blockNumber) > BigInt(b.blockNumber) ? 1 : Number(BigInt(a.logIndex) - BigInt(b.logIndex))).slice(-20);
+              const uniqueSnipeTaxLogs = [...new Map((rawSnipeTaxLogs ?? []).map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()];
+              const topicAddress = (topic) => "0x" + String(topic ?? "").slice(-40).toLowerCase();
+              const snipeTaxEvents = uniqueSnipeTaxLogs.map((log) => {
+                const charged = String(log.topics?.[0] ?? "").toLowerCase() === PONS_SNIPE_TAX_CHARGED_TOPIC;
+                const amountRaw = charged ? BigInt(log.data || "0x0") : null;
+                return {
+                  event: charged ? "SnipeTaxCharged" : "SnipeTaxExempted",
+                  transaction_hash: log.transactionHash,
+                  recipient: topicAddress(log.topics?.[1]),
+                  amount_quote_raw: amountRaw?.toString() ?? null,
+                  amount_quote_usdg: amountRaw === null ? null : fmt(amountRaw, 6),
+                  quote_asset: "USDG",
+                };
+              });
+              const snipeTaxByTx = new Map();
+              for (const event of snipeTaxEvents) {
+                const list = snipeTaxByTx.get(event.transaction_hash) ?? [];
+                list.push(event);
+                snipeTaxByTx.set(event.transaction_hash, list);
+              }
+              const decodeCurveLog = (log) => {
+                const words = String(log.data ?? "").replace(/^0x/, "").match(/.{64}/g) ?? [];
+                if (words.length < 4) return { transaction_hash: log.transactionHash, decode_status: "INVALID_EVENT_DATA" };
+                const values = words.slice(0, 4).map((wordHex) => BigInt("0x" + wordHex));
+                const isBuy = String(log.topics?.[0] ?? "").toLowerCase() === PONS_CURVE_BUY_TOPIC;
+                const taxEvents = snipeTaxByTx.get(log.transactionHash) ?? [];
+                const chargedTax = taxEvents.filter((event) => event.event === "SnipeTaxCharged")
+                  .reduce((sum, event) => sum + BigInt(event.amount_quote_raw ?? "0"), 0n);
+                const exempted = taxEvents.some((event) => event.event === "SnipeTaxExempted");
+                const feeRaw = values[2];
+                const baseFeeRaw = isBuy && (chargedTax > 0n || exempted) && feeRaw >= chargedTax ? feeRaw - chargedTax : null;
+                return {
+                  event: isBuy ? "CurveBuy" : "CurveSell",
+                  transaction_hash: log.transactionHash,
+                  block_number: log.blockNumber,
+                  log_index: log.logIndex,
+                  actor: topicAddress(log.topics?.[1]),
+                  recipient: topicAddress(log.topics?.[2]),
+                  ...(isBuy ? {
+                    quote_in_usdg: fmt(values[0], 6),
+                    tokens_out_nbb: fmt(values[1], 18),
+                  } : {
+                    tokens_in_nbb: fmt(values[0], 18),
+                    quote_out_usdg: fmt(values[1], 6),
+                  }),
+                  fee_amount_quote_raw: feeRaw.toString(),
+                  creator_tax_amount_quote_raw: values[3].toString(),
+                  fee_amount_quote: fmt(feeRaw, 6),
+                  creator_tax_amount_quote: fmt(values[3], 6),
+                  derived_base_fee_amount_quote_raw: baseFeeRaw?.toString() ?? null,
+                  snipe_tax_amount_quote_raw: isBuy && (chargedTax > 0n || exempted) ? chargedTax.toString() : null,
+                  snipe_tax_exempted: exempted,
+                  snipe_tax_component_amount_within_curve_buy_fee_field: isBuy && (chargedTax > 0n || exempted) && feeRaw >= chargedTax,
+                  quote_asset: "USDG",
+                  fee_semantics: isBuy ? "base_fee_plus_snipe_tax" : "base_fee",
+                  creator_tax_semantics: "creator_tax_paid_in_full",
+                  fee_and_creator_tax_amounts_independently_reconciled: false,
+                };
+              };
+              ponsCurveTradeEvidence = {
+                query_status: "READ_ONLY_CURVE_LOG_SCAN_COMPLETE",
+                curve_address: CURVE,
+                wallet_address: WALLET_RH,
+                from_block: "0x" + fromBlock.toString(16),
+                to_block: "0x" + latestBlock.toString(16),
+                query_window_blocks: Number(latestBlock - fromBlock),
+                events: uniqueLogs.map(decodeCurveLog),
+                snipe_tax_events: snipeTaxEvents,
+                error: null,
+              };
+              const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+              ponsCurveTradeReceipts = await Promise.all(uniqueLogs.map(async (tradeLog) => {
+                try {
+                  const receipt = await rhRpc("eth_getTransactionReceipt", [tradeLog.transactionHash]);
+                  const transfers = (receipt?.logs ?? []).filter((log) =>
+                    [NBB.toLowerCase(), USDG.toLowerCase()].includes(String(log.address ?? "").toLowerCase())
+                    && String(log.topics?.[0] ?? "").toLowerCase() === TRANSFER_TOPIC
+                  ).map((log) => {
+                    const isNbb = String(log.address).toLowerCase() === NBB.toLowerCase();
+                    return {
+                      token: isNbb ? "NBB" : "USDG",
+                      from: topicAddress(log.topics?.[1]),
+                      to: topicAddress(log.topics?.[2]),
+                      amount: fmt(BigInt(log.data || "0x0"), isNbb ? 18 : 6),
+                      raw_amount: BigInt(log.data || "0x0").toString(),
+                      log_index: log.logIndex,
+                      role_attribution: "UNCLASSIFIED_REQUIRES_INDEPENDENT_PONS_ROLE_EVIDENCE",
+                    };
+                  });
+                  const gasUsed = BigInt(receipt?.gasUsed ?? "0x0");
+                  const effectiveGasPrice = BigInt(receipt?.effectiveGasPrice ?? receipt?.gasPrice ?? "0x0");
+                  return {
+                    transaction_hash: tradeLog.transactionHash,
+                    receipt_status: receipt?.status === "0x1" ? "SUCCESS" : receipt?.status === "0x0" ? "FAILED" : "UNKNOWN",
+                    block_number: receipt?.blockNumber ?? tradeLog.blockNumber,
+                    gas_used: gasUsed.toString(),
+                    effective_gas_price_wei: effectiveGasPrice.toString(),
+                    gas_fee_wei: (gasUsed * effectiveGasPrice).toString(),
+                    token_transfers: transfers,
+                    fee_amounts_reconciled: false,
+                    fee_recipient_roles_verified: false,
+                  };
+                } catch (error) {
+                  return { transaction_hash: tradeLog.transactionHash, receipt_status: "RECEIPT_LOOKUP_FAILED", error: String(error), token_transfers: [] };
+                }
+              }));
+            } catch (error) {
+              ponsCurveTradeEvidence = { query_status: "READ_ONLY_CURVE_LOG_SCAN_FAILED", events: [], query_window_blocks: 0, error: String(error) };
+            }
+          }
+          const [nbdAccounts, usdcAccounts, solBalance, dexPairs, nbdPool, nbbPriceResponse, nbbPoolsResponse, usdgPriceResponse, geckoNbbPoolResponse] =
+            await Promise.all([
+              solRpc("getTokenAccountsByOwner", [WALLET_SOL, { mint: NBD }, { encoding: "jsonParsed", commitment: "confirmed" }]),
+              solRpc("getTokenAccountsByOwner", [WALLET_SOL, { mint: USDC }, { encoding: "jsonParsed", commitment: "confirmed" }]),
+              solRpc("getBalance", [WALLET_SOL, { commitment: "confirmed" }]),
+              getJson("https://api.dexscreener.com/token-pairs/v1/solana/" + NBD),
+              getJson("https://api.geckoterminal.com/api/v2/networks/solana/pools/" + NBD_POOL + "?include=base_token,quote_token"),
+              getJson("https://api.crius.sh/v1/robinhood/token/" + NBB + "/price"),
+              getJson("https://api.crius.sh/v1/robinhood/token/" + NBB + "/pools"),
+              getJson("https://api.crius.sh/v1/robinhood/token/" + USDG + "/price"),
+              getJson("https://api.geckoterminal.com/api/v2/networks/robinhood/pools/" + CURVE + "?include=base_token,quote_token"),
+            ]);
+
+          const nbdRaw = sumTokenAccounts(nbdAccounts);
+          const usdcRaw = sumTokenAccounts(usdcAccounts);
+          const solLamports = BigInt(solBalance.value);
+          const nbdPairsExact = (Array.isArray(dexPairs) ? dexPairs : []).filter((pair) =>
+            pair.chainId === "solana" &&
+            [pair.baseToken?.address, pair.quoteToken?.address].some((address) => address?.toLowerCase() === NBD.toLowerCase())
+          );
+          const bestNbdPair = [...nbdPairsExact].sort((a, b) => Number(b.liquidity?.usd ?? 0) - Number(a.liquidity?.usd ?? 0))[0] ?? null;
+          const nbdPoolAttrs = nbdPool?.data?.attributes ?? {};
+          const nbb = nbbPriceResponse?.data ?? {};
+          const usdg = usdgPriceResponse?.data ?? {};
+          const nbbPoolRows = nbbPoolsResponse?.data ?? [];
+          const nbbPool = nbbPoolRows.find((pool) => pool.pool?.toLowerCase() === CURVE.toLowerCase()) ?? null;
+          const geckoNbbAttrs = geckoNbbPoolResponse?.data?.attributes ?? {};
+
+          const relayRaw = await Promise.all([
+            getResponse("https://crcjqloicrucpygrzszb.supabase.co/functions/v1/nbd-relay-crosschain-quote-check"),
+            getResponse("https://crcjqloicrucpygrzszb.supabase.co/functions/v1/nbd-relay-reverse-quote-check"),
+          ]);
+          const relaySmokeQuotes = relayRaw.map((response) => ({
+            checker: response.data?.checker ?? null,
+            http_status: response.http_status,
+            relay_http_status: response.data?.http_status ?? null,
+            quote_found: response.data?.quote_found ?? false,
+            input: response.data?.input ?? response.data?.direction ?? null,
+            destination: response.data?.destination ?? null,
+            error_code: response.data?.error_code ?? null,
+            error: response.data?.error ?? null,
+            read_only: response.data?.read_only ?? null,
+            trading_enabled: response.data?.trading_enabled ?? null,
+          }));
+
+          const rhLatestBlock = BigInt(await rhRpc("eth_blockNumber", []));
+          const rhLookbackBlocks = 5000000n;
+          const rhFromBlock = "0x" + (rhLatestBlock > rhLookbackBlocks ? rhLatestBlock - rhLookbackBlocks : 0n).toString(16);
+          const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+          const walletTopic = "0x" + "0".repeat(24) + WALLET_RH.slice(2).toLowerCase();
+          const rhLogFilters = [
+            { address: NBB, topics: [transferTopic, walletTopic] },
+            { address: NBB, topics: [transferTopic, null, walletTopic] },
+            { address: USDG, topics: [transferTopic, walletTopic] },
+            { address: USDG, topics: [transferTopic, null, walletTopic] },
+          ];
+          const rhLogResults = [];
+          for (const filter of rhLogFilters) {
+            try { rhLogResults.push(await rhRpc("eth_getLogs", [{ ...filter, fromBlock: rhFromBlock, toBlock: "latest" }])); }
+            catch (error) { rhLogResults.push({ error: String(error), logs: [] }); }
+          }
+          const rhLogs = rhLogResults.flatMap((item) => Array.isArray(item) ? item : (item.logs ?? []));
+          const rhLogErrors = rhLogResults.filter((item) => !Array.isArray(item)).map((item) => item.error);
+          const rhTxDeltas = new Map();
+          const seenRhLogs = new Set();
+          for (const log of rhLogs) {
+            const key = String(log.transactionHash).toLowerCase() + ":" + String(log.logIndex).toLowerCase();
+            if (seenRhLogs.has(key)) continue;
+            seenRhLogs.add(key);
+            const token = String(log.address).toLowerCase();
+            const tokenName = token === NBB.toLowerCase() ? "NBB" : "USDG";
+            const fromWallet = String(log.topics?.[1] ?? "").toLowerCase() === walletTopic;
+            const toWallet = String(log.topics?.[2] ?? "").toLowerCase() === walletTopic;
+            const signedAmount = BigInt(log.data) * (toWallet ? 1n : fromWallet ? -1n : 0n);
+            const hash = String(log.transactionHash).toLowerCase();
+            if (!rhTxDeltas.has(hash)) rhTxDeltas.set(hash, { NBB: 0n, USDG: 0n, log_count: 0 });
+            const item = rhTxDeltas.get(hash);
+            item[tokenName] += signedAmount;
+            item.log_count += 1;
+          }
+          const rhReceiptRows = await Promise.all([...rhTxDeltas.entries()].map(async ([hash, delta]) => {
+            try {
+              const receipt = await rhRpc("eth_getTransactionReceipt", [hash]);
+              if (!receipt || String(receipt.from).toLowerCase() !== WALLET_RH.toLowerCase()) return null;
+              const block = await rhRpc("eth_getBlockByNumber", [receipt.blockNumber, false]);
+              const feeWei = BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice);
+              const usdgTransfers = (receipt.logs ?? []).filter((log) =>
+                String(log.address).toLowerCase() === USDG.toLowerCase() &&
+                String(log.topics?.[0] ?? "").toLowerCase() === transferTopic
+              ).map((log) => ({
+                from: "0x" + String(log.topics[1]).slice(-40).toLowerCase(),
+                to: "0x" + String(log.topics[2]).slice(-40).toLowerCase(),
+                amount_raw: BigInt(log.data).toString(),
+                amount_usdg: fmt(BigInt(log.data), 6),
+                log_index: BigInt(log.logIndex).toString(),
+              }));
+              const curveBuyEvents = (receipt.logs ?? []).filter((log) =>
+                String(log.address).toLowerCase() === CURVE.toLowerCase() &&
+                String(log.topics?.[0] ?? "").toLowerCase() === "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455"
+              ).map((log) => {
+                const words = String(log.data).slice(2).match(/.{64}/g) ?? [];
+                if (words.length < 4 || !log.topics?.[1] || !log.topics?.[2]) return { log_index: log.logIndex, decode_status: "INVALID_EVENT_DATA" };
+                const values = words.slice(0, 4).map((word) => BigInt("0x" + word));
+                const [quoteIn, tokensOut, fee, tax] = values;
+                return {
+                  log_index: BigInt(log.logIndex).toString(),
+                  event_signature: "CurveBuy(address indexed buyer,address indexed recipient,uint256 quoteIn,uint256 tokensOut,uint256 fee,uint256 tax)",
+                  topic0_source: "Public Pons/KingPad contract documentation; contract source ABI not independently verified",
+                  buyer: "0x" + String(log.topics[1]).slice(-40).toLowerCase(),
+                  recipient: "0x" + String(log.topics[2]).slice(-40).toLowerCase(),
+                  quote_in_raw: quoteIn.toString(),
+                  quote_in_usdg: fmt(quoteIn, 6),
+                  tokens_out_raw: tokensOut.toString(),
+                  tokens_out_nbb: fmt(tokensOut, 18),
+                  fee_raw: fee.toString(),
+                  fee_usdg: fmt(fee, 6),
+                  fee_bps_of_quote_in: quoteIn > 0n ? Number(fee * 10000n / quoteIn) : null,
+                  tax_raw: tax.toString(),
+                  tax_usdg: fmt(tax, 6),
+                  tax_bps_of_quote_in: quoteIn > 0n ? Number(tax * 10000n / quoteIn) : null,
+                  semantic_status: "DOCUMENTED_EVENT_LAYOUT; VERIFIED_CONTRACT_SOURCE_PENDING",
+                };
+              });
+              return {
+                transaction_hash: hash,
+                block_number: BigInt(receipt.blockNumber).toString(),
+                block_time: Number(BigInt(block.timestamp)),
+                transaction_status: receipt.status === "0x1" ? "SUCCESS" : "FAILED",
+                gas_used: BigInt(receipt.gasUsed).toString(),
+                effective_gas_price_wei: BigInt(receipt.effectiveGasPrice).toString(),
+                fee_wei: feeWei.toString(),
+                fee_eth: Number(feeWei) / 1e18,
+                token_deltas: {
+                  NBB: (delta.NBB < 0n ? "-" : "") + fmt(delta.NBB < 0n ? -delta.NBB : delta.NBB, 18),
+                  USDG: (delta.USDG < 0n ? "-" : "") + fmt(delta.USDG < 0n ? -delta.USDG : delta.USDG, 6),
+                },
+                transfer_log_count: delta.log_count,
+                usdg_transfer_logs: usdgTransfers,
+                pons_curve_buy_events: curveBuyEvents,
+                cycle_leg_linkage: "NONE",
+                pnl_eligible: false,
+              };
+            } catch (error) { return { transaction_hash: hash, receipt_error: String(error), cycle_leg_linkage: "NONE", pnl_eligible: false }; }
+          }));
+          const rhReceipts = rhReceiptRows.filter(Boolean);
+          let rhHistoricalPrice = { http_status: null, samples: [] };
+          if (rhReceipts.length) {
+            const times = rhReceipts.map((item) => item.block_time).filter(Number.isFinite);
+            const from = Math.min(...times) - 3600, to = Math.max(...times) + 3600;
+            const response = await getResponse("https://api.coingecko.com/api/v3/coins/robinhood-wrapped-eth-robinhood-chain/market_chart/range?vs_currency=usd&from=" + from + "&to=" + to);
+            rhHistoricalPrice = { http_status: response.http_status, samples: response.data?.prices ?? [] };
+          }
+          const rhReceiptFeeEvidence = rhReceipts.map((item) => {
+            const nearest = rhHistoricalPrice.samples.reduce((best, sample) => {
+              const delta = Math.abs(Number(sample[0]) / 1000 - item.block_time);
+              return !best || delta < best.delta ? { time: Number(sample[0]) / 1000, price: Number(sample[1]), delta } : best;
+            }, null);
+            return {
+              ...item,
+              historical_eth_usd: nearest?.price ?? null,
+              historical_price_sample_time: nearest ? new Date(nearest.time * 1000).toISOString() : null,
+              historical_price_delta_seconds: nearest?.delta ?? null,
+              fee_usd_at_nearest_historical_sample: nearest ? item.fee_eth * nearest.price : null,
+              historical_price_source: nearest ? "CoinGecko Robinhood WETH/USD hourly sample; WETH proxy for native ETH" : "UNAVAILABLE",
+            };
+          });
+
+          const solSignatures = await solRpc("getSignaturesForAddress", [WALLET_SOL, { limit: 5, commitment: "confirmed" }]);
+          const solReceiptRows = await Promise.all((solSignatures ?? []).map(async (signatureRow) => {
+            try {
+              const tx = await solRpc("getTransaction", [signatureRow.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" }]);
+              if (!tx?.meta) return { signature: signatureRow.signature, receipt_status: "UNAVAILABLE", cycle_leg_linkage: "NONE", pnl_eligible: false };
+              const ownerMintRaw = (balances, mint) => (balances ?? []).filter((item) => item.owner === WALLET_SOL && item.mint === mint)
+                .reduce((sum, item) => sum + BigInt(item.uiTokenAmount?.amount ?? "0"), 0n);
+              const deltaNbd = ownerMintRaw(tx.meta.postTokenBalances, NBD) - ownerMintRaw(tx.meta.preTokenBalances, NBD);
+              const deltaUsdc = ownerMintRaw(tx.meta.postTokenBalances, USDC) - ownerMintRaw(tx.meta.preTokenBalances, USDC);
+              const signed = (value, decimals) => (value < 0n ? "-" : "") + fmt(value < 0n ? -value : value, decimals);
+              return {
+                signature: signatureRow.signature,
+                block_time: tx.blockTime ?? signatureRow.blockTime ?? null,
+                transaction_status: tx.meta.err === null ? "SUCCESS" : "FAILED",
+                error: tx.meta.err ?? null,
+                fee_lamports: Number(tx.meta.fee ?? 0),
+                fee_sol: Number(tx.meta.fee ?? 0) / 1e9,
+                compute_units_consumed: tx.meta.computeUnitsConsumed ?? null,
+                token_deltas: { NBD: signed(deltaNbd, 6), USDC: signed(deltaUsdc, 6) },
+                cycle_leg_linkage: "NONE",
+                pnl_eligible: false,
+              };
+            } catch (error) {
+              return { signature: signatureRow.signature, receipt_error: String(error), cycle_leg_linkage: "NONE", pnl_eligible: false };
+            }
+          }));
+          const solReceiptTimes = solReceiptRows.map((item) => item.block_time).filter((value) => Number.isFinite(value));
+          let solHistoricalPrice = { http_status: null, samples: [] };
+          if (solReceiptTimes.length) {
+            const from = Math.min(...solReceiptTimes) - 3600, to = Math.max(...solReceiptTimes) + 3600;
+            const response = await getResponse("https://api.coingecko.com/api/v3/coins/solana/market_chart/range?vs_currency=usd&from=" + from + "&to=" + to);
+            solHistoricalPrice = { http_status: response.http_status, samples: response.data?.prices ?? [] };
+          }
+          const solReceiptFeeEvidence = solReceiptRows.map((item) => {
+            const nearest = item.block_time === null || item.block_time === undefined ? null : solHistoricalPrice.samples.reduce((best, sample) => {
+              const delta = Math.abs(Number(sample[0]) / 1000 - item.block_time);
+              return !best || delta < best.delta ? { time: Number(sample[0]) / 1000, price: Number(sample[1]), delta } : best;
+            }, null);
+            return {
+              ...item,
+              historical_sol_usd: nearest?.price ?? null,
+              historical_price_sample_time: nearest ? new Date(nearest.time * 1000).toISOString() : null,
+              historical_price_delta_seconds: nearest?.delta ?? null,
+              fee_usd_at_nearest_historical_sample: nearest && item.fee_sol !== undefined ? item.fee_sol * nearest.price : null,
+              historical_price_source: nearest ? "CoinGecko SOL/USD hourly sample" : "UNAVAILABLE",
+            };
+          });
+
+          const V3_FEE_TIERS = [100, 500, 3000, 10000];
+          const v3PoolChecks = await Promise.all(
+            [["USDG_WETH", USDG, WETH], ["WETH_NBB", WETH, NBB]].flatMap(([pair, tokenA, tokenB]) =>
+              V3_FEE_TIERS.map(async (fee) => {
+                const data = "0x1698ee82" + word(tokenA) + word(tokenB) + BigInt(fee).toString(16).padStart(64, "0");
+                const pool = await ethCall(V3_FACTORY, data);
+                const address = pool === "0x" ? null : "0x" + pool.slice(-40);
+                const exists = !!address && address.toLowerCase() !== "0x0000000000000000000000000000000000000000";
+                return { pair, fee_tier_units: fee, fee_tier_percent: String(fee / 10000) + "%", pool_address: exists ? address : null, exists };
+              })
+            )
+          );
+          const v3UsdWethPools = v3PoolChecks.filter((item) => item.pair === "USDG_WETH" && item.exists);
+          const v3WethNbbPools = v3PoolChecks.filter((item) => item.pair === "WETH_NBB" && item.exists);
+          const v3RoutePoolAvailable = v3UsdWethPools.length > 0 && v3WethNbbPools.length > 0;
+
+          const [nbbBalanceHex, usdgBalanceHex, nbbAllowanceHex, usdgAllowanceHex, ethBalanceHex, gasPriceHex,
+                 ponsReserveHex, ponsFeeHex, creatorTaxHex] = await Promise.all([
+            ethCall(NBB, "0x70a08231" + word(WALLET_RH)),
+            ethCall(USDG, "0x70a08231" + word(WALLET_RH)),
+            ethCall(NBB, "0xdd62ed3e" + word(WALLET_RH) + word(CURVE)),
+            ethCall(USDG, "0xdd62ed3e" + word(WALLET_RH) + word(CURVE)),
+            rhRpc("eth_getBalance", [WALLET_RH, "latest"]),
+            rhRpc("eth_gasPrice", []),
+            ethCall(CURVE, "0x4f1f58fd"),
+            ethCall(CURVE, "0x24a9d853"),
+            ethCall(CURVE, "0xc1bb8901"),
+          ]);
+          const nbbRaw = decodeUint(nbbBalanceHex);
+          const usdgRaw = decodeUint(usdgBalanceHex);
+          const nbbAllowanceRaw = decodeUint(nbbAllowanceHex);
+          const usdgAllowanceRaw = decodeUint(usdgAllowanceHex);
+          const ponsReserveRaw = decodeUint(ponsReserveHex);
+          const launchEvent = (ponsCurveResolution.data?.decoded_factory_events ?? []).find((event) => event.event_name === "TokenLaunched");
+          const graduationThresholdRaw = BigInt(launchEvent?.fields?.find((field) => field.name === "graduationThreshold")?.value ?? "0");
+          let ponsGraduationEvidence = { status: "UNKNOWN_GRADUATION_HISTORY", history_complete: false, events: [], error: "NBB_CURVE_NOT_RESOLVED" };
+          if (ponsCurveAddressVerifiedForNbb) {
+            try {
+              const launchTxHash = ponsCurveResolution.data?.tx_hash ?? ponsCurveResolution.data?.factory_launch_transaction_hash;
+              if (!launchTxHash) throw new Error("Pons launch transaction hash missing.");
+              const launchReceipt = await rhRpc("eth_getTransactionReceipt", [launchTxHash]);
+              if (!launchReceipt?.blockNumber) throw new Error("Pons launch receipt block missing.");
+              const launchBlock = BigInt(launchReceipt.blockNumber);
+              const latestBlock = BigInt(await rhRpc("eth_blockNumber", []));
+              const lifecycleScan = await rhGetLogsChunked({
+                address: PONS_V2_FACTORY,
+                topics: [[PONS_LAUNCH_SWEPT_TOPIC, PONS_POOL_GRADUATED_TOPIC, PONS_GRADUATION_LOCKED_TOPIC, PONS_LAUNCH_FORCE_SWEPT_TOPIC, PONS_LAUNCH_GRADUATION_RESCUED_TOPIC], "0x" + word(NBB)],
+              }, launchBlock, latestBlock);
+              const lifecycleLogs = lifecycleScan.logs;
+              const events = (lifecycleLogs ?? []).map((log) => {
+                const topic = String(log.topics?.[0] ?? "").toLowerCase();
+                const event = topic === PONS_POOL_GRADUATED_TOPIC ? "PoolGraduated"
+                  : topic === PONS_LAUNCH_SWEPT_TOPIC ? "LaunchSwept"
+                  : topic === PONS_GRADUATION_LOCKED_TOPIC ? "GraduationTokensPermanentlyLocked"
+                  : topic === PONS_LAUNCH_FORCE_SWEPT_TOPIC ? "LaunchForceSwept"
+                  : topic === PONS_LAUNCH_GRADUATION_RESCUED_TOPIC ? "LaunchGraduationRescued" : "UNKNOWN";
+                return { event, transaction_hash: log.transactionHash, block_number: log.blockNumber };
+              });
+              const graduated = events.some((event) => event.event === "PoolGraduated" || event.event === "GraduationTokensPermanentlyLocked");
+              const swept = events.some((event) => event.event === "LaunchSwept" || event.event === "LaunchForceSwept");
+              const rescued = events.some((event) => event.event === "LaunchGraduationRescued");
+              ponsGraduationEvidence = {
+                status: graduated ? "GRADUATED" : rescued ? "RESCUED_NEEDS_REVIEW" : swept ? "SWEPT_AWAITING_POOL" : "ACTIVE_PRE_GRADUATION",
+                history_complete: lifecycleScan.complete === true,
+                scan_windows: lifecycleScan.windows,
+                launch_block: "0x" + launchBlock.toString(16),
+                scanned_through_block: "0x" + latestBlock.toString(16),
+                events,
+                error: null,
+              };
+            } catch (error) {
+              ponsGraduationEvidence = { status: "UNKNOWN_GRADUATION_HISTORY", history_complete: false, events: [], error: String(error) };
+            }
+          }
+          const ponsGraduationStatus = ponsGraduationEvidence.status === "ACTIVE_PRE_GRADUATION" && graduationThresholdRaw > 0n && ponsReserveRaw >= graduationThresholdRaw
+            ? "GRADUATION_PENDING" : ponsGraduationEvidence.status;
+          ponsGraduationEvidence.status = ponsGraduationStatus;
+          const ponsCurveGraduated = ponsGraduationStatus === "GRADUATED";
+          const ponsCurveActive = ponsCurveAddressVerifiedForNbb && ponsGraduationStatus === "ACTIVE_PRE_GRADUATION" && ponsGraduationEvidence.history_complete === true;
+          const nbbSellRaw = nbbRaw < nbbAllowanceRaw ? nbbRaw : nbbAllowanceRaw;
+          const usdgBuyRaw = usdgRaw < usdgAllowanceRaw ? usdgRaw : usdgAllowanceRaw;
+          // First obtain read-only expected outputs with minOut=0, then separately
+          // simulate the same calls with the configured 50 bps minimum-output bound.
+          // queue_controls.max_slippage_bps was independently read as 50 bps for this run.
+          const ponsMinOutSlippageBps = 50n;
+          const ponsSellQuoteCallData = PONS_V2_CURVE_SELL_SELECTOR + nbbSellRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
+          const ponsBuyQuoteCallData = PONS_V2_CURVE_BUY_SELECTOR + usdgBuyRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
+          const [ponsSellQuoteCall, ponsBuyQuoteCall] = ponsCurveActive ? await Promise.all([
+            nbbSellRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsSellQuoteCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "NBB balance/allowance is zero" }),
+            usdgBuyRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsBuyQuoteCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "USDG balance/allowance is zero" }),
+          ]) : [
+            { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
+            { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
+          ];
+          const ponsQuoteHex = ponsSellQuoteCall.ok ? ponsSellQuoteCall.value : null;
+          const ponsBuyQuoteHex = ponsBuyQuoteCall.ok ? ponsBuyQuoteCall.value : null;
+          const ponsQuoteRaw = ponsQuoteHex ? decodeUint(ponsQuoteHex) : 0n;
+          const ponsBuyQuoteRaw = ponsBuyQuoteHex ? decodeUint(ponsBuyQuoteHex) : 0n;
+          const ponsSellMinOutRaw = ponsQuoteRaw > 0n ? ponsQuoteRaw * (10000n - ponsMinOutSlippageBps) / 10000n : 0n;
+          const ponsBuyMinOutRaw = ponsBuyQuoteRaw > 0n ? ponsBuyQuoteRaw * (10000n - ponsMinOutSlippageBps) / 10000n : 0n;
+          const ponsSellProtectedCallData = PONS_V2_CURVE_SELL_SELECTOR + nbbSellRaw.toString(16).padStart(64, "0") + ponsSellMinOutRaw.toString(16).padStart(64, "0") + word(WALLET_RH);
+          const ponsBuyProtectedCallData = PONS_V2_CURVE_BUY_SELECTOR + usdgBuyRaw.toString(16).padStart(64, "0") + ponsBuyMinOutRaw.toString(16).padStart(64, "0") + word(WALLET_RH);
+          const [ponsSellCall, ponsSellGas, ponsBuyCall, ponsBuyGas] = ponsCurveActive ? await Promise.all([
+            ponsSellMinOutRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsSellProtectedCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "No valid NBB→USDG quote for minimum-output simulation" }),
+            ponsSellMinOutRaw > 0n ? rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsSellProtectedCallData }]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "No valid NBB→USDG quote for gas estimate" }),
+            ponsBuyMinOutRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsBuyProtectedCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "No valid USDG→NBB quote for minimum-output simulation" }),
+            ponsBuyMinOutRaw > 0n ? rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsBuyProtectedCallData }]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "No valid USDG→NBB quote for gas estimate" }),
+          ]) : [
+            { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
+            { ok: false, error: "Curve is not active" },
+            { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
+            { ok: false, error: "Curve is not active" },
+          ];
+          const ponsGasHex = ponsSellGas.ok ? ponsSellGas.value : null;
+          const ponsBuyGasHex = ponsBuyGas.ok ? ponsBuyGas.value : null;
+          const ethUsd = Number(usdg.eth_usd ?? 0);
+          const rhGasCostUsd = ponsGasHex ? Number(decodeUint(ponsGasHex) * decodeUint(gasPriceHex)) / 1e18 * ethUsd : null;
+          const ponsBuyGasCostUsd = ponsBuyGasHex ? Number(decodeUint(ponsBuyGasHex) * decodeUint(gasPriceHex)) / 1e18 * ethUsd : null;
+
+          const [solPrice, dexSolPairs] = await Promise.all([
+            getJson("https://api.jup.ag/price/v3?ids=" + WSOL),
+            getJson("https://api.dexscreener.com/token-pairs/v1/solana/" + WSOL),
+          ]);
+          const solUsd = Number(solPrice?.[WSOL]?.usdPrice ?? 0);
+          let solFeeUsd = null;
+
+          const sizePercents = [1, 5, 10, 100];
+          const sizeQuotes = await Promise.all(sizePercents.map(async (percent) => {
+            const amount = nbdRaw * BigInt(percent) / 100n;
+            if (amount <= 0n) return { percent, ok: false, error: "amount rounds to zero" };
+            const url = new URL("https://api.jup.ag/swap/v2/order");
+            url.searchParams.set("inputMint", NBD);
+            url.searchParams.set("outputMint", USDC);
+            url.searchParams.set("amount", amount.toString());
+            url.searchParams.set("taker", WALLET_SOL);
+            url.searchParams.set("maxSupportedTransactionVersion", "0");
+            const quoteResponse = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+            const quote = await quoteResponse.json().catch(() => null);
+            if (!quoteResponse.ok || !quote?.transaction) {
+              return { percent, ok: false, error: quote?.errorMessage ?? "Jupiter order unavailable", http_status: quoteResponse.status };
+            }
+            const simulation = await solRpc("simulateTransaction", [
+              quote.transaction,
+              { encoding: "base64", commitment: "confirmed", sigVerify: false, replaceRecentBlockhash: true, innerInstructions: false },
+            ]);
+            const value = simulation?.value ?? {};
+            const pre = sumOwnerMint(value.preTokenBalances, WALLET_SOL, USDC);
+            const post = sumOwnerMint(value.postTokenBalances, WALLET_SOL, USDC);
+            const nbdPost = sumOwnerMint(value.postTokenBalances, WALLET_SOL, NBD);
+            return {
+              percent,
+              ok: value.err === null,
+              simulated_usdc_output: post >= pre ? fmt(post - pre, 6) : null,
+              wallet_nbd_after: fmt(nbdPost, 6),
+              quote_usdc_output: quote.outAmount ? fmt(BigInt(quote.outAmount), 6) : null,
+              minimum_usdc_output: quote.otherAmountThreshold ? fmt(BigInt(quote.otherAmountThreshold), 6) : null,
+              price_impact_pct: quote.priceImpactPct ?? null,
+              guaranteed_price: quote.guaranteedPrice ?? null,
+              route_pool: quote.routePlan?.[0]?.swapInfo?.ammKey ?? null,
+              simulation_fee_lamports: value.fee ?? null,
+              simulation_units: value.unitsConsumed ?? null,
+              simulation_error: value.err ?? null,
+            };
+          }));
+
+          const usdcEntryAmount = usdcRaw >= 300000n ? 300000n : usdcRaw;
+          let usdcToNbdEntryQuote = { ok: false, error: "No USDC balance available", pnl_eligible: false };
+          if (usdcEntryAmount > 0n) {
+            try {
+              const url = new URL("https://api.jup.ag/swap/v2/order");
+              url.searchParams.set("inputMint", USDC);
+              url.searchParams.set("outputMint", NBD);
+              url.searchParams.set("amount", usdcEntryAmount.toString());
+              url.searchParams.set("taker", WALLET_SOL);
+              url.searchParams.set("maxSupportedTransactionVersion", "0");
+              const quoteResponse = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+              const quote = await quoteResponse.json().catch(() => null);
+              if (!quoteResponse.ok || !quote?.transaction) {
+                usdcToNbdEntryQuote = { ok: false, http_status: quoteResponse.status, error: quote?.errorMessage ?? "Jupiter USDC→NBD order unavailable", pnl_eligible: false };
+              } else {
+                const simulation = await solRpc("simulateTransaction", [
+                  quote.transaction,
+                  { encoding: "base64", commitment: "confirmed", sigVerify: false, replaceRecentBlockhash: true, innerInstructions: false },
+                ]);
+                const value = simulation?.value ?? {};
+                const preNbd = sumOwnerMint(value.preTokenBalances, WALLET_SOL, NBD);
+                const postNbd = sumOwnerMint(value.postTokenBalances, WALLET_SOL, NBD);
+                const preUsdc = sumOwnerMint(value.preTokenBalances, WALLET_SOL, USDC);
+                const postUsdc = sumOwnerMint(value.postTokenBalances, WALLET_SOL, USDC);
+                usdcToNbdEntryQuote = {
+                  ok: value.err === null,
+                  input_usdc: fmt(usdcEntryAmount, 6),
+                  full_wallet_usdc_balance: fmt(usdcRaw, 6),
+                  simulated_nbd_output: postNbd >= preNbd ? fmt(postNbd - preNbd, 6) : null,
+                  simulated_usdc_spent: preUsdc >= postUsdc ? fmt(preUsdc - postUsdc, 6) : null,
+                  quote_nbd_output: quote.outAmount ? fmt(BigInt(quote.outAmount), 6) : null,
+                  minimum_nbd_output: quote.otherAmountThreshold ? fmt(BigInt(quote.otherAmountThreshold), 6) : null,
+                  price_impact_pct: quote.priceImpactPct ?? null,
+                  guaranteed_price: quote.guaranteedPrice ?? null,
+                  route_pool: quote.routePlan?.[0]?.swapInfo?.ammKey ?? null,
+                  simulation_fee_lamports: value.fee ?? null,
+                  simulation_units: value.unitsConsumed ?? null,
+                  simulation_error: value.err ?? null,
+                  pnl_eligible: false,
+                };
+              }
+            } catch (error) {
+              usdcToNbdEntryQuote = { ok: false, error: String(error), pnl_eligible: false };
+            }
+          }
+
+          const fullSimulationFee = Number(sizeQuotes.find((item) => item.percent === 100)?.simulation_fee_lamports ?? 0);
+          solFeeUsd = solUsd > 0 && fullSimulationFee > 0 ? fullSimulationFee / 1e9 * solUsd : null;
+
+          const nbdPrice = Number(nbdPoolAttrs.base_token_price_usd ?? 0);
+          const nbdLiquidity = Number(nbdPoolAttrs.reserve_in_usd ?? 0);
+          const nbdVolume = Number(nbdPoolAttrs.volume_usd?.h24 ?? 0);
+          const nbbLiquidity = Number(nbb.liquidity_usd ?? 0);
+          const nbbQuoteLiquidity = Number(nbb.quote_liquidity_usd ?? 0);
+          const nbbVolume = Number(nbbPool?.volume_24h_usd ?? nbbPool?.volume_usd?.h24 ?? 0);
+          const nbbSpot = Number(nbb.usd ?? 0);
+          const ponsOut = Number(fmt(ponsQuoteRaw, 6));
+          const ponsInputNbb = Number(fmt(nbbSellRaw, 18));
+          const ponsSpotValue = ponsInputNbb * nbbSpot;
+          const ponsVsSpotBps = ponsSpotValue > 0 ? Math.round((ponsOut / ponsSpotValue - 1) * 10000) : null;
+
+          const summary = {
+            observed_at: new Date().toISOString(),
+            safety: {
+              read_only: true,
+              trading_enabled: false,
+              signing_enabled: false,
+              broadcasting_enabled: false,
+              swaps_enabled: false,
+              approvals_enabled: false,
+              transfers_enabled: false,
+              payouts_enabled: false,
+              transactions_signed: false,
+              transactions_broadcast: false,
+              approvals_requested: false,
+              wallet_funds_changed: false,
+              note: "Read-only RPC account/receipt/log reads, Jupiter unsigned order requests and Solana simulateTransaction only; no signatures or broadcasts.",
+            },
+            inventory: {
+              solana_slot: nbdAccounts.context?.slot ?? null,
+              solana_NBD: fmt(nbdRaw, 6),
+              solana_USDC: fmt(usdcRaw, 6),
+              solana_SOL: fmt(solLamports, 9),
+              robinhood_NBB: fmt(nbbRaw, 18),
+              robinhood_USDG: fmt(usdgRaw, 6),
+              robinhood_ETH: fmt(decodeUint(ethBalanceHex), 18),
+              NBB_allowance_to_Pons: fmt(nbbAllowanceRaw, 18),
+              USDG_allowance_to_Pons: fmt(usdgAllowanceRaw, 6),
+            },
+            market: {
+              NBD_GeckoTerminal: {
+                pool: nbdPoolAttrs.address ?? NBD_POOL,
+                price_usd: nbdPrice,
+                reserve_usd: nbdLiquidity,
+                volume_24h_usd: nbdVolume,
+                transactions_24h: nbdPoolAttrs.transactions?.h24 ?? null,
+                DexScreener_exact_pairs: nbdPairsExact.length,
+                meets_1000_liquidity_100_volume_gate: nbdLiquidity >= 1000 && nbdVolume >= 100,
+              },
+              NBB_GeckoTerminal: {
+                price_usd: Number(geckoNbbAttrs.base_token_price_usd ?? 0),
+                reserve_usd: Number(geckoNbbAttrs.reserve_in_usd ?? 0),
+                volume_24h_usd: Number(geckoNbbAttrs.volume_usd?.h24 ?? 0),
+                transactions_24h: geckoNbbAttrs.transactions?.h24 ?? null,
+              },
+              NBB_Crius: {
+                price_usd: nbbSpot,
+                confidence: nbb.confidence ?? null,
+                liquidity_usd: nbbLiquidity,
+                quote_liquidity_usd: nbbQuoteLiquidity,
+                thin_liquidity: nbb.thin_liquidity ?? null,
+                pool: nbb.source_pool ?? null,
+                swaps_indexed: nbbPool?.swaps_indexed ?? null,
+                meets_1000_liquidity_100_volume_gate: nbbLiquidity >= 1000 && nbbVolume >= 100,
+              },
+              USDG_Crius: {
+                price_usd: Number(usdg.usd ?? 0),
+                confidence: usdg.confidence ?? null,
+                liquidity_usd: Number(usdg.liquidity_usd ?? 0),
+                source_pool: usdg.source_pool ?? null,
+                block: usdgPriceResponse?.meta?.block ?? null,
+                lag_ms: usdgPriceResponse?.meta?.lag_ms ?? null,
+              },
+              SOL: {
+                jupiter_price_usd: solUsd,
+                dexscreener_pairs: Array.isArray(dexSolPairs) ? dexSolPairs.length : null,
+                solana_fee_usd_estimate: solFeeUsd,
+              },
+            },
+            liquidation: {
+              USDG_to_NBB_Uniswap_V3_pool_checks: v3PoolChecks,
+              USDG_to_NBB_Uniswap_V3_route_pool_available: v3RoutePoolAvailable,
+              Pons_V3_pool_check_role: "DIAGNOSTIC_ONLY_NOT_APPLICABLE_TO_UNGRADUATED_PONS_V2_NBB",
+              Relay_cross_chain_quote_smoke_tests: relaySmokeQuotes,
+              Robinhood_recent_receipt_fee_evidence: { lookback_blocks: Number(rhLookbackBlocks), log_errors: rhLogErrors, receipts: rhReceiptFeeEvidence },
+              Solana_recent_receipt_fee_evidence: solReceiptFeeEvidence,
+              Jupiter_USDC_to_NBD_entry_quote: usdcToNbdEntryQuote,
+              Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
+              Pons_V2_NBB_curve_resolution: ponsCurveResolution,
+              Pons_V2_NBB_curve_abi: ponsCurveAbiInspection,
+              Pons_V2_NBB_curve_trade_events: ponsCurveTradeEvidence,
+              Pons_V2_NBB_curve_snipe_tax_events: ponsCurveTradeEvidence.snipe_tax_events ?? [],
+              Pons_V2_NBB_curve_trade_receipts: ponsCurveTradeReceipts,
+              Pons_V2_curve_state: {
+                curve_address_verified_for_nbb: ponsCurveAddressVerifiedForNbb,
+                curve_address: CURVE,
+                pair_token: ponsCurveResolution.data?.pair_token ?? null,
+                quote_asset: "USDG",
+                graduation_threshold_raw: graduationThresholdRaw.toString(),
+                graduation_threshold_usdg: fmt(graduationThresholdRaw, 6),
+                curve_quote_reserve_raw: ponsReserveRaw.toString(),
+                curve_quote_reserve_usdg: fmt(ponsReserveRaw, 6),
+                is_graduated: ponsCurveGraduated,
+                is_active: ponsCurveActive,
+                graduation_status: ponsGraduationEvidence.status,
+                graduation_evidence: ponsGraduationEvidence,
+                next_venue: ponsCurveGraduated ? "UNISWAP_V4_PONS_V2_HOOK" : ponsCurveActive ? "PONS_V2_BONDING_CURVE" : "NO_TRADE_VENUE_CONFIRMED",
+              },
+              Pons_USDG_to_NBB: {
+                quote_method: "PonsV2BondingCurve.buy(uint256,uint256,address)",
+                amount_usdg: fmt(usdgBuyRaw, 6),
+                wallet_usdg_balance: fmt(usdgRaw, 6),
+                current_usdg_allowance: fmt(usdgAllowanceRaw, 6),
+                allowance_coverage_pct: usdgRaw > 0n ? Number(usdgAllowanceRaw * 1000000n / usdgRaw) / 10000 : 0,
+                quoted_nbb_output: ponsBuyQuoteHex ? fmt(ponsBuyQuoteRaw, 18) : null,
+                min_output_slippage_bps: Number(ponsMinOutSlippageBps),
+                min_output_nbb_raw: ponsBuyMinOutRaw > 0n ? ponsBuyMinOutRaw.toString() : null,
+                min_output_simulation_status: ponsBuyCall.ok ? "PASSED" : "FAILED",
+                min_output_simulation_error: ponsBuyCall.error ?? null,
+                gas_estimate_units: ponsBuyGasHex ? decodeUint(ponsBuyGasHex).toString() : null,
+                estimated_gas_usd: ponsBuyGasCostUsd,
+                quote_status: ponsBuyQuoteHex ? "READ_ONLY_ETH_CALL_QUOTE" : "NOT_QUOTED",
+                quote_error: ponsBuyCall.error ?? null,
+                execution_enabled: false,
+              },
+              Pons_NBB_to_USDG: {
+                configured_curve_candidate: CONFIGURED_CURVE_CANDIDATE,
+                curve_address_used: CURVE,
+                curve_address_verified_for_nbb: ponsCurveAddressVerifiedForNbb,
+                quote_eligible: ponsCurveActive && !!ponsQuoteHex && ponsSellCall.ok,
+                amount_nbb: fmt(nbbSellRaw, 18),
+                full_wallet_balance_nbb: fmt(nbbRaw, 18),
+                current_allowance_nbb: fmt(nbbAllowanceRaw, 18),
+                allowance_coverage_pct: nbbRaw > 0n ? Number(nbbAllowanceRaw * 100000000n / nbbRaw) / 1000000 : null,
+                full_inventory_quote_status: nbbAllowanceRaw < nbbRaw ? "NOT_QUOTED_ALLOWANCE_INSUFFICIENT" : "FULL_BALANCE_ALLOWANCE_AVAILABLE",
+                quote_basis: "min(full wallet balance, current Pons allowance)",
+                quoted_usdg_output: ponsQuoteHex ? fmt(ponsQuoteRaw, 6) : null,
+                min_output_slippage_bps: Number(ponsMinOutSlippageBps),
+                min_output_usdg_raw: ponsSellMinOutRaw > 0n ? ponsSellMinOutRaw.toString() : null,
+                min_output_simulation_status: ponsSellCall.ok ? "PASSED" : "FAILED",
+                min_output_simulation_error: ponsSellCall.error ?? null,
+                quote_status: ponsQuoteHex ? "READ_ONLY_ETH_CALL_QUOTE" : "NOT_QUOTED",
+                quote_error: ponsSellCall.error ?? null,
+                reserve_usdg: fmt(ponsReserveRaw, 6),
+                contract_fee_bps: Number(decodeUint(ponsFeeHex)),
+                creator_tax_bps: Number(decodeUint(creatorTaxHex)),
+                estimated_gas_units: ponsGasHex ? decodeUint(ponsGasHex).toString() : null,
+                estimated_gas_usd: rhGasCostUsd,
+                execution_enabled: false,
+                quote_vs_nbb_spot_bps_before_other_fees: ponsVsSpotBps,
+              },
+            },
+            qualification: {
+              market_evidence_ready: nbdLiquidity >= 1000 && nbdVolume >= 100 && nbbLiquidity >= 1000 && nbbVolume >= 100 && nbb.confidence === "high",
+              full_round_trip_proven: false,
+              net_profit_target_proven: false,
+              blockers: [
+                ...(nbdVolume < 100 ? ["NBD pool has insufficient 24h volume for the configured gate."] : []),
+                ...(nbdPairsExact.length === 0 ? ["DexScreener returned no exact-address NBD pair."] : []),
+                ...(nbb.confidence !== "high" || nbbLiquidity < 1000 || nbbVolume < 100 ? ["NBB Crius reference is low-confidence or below liquidity/volume thresholds."] : []),
+                ...(Number(geckoNbbAttrs.volume_usd?.h24 ?? 0) < 100 ? ["NBB GeckoTerminal pool has insufficient 24h volume."] : []),
+                ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
+                ...(!ponsCurveActive ? [ponsGraduationEvidence.status === "GRADUATED" ? "NBB Pons V2 curve has graduated; a verified Uniswap V4 Pons-hook quote is required." : ponsGraduationEvidence.status === "SWEPT_AWAITING_POOL" ? "NBB Pons V2 curve has been swept but the graduated pool is not yet confirmed." : ponsGraduationEvidence.status === "RESCUED_NEEDS_REVIEW" ? "NBB Pons V2 launch was rescued; route requires manual lifecycle review." : ponsGraduationEvidence.status === "GRADUATION_PENDING" ? "NBB Pons V2 curve has reached its graduation threshold; wait for sweep and pool lifecycle evidence." : "NBB Pons V2 graduation lifecycle could not be verified; curve quoting is blocked."] : []),
+                ...(!ponsBuyQuoteHex ? ["Pons V2 USDG→NBB buy quote unavailable for the verified central-wallet balance/allowance."] : []),
+                ...(!ponsQuoteHex ? ["Pons V2 NBB→USDG sell quote unavailable for the verified central-wallet balance/allowance."] : []),
+                ...(!ponsBuyCall.ok ? ["Pons USDG→NBB buy failed read-only on-chain simulation with the configured 50 bps minTokensOut bound."] : []),
+                ...(!ponsSellCall.ok ? ["Pons NBB→USDG sell failed read-only on-chain simulation with the configured 50 bps minQuoteOut bound."] : []),
+                ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
+                ...(!usdcToNbdEntryQuote.ok ? ["Jupiter USDC→NBD entry quote/simulation failed for the available test amount."] : []),
+                ...(!ponsCurveAddressVerifiedForNbb ? ["Pons V2 NBB token-specific bonding curve was not resolved from its verified factory launch receipt; the configured curve address remains an unverified diagnostic candidate."] : []),
+                ...(nbbAllowanceRaw < nbbRaw ? ["Pons NBB→USDG quote covers only the current allowance, not the full NBB wallet inventory; no approval was changed."] : []),
+                ...(rhReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Robinhood ETH gas valuation is unavailable for one or more receipt rows; retain native ETH fees only."] : []),
+                ...(solReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Solana SOL gas valuation is unavailable for one or more recent receipt rows; retain native SOL fees only."] : []),
+                "Two-sided cross-chain settlement and all-in realized fees are not proven by these market and wallet diagnostics.",
+                "Jupiter reports priceImpactPct=-1 and guaranteedPrice=false on this route; unsigned simulation is diagnostic, not an execution guarantee.",
+              ],
+            },
+          };
+          if (!summary.safety.read_only || summary.safety.transactions_signed || summary.safety.transactions_broadcast) {
+            throw new Error("Read-only safety invariant failed");
+          }
+          console.log(JSON.stringify(summary, null, 2));
+          NODE

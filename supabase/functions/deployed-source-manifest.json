@@ -1,0 +1,260 @@
+{
+  "project_id": "crcjqloicrucpygrzszb",
+  "source_of_truth": "Supabase deployed Edge Function export",
+  "exported_at": "2026-12-22",
+  "note": "Preservation manifest only. Original source files under _deployed_originals are unmodified deployed exports; candidate files are separate. Deployment configuration has not been changed.",
+  "functions": [
+    {
+      "slug": "admin-creator-fee-funding-dashboard",
+      "version": 4,
+      "verify_jwt": false,
+      "path": "supabase/functions/admin-creator-fee-funding-dashboard/index.ts",
+      "deployed_bundle_sha256": "1908b56d74c217e23228506dd97393b3fd6dcb3f21d2342c2367ed2786ef4a4a",
+      "preserved_source_sha256": "f0dc56afe537cec80b1a8bb44df798798d1067b323a4f29badd5c892927da961"
+    },
+    {
+      "slug": "capital-readiness-smoke-test",
+      "version": 2,
+      "verify_jwt": false,
+      "path": "supabase/functions/capital-readiness-smoke-test/index.ts",
+      "deployed_bundle_sha256": "d353ef552725c6867de87492a1bd0a8f0f67f086b82c5d1330c1803a782bb7d4",
+      "preserved_source_sha256": "668933d6ff7ad1fe43cf5dd8239e48698a1e1d1fbde37ce36917fe990eac839b"
+    },
+    {
+      "slug": "central-wallet-balance-snapshot",
+      "version": 6,
+      "verify_jwt": false,
+      "path": "supabase/functions/central-wallet-balance-snapshot/index.ts",
+      "deployed_bundle_sha256": "b6a8d38b11856195ebe950268fade916e5a9221bdeafa92e221eb1057c296cea",
+      "preserved_source_sha256": "551447aca4f193062a196a2495ee1a50c586091b9a65ddb5f233ea4ebfe83345"
+    },
+    {
+      "slug": "central-wallet-capital-allocator",
+      "version": 6,
+      "verify_jwt": false,
+      "path": "supabase/functions/central-wallet-capital-allocator/index.ts",
+      "deployed_bundle_sha256": "ecea23a070f29f9680a37ea6a7e228bc090dda4431da1587145c2622ea64127a",
+      "preserved_source_sha256": "d2ade0128ee381fc8d998add9ffdc3a1ee66749a1074d94f624cae4c875526dd"
+    },
+    {
+      "slug": "central-wallet-capital-plan",
+      "version": 2,
+      "verify_jwt": true,
+      "path": "supabase/functions/central-wallet-capital-plan/index.ts",
+      "deployed_bundle_sha256": "6b27bf9d5bdf9113e40e160a0a6a40fc3dd821a53d9797c94a6c87cca7858ce7",
+      "preserved_source_sha256": "47900b8600df5be4c9230e7e81cf1fcca23701ed3d118a8d80bf0c78e43e42a6"
+    },
+    {
+      "slug": "central-wallet-capital-refresh",
+      "version": 2,
+      "verify_jwt": false,
+      "path": "supabase/functions/central-wallet-capital-refresh/index.ts",
+      "deployed_bundle_sha256": "8e406b443fa29ec71e775ae66acae60e7ee60041a2bea9c696b38cf938f70115",
+      "preserved_source_sha256": "f4deaabb5f667788a21bc3b48e22952de33bc997ef6eef07630b7a85d0f23c05"
+    },
+    {
+      "slug": "central-wallet-funding-admin",
+      "version": 4,
+      "verify_jwt": false,
+      "path": "supabase/functions/central-wallet-funding-admin/index.ts",
+      "deployed_bundle_sha256": "3bb5282e4992463dfdd7406e848ec0fb23fc091a65b0570557bf4ec63659d95c",
+      "preserved_source_sha256": "c271cbf5b5fbcf458109204653411eec1de91a6c5b09b1cf62af6e6e86e0a833"
+    },
+    {
+      "slug": "central-wallet-nbd-balance-refresh",
+      "version": 2,
+      "verify_jwt": false,
+      "path": "supabase/functions/central-wallet-nbd-balance-refresh/index.ts",
+      "deployed_bundle_sha256": "219422f024fe342c79d70aadaddb0b1a8f0bb84980f0eeecc80a327bbcd0eca9",
+      "preserved_source_sha256": "81fc804f1974a0f149e3a010b195bf0a8b7ae8632581d485d0e12fdc49bd2587"
+    },
+    {
+      "slug": "central-wallet-nbd-valuation-pipeline",
+      "version": 3,
+      "verify_jwt": false,
+      "path": "supabase/functions/central-wallet-nbd-valuation-pipeline/index.ts",
+      "deployed_bundle_sha256": "bd960483f713e1afed8a2ff6a4ce8d7e88e7757cef13223c8c92be4163b85904",
+      "preserved_source_sha256": "0cca2c02f6a4980d7e5641b2cd3924a52bb251c9d53ef193a08515d540a5e3fe"
+    },
+    {
+      "slug": "central-wallet-sell-valuation",
+      "version": 26,
+      "verify_jwt": false,
+      "path": "supabase/functions/central-wallet-sell-valuation/index.ts",
+      "deployed_bundle_sha256": "3a182f016523f73c630dbbf0ad8646f429558b94f7fcada77b5b5ba6188001f3",
+      "preserved_source_sha256": "a1eb6b0c5fe77f921de336c5d7c535cae5fdfa13a44c59092cb637bc43c7f6bf"
+    },
+    {
+      "slug": "chain-settlement-reconciliation-writer",
+      "version": 3,
+      "verify_jwt": true,
+      "path": "supabase/functions/chain-settlement-reconciliation-writer/index.ts",
+      "deployed_bundle_sha256": "2de76a1e2899c9a6c4b1fd8eebdbe3cfc7c7eb3fc8660b11ad83a740bb7279cc",
+      "preserved_source_sha256": "946a02a8037c3b02e8843663cfc65ac57323c1927718cb17ca4e26706028b437"
+    },
+    {
+      "slug": "creator-fee-admin-workflow",
+      "version": 4,
+      "verify_jwt": false,
+      "path": "supabase/functions/creator-fee-admin-workflow/index.ts",
+      "deployed_bundle_sha256": "47146593588fef3d4ebc549673ad7783bedfb28e686b5118cc3723414b9da31e",
+      "preserved_source_sha256": "4641a54c0ce6896b059170c54ce4c90d09f45c6d5065a32d1ced2e70fa6dd218"
+    },
+    {
+      "slug": "creator-fee-central-wallet-deposit-verifier",
+      "version": 5,
+      "verify_jwt": false,
+      "path": "supabase/functions/creator-fee-central-wallet-deposit-verifier/index.ts",
+      "deployed_bundle_sha256": "59ca222f4f94209d8eee7072c18a6b8dcb4ca2a2fca1fc484c5f87e461ed190e",
+      "preserved_source_sha256": "2472bc43fc36b92a6fee7ede4653d4fd30188101832ac126e062315571914c88"
+    },
+    {
+      "slug": "creator-fee-deposit-valuation",
+      "version": 5,
+      "verify_jwt": false,
+      "path": "supabase/functions/creator-fee-deposit-valuation/index.ts",
+      "deployed_bundle_sha256": "99cd2baabe539f3bb79771a151be78f3f17ab94acec1e70e629ab3f26021ef86",
+      "preserved_source_sha256": "7d5a7787197ad9f35ac332a3e9f3bfe09c230daf6118b66f02514f053c6bad43"
+    },
+    {
+      "slug": "cross-chain-recovery-qualification-gate",
+      "version": 3,
+      "verify_jwt": true,
+      "path": "supabase/functions/cross-chain-recovery-qualification-gate/index.ts",
+      "deployed_bundle_sha256": "3489c734a695bcdcad55a5c4b12623f8c0cbfb54e90c3a335e6fa5a3273de160",
+      "preserved_source_sha256": "9c96f2607c42072ee7b0aa92ee529d25553664cee0e78eb558bb2692dac66de2"
+    },
+    {
+      "slug": "cross-chain-two-sided-settlement-reconciler",
+      "version": 2,
+      "verify_jwt": true,
+      "path": "supabase/functions/cross-chain-two-sided-settlement-reconciler/index.ts",
+      "deployed_bundle_sha256": "b939901af2bf58de1c286398e403d1bf6390402506c9f209ba2ee17eff7b9102",
+      "preserved_source_sha256": "ea38e382d23bf5df3ed243d5c39c3b0f26d5554ef5b2e98893d3a5fd71744588"
+    },
+    {
+      "slug": "internal-cross-chain-route-feasibility-engine",
+      "version": 2,
+      "verify_jwt": true,
+      "path": "supabase/functions/internal-cross-chain-route-feasibility-engine/index.ts",
+      "deployed_bundle_sha256": "ff8943efb9754eb03bd2e87dd1ad7515c05a4d4658f00be5ea605f913e5fbf3b",
+      "preserved_source_sha256": "33eb0fce7b7f5e40e1dd691ba97ccc2a456c344770e1f909d38e05f892cc5432"
+    },
+    {
+      "slug": "nbd-admin",
+      "version": 10,
+      "verify_jwt": false,
+      "path": "supabase/functions/nbd-admin/index.ts",
+      "deployed_bundle_sha256": "013b93dd30a16016324ac76397d38346251172fede69956fe7c83def31a24af0",
+      "preserved_source_sha256": "a77c977008a64fd13cdd4e0d3e2221dfcb8e2ff28d37aaa0ee17bebd23ef6940"
+    },
+    {
+      "slug": "nbd-nbb-internal-conversion-quote",
+      "version": 2,
+      "verify_jwt": true,
+      "path": "supabase/functions/nbd-nbb-internal-conversion-quote/index.ts",
+      "deployed_bundle_sha256": "58c61361decf321aa77be4123c4137143a7d2145b4f0fa533b3d875a5128bd89",
+      "preserved_source_sha256": "8a58f9267cb95c5ff00b67954fcdeceb65c92f4f12e2ca3adb1c4dd374667dc4"
+    },
+    {
+      "slug": "nbd-relay-sequential-cycle-evaluator",
+      "version": 6,
+      "verify_jwt": false,
+      "deployed_bundle_sha256": "94d2c0bc43f7dffc770473fb2c668bebedbef901873dfb52560af1cda363b433",
+      "path": "supabase/functions/nbd-relay-sequential-cycle-evaluator/index.ts",
+      "preserved_source_sha256": "69c5eeba9f42582b3a92ccf9d9e110d1ad2191fb3b814f826e00cba04c046770"
+    },
+    {
+      "slug": "nbd-verify",
+      "version": 10,
+      "verify_jwt": false,
+      "path": "supabase/functions/nbd-verify/index.ts",
+      "deployed_bundle_sha256": "e31e12f3bdd482d963d2b4fb88d89198226811832cc80cd2bd074c3b134afd2d",
+      "preserved_source_sha256": "46f426f172472f3049edca5e4996b8af9c76f15f35f3ca9293b4e69d96c692aa"
+    },
+    {
+      "slug": "outgoing-funds-recovery-gate",
+      "version": 4,
+      "verify_jwt": false,
+      "path": "supabase/functions/outgoing-funds-recovery-gate/index.ts",
+      "deployed_bundle_sha256": "45b239be25196250f7465eeb3532e5915cd44d6d580d7c46ecce2e1d40889611",
+      "preserved_source_sha256": "02d073d397a2d6f8c9f9cedb0212e7f5fd0532ff7ee6908752d7a5215c296eac"
+    },
+    {
+      "slug": "queue-capital-coverage-gate",
+      "version": 3,
+      "verify_jwt": false,
+      "path": "supabase/functions/queue-capital-coverage-gate/index.ts",
+      "deployed_bundle_sha256": "fea8c228450bf239764c1d29c0a78ab6d4da23a94edf1328f2dbb010dd840da0",
+      "preserved_source_sha256": "ee66ffa11da2eacd30dda67c6d819a83bc43120b4aa33947778e0b85c19399d6"
+    },
+    {
+      "slug": "relay-message-correlation-verifier",
+      "version": 2,
+      "verify_jwt": true,
+      "path": "supabase/functions/relay-message-correlation-verifier/index.ts",
+      "deployed_bundle_sha256": "1e8b2227ac61e37e7e0c2f192bc7c8616ddf524a9afeec5de8427297e4b7b428",
+      "preserved_source_sha256": "7d25e35424ac488e722dd8dd4c60a4866350b404e9428eda21508ac078211bdb"
+    },
+    {
+      "slug": "round-cycle-independent-market-reference-collector",
+      "version": 14,
+      "verify_jwt": true,
+      "path": "supabase/functions/round-cycle-independent-market-reference-collector/index.ts",
+      "deployed_bundle_sha256": "5ead14df33af7e37adac3374db88982d1e1dc65e5dd03cce738e77a3d98da851",
+      "preserved_source_sha256": "0c2c5b6ef8a426508776422edddc004efc800e8ca72f012400f7d24efdcded72"
+    },
+    {
+      "slug": "round-cycle-live-six-leg-preflight",
+      "version": 37,
+      "verify_jwt": true,
+      "path": "supabase/functions/round-cycle-live-six-leg-preflight/index.ts",
+      "deployed_bundle_sha256": "46fc9bacefa53b3e20183d20ad434769f926f235fa068b4d7d7aea470849c5a3",
+      "preserved_source_sha256": "572a374a5a09e1cc581cd52f002cd9242250e21807a64250b771bdbd7c3757a5"
+    },
+    {
+      "slug": "round-cycle-realized-pnl-audit",
+      "version": 21,
+      "verify_jwt": true,
+      "path": "supabase/functions/round-cycle-realized-pnl-audit/index.ts",
+      "deployed_bundle_sha256": "98c9511c4ab8e2332be5ada1381487868c4006725f0efa96cc5c6831f1764ccc",
+      "preserved_source_sha256": "7e3520f82a3d21fff6600d41f45d75b002b322885840e9e8514f3caf56f4788d"
+    },
+    {
+      "slug": "round-cycle-route-readiness-gate",
+      "version": 2,
+      "verify_jwt": false,
+      "path": "supabase/functions/round-cycle-route-readiness-gate/index.ts",
+      "deployed_bundle_sha256": "6d8383e55c2293b76035a8fa6c0f512dd350d6bdaf9b81220a24df27134010fd",
+      "preserved_source_sha256": "c53778e54272a3fa67964a03130490a4d85971b045d60abcf7a1fa1cd6502928"
+    },
+    {
+      "slug": "startup-capital-dashboard",
+      "version": 2,
+      "verify_jwt": false,
+      "path": "supabase/functions/startup-capital-dashboard/index.ts",
+      "deployed_bundle_sha256": "fdc468cc0e9c243d74640bc1b37c648b2391f1ce613301b3d4360957fe9a541c",
+      "preserved_source_sha256": "c9ede225e45c3fd47d7454def6af5ae8e753d7033db05caf83b229b75a4541b7"
+    },
+    {
+      "slug": "startup-capital-recovery-verifier",
+      "version": 3,
+      "verify_jwt": false,
+      "path": "supabase/functions/startup-capital-recovery-verifier/index.ts",
+      "deployed_bundle_sha256": "f5c69342c4db1278970e1ffa860627a7043ac9a9e7e45bf66846c02e6ca733fd",
+      "preserved_source_sha256": "4ce80a1edf190ba95149d9e5cbe9e71f34a3e2b80ea449c981a065dca1c53e4f"
+    },
+    {
+      "slug": "transaction-settlement-evidence-reader",
+      "version": 15,
+      "verify_jwt": true,
+      "path": "supabase/functions/transaction-settlement-evidence-reader/index.ts",
+      "deployed_bundle_sha256": "7cdc26038448749164cb813e2a84e5257443460744c45e731f37a178464920c3",
+      "preserved_source_sha256": "9eb7dfdb2d344357ccf5134f54386e37ed3ff1de6c207d143d7592d532b3b369"
+    }
+  ],
+  "hash_semantics": {
+    "deployed_bundle_sha256": "Supabase Edge Function ezbr_sha256 reported by live deployment metadata; this is a bundle hash, not the raw index.ts hash.",
+    "preserved_source_sha256": "SHA-256 of the exact preserved original index.ts file under supabase/functions/_deployed_originals/<slug>/index.ts."
+  }
+}
