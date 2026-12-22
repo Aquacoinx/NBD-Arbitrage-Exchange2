@@ -175,3 +175,16 @@ Deno.test("round-trip migration enforces exact USDG handoff and protects linked 
   assert(migration.includes("before insert or update on arbitrage.round_trip_accounting"), "Round-trip insert/update trigger missing");
   assert(migration.includes("before update on arbitrage.cycle_accounting"), "Linked cycle update guard missing");
 });
+
+Deno.test("quoted round-trip writer enforces six-leg continuity without claiming settlement", () => {
+  const migration = Deno.readTextFileSync(new URL("../route-comparison-return-profit-v1/migrations/20261222094500_record_quoted_round_trip_snapshot.sql", import.meta.url));
+  assert(migration.includes("auth.jwt()->>'role'"), "service-role authorization missing");
+  assert(migration.includes("jsonb_array_length(p_legs) <> 6"), "exact six-leg payload check missing");
+  assert(migration.includes("x.observed_at < now() - interval '60 seconds'"), "stale quote rejection missing");
+  assert(migration.includes("cycle_1_usdg_output_must_equal_cycle_2_usdg_input"), "USDG cross-cycle equality check missing");
+  assert(migration.includes("v_c1_l1.output_amount <> v_c1_l2.input_amount"), "Cycle 1 amount continuity check missing");
+  assert(migration.includes("v_c2_l2.output_amount <> v_c2_l3.input_amount"), "Cycle 2 amount continuity check missing");
+  assert(migration.includes("x.price_impact_bps,0,0,0,x.quote_provider"), "unverified fee fields must not be recorded as verified costs");
+  assert(migration.includes("'settlement_proven',false,'pnl_eligible',false"), "quote snapshot must remain ineligible for realized P&L");
+  assert(migration.includes("revoke all on function arbitrage.record_quoted_round_trip_snapshot(text,jsonb) from authenticated"), "authenticated users must not execute the writer");
+});
