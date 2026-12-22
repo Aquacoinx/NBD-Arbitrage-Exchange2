@@ -16,6 +16,12 @@ const H = {
   "access-control-allow-methods": "GET,POST,OPTIONS"
 };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: H });
+async function rpc(endpoint: string, method: string, params: unknown[]) {
+  const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(20000) });
+  const j: any = await r.json();
+  if (!r.ok || j.error) throw new Error(String(j?.error?.message ?? method + " failed"));
+  return j.result;
+}
 const isAddress = (v: unknown) => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v);
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 const decimal = (raw: bigint, decimals: number) => {
