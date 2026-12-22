@@ -21,3 +21,7 @@ This fallback is based on the documented Pons V2 event signatures and topic hash
 ## Event field semantics
 
 The documented Pons V2 schema describes `CurveBuy.fee` as base fee plus any launch-window snipe tax, `CurveSell.fee` as base fee, and `tax` as creator tax paid in full. These are event amounts, not fee-rate fields. The workflow therefore preserves `fee` and `tax` as raw quote-asset amounts and does not relabel them as bps or fee-tier units. `SnipeTaxCharged` is a component event and must not be added a second time to the `CurveBuy.fee` total. Recipient transfers still require independent reconciliation.
+
+## Graduated Uniswap v4 hook event fallback
+
+The Pons V2 fee pipeline also carries a separate event-only hook ABI fallback for `PoolRegistered`, `HookFeeCollected` and `PoolFeesSwept`. The documented hook is `0xe5e702641ea86f4ae6cc3cdaed2b886f976be044`. `HookFeeCollected` is the source for actual hook fee and creator-tax amounts on graduated pools; the Uniswap v4 PoolKey LP fee is zero and must not be mistaken for the total trading cost. The hook fallback remains unverified ABI metadata and does not establish storage layout or recipient role on its own.
