@@ -30,6 +30,10 @@ are outside the 29-function migration scope and must be separately reviewed
 if they later become protected by the same admin policy. Do not change their
 authentication as part of this patch.
 
+## Newly discovered Relay quote snapshot writer
+
+`nbd-relay-sequential-cycle-evaluator` is deployed as version 6 with `verify_jwt=false`. Although it only requests quotes and never signs or broadcasts transactions, it is not read-only: on successful cross-chain quotes it uses the service-role key to call `store_relay_quote_snapshot`, writing evidence rows, and it consumes the server-side `RELAY_API_KEY`. The public GET endpoint could therefore be repeatedly invoked to consume provider quota and create database rows. It is now included as the 29th protected function. The review candidate adds `adminAuthFailure(req)`, sets `verify_jwt=true` in candidate config, and corrects its invalid USDC mint. No production change has been made.
+
 ## Scheduled callers
 
 Live `cron.job` inspection found six active jobs:
