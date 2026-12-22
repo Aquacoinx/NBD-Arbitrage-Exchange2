@@ -222,4 +222,5 @@ Deno.test("realized P&L audit never treats an internal central-wallet quote as a
   assert(audit.includes("const internalConversionEvidenceProven = false"), "internal conversion must remain unmatched until its evidence contract exists");
   assert(audit.includes("internal_central_wallet_settlement_evidence_not_implemented"), "audit must identify the missing internal settlement evidence");
   assert(audit.includes("internal_conversion_evidence_required: isInternalCentralWalletLeg"), "audit output must expose the internal evidence requirement");
+  assert(audit.includes("INTERNAL_CENTRAL_WALLET_CONVERSION_SETTLEMENT_EVIDENCE_NOT_IMPLEMENTED_OR_VERIFIED"), "audit must explicitly block unproven internal conversion settlement");
 });
