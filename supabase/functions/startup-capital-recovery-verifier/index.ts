@@ -5,7 +5,7 @@ const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SER
 const JUP_KEY=Deno.env.get("JUPITER_API_KEY")??"";
 const RH="https://rpc.mainnet.chain.robinhood.com", SOL="https://api.mainnet-beta.solana.com";
 const RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa", SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
-const NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx", USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v", WSOL="So11111111111111111111111111111111111111112";
+const NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx", USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", WSOL="So11111111111111111111111111111111111111112";
 const NBB="0xfc786a3d29753aea901020c628e57354a1361690", USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168", CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
 const TOPIC="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const abi=parseAbi(["function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function realQuoteReserve() view returns(uint256)"]);
