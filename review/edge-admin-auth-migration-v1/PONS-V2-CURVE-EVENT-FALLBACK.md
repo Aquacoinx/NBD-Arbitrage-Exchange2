@@ -1,0 +1,19 @@
+# Pons V2 curve event fallback
+
+The NBB curve address is verified from the Pons V2 factory launch receipt, but the public Blockscout contract-ABI endpoint returned HTTP 403 for that curve. A verified full curve ABI and storage layout therefore remain unavailable from that endpoint.
+
+The Pons fee-verification pipeline candidate now falls back to documented event signatures for:
+
+- `CurveBuy`
+- `CurveSell`
+- `SnipeTaxCharged`
+- `SnipeTaxExempted`
+- `FeesSwept`
+- `CurveBuyRefunded`
+- `CurveCompleted`
+- `BuybackLocked`
+- `Initialized`
+
+The event-only fallback enables raw receipt-log decoding and event topic checks. It is explicitly marked `documented_event_signature_fallback`, keeps `verified=false`, and does not supply storage layout. It cannot independently prove fee-recipient role storage, recipient ownership, or full fee attribution. The pipeline must continue to report fee attribution as unverified until receipt transfers and recipient roles are reconciled against authoritative evidence.
+
+This fallback is based on the documented Pons V2 event signatures and topic hashes. It is not a substitute for a verified full contract ABI.
