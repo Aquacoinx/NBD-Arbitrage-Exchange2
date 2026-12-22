@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"GET,OPTIONS"};
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function rows(path:string){
  const r=await fetch(URL+"/rest/v1/"+path,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"},signal:AbortSignal.timeout(20000)});
@@ -8,10 +8,88 @@ async function rows(path:string){
 }
 const num=(v:any)=>{if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)?n:null;};
 const close=(a:number,b:number)=>Math.abs(a-b)<=0.0000001;
+
+async function write(path:string,method:string,body:unknown){
+ const r=await fetch(URL+"/rest/v1/"+path,{method,headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","accept-profile":"arbitrage","content-profile":"arbitrage","prefer":"return=representation"},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+ const t=await r.text();let data:any=null;try{data=t?JSON.parse(t):null;}catch{data=t;}return {ok:r.ok,status:r.status,data};
+}
+async function digestEvidence(t:any,events:any[]){
+ const relevant=events.filter((e:any)=>["forward_quote_observed","forward_settlement_verified","return_quote_observed","return_settlement_verified","valuation_candidate_observed","cost_evidence_observed","cost_evidence_verified"].includes(e.event_type)).sort((a:any,b:any)=>String(a.observed_at).localeCompare(String(b.observed_at)));
+ const payload={
+  round_trip_id:t.id,round_trip_key:t.round_trip_key,queue_id:t.queue_id,
+  initial_nbd_amount:t.initial_nbd_amount,initial_value_usdc:t.initial_value_usdc,initial_valuation_snapshot:t.initial_valuation_snapshot,
+  forward_quoted_nbb_amount:t.forward_quoted_nbb_amount,forward_quote_reference:t.forward_quote_reference,forward_quote_snapshot:t.forward_quote_snapshot,
+  forward_nbb_amount:t.forward_nbb_amount,forward_source_tx_hash:t.forward_source_tx_hash,forward_destination_tx_hash:t.forward_destination_tx_hash,forward_settlement_evidence:t.forward_settlement_evidence,forward_settled_at:t.forward_settled_at,forward_linkage_verified:t.forward_linkage_verified,
+  return_quoted_nbd_amount:t.return_quoted_nbd_amount,return_quote_reference:t.return_quote_reference,return_quote_snapshot:t.return_quote_snapshot,
+  return_nbd_amount:t.return_nbd_amount,return_source_tx_hash:t.return_source_tx_hash,return_destination_tx_hash:t.return_destination_tx_hash,return_settlement_evidence:t.return_settlement_evidence,return_settled_at:t.return_settled_at,return_linkage_verified:t.return_linkage_verified,
+  final_nbd_value_usdc:t.final_nbd_value_usdc,final_valuation_snapshot:t.final_valuation_snapshot,final_valued_at:t.final_valued_at,
+  verified_cost_usdc:t.verified_cost_usdc,verified_costs_complete:t.verified_costs_complete,settlement_evidence_verified:t.settlement_evidence_verified,
+  evidence_events:relevant.map((e:any)=>({event_type:e.event_type,evidence:e.evidence,observed_at:e.observed_at}))
+ };
+ const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(payload)));
+ return Array.from(new Uint8Array(bytes)).map(x=>x.toString(16).padStart(2,"0")).join("");
+}
+async function submitTwoPersonReview(req:Request,body:any){
+ const auth=req.headers.get("authorization")??"";
+ if(!auth.startsWith("Bearer "))return reply({ok:false,error:"REVIEWER_SESSION_REQUIRED"},401);
+ const userResponse=await fetch(URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});
+ if(!userResponse.ok)return reply({ok:false,error:"REVIEWER_SESSION_INVALID"},401);
+ const user=await userResponse.json().catch(()=>null),userId=String(user?.id??"");
+ if(!userId)return reply({ok:false,error:"REVIEWER_ID_UNAVAILABLE"},401);
+ const roundTripId=String(body?.round_trip_id??""),decision=String(body?.decision??""),suppliedDigest=String(body?.evidence_digest??"");
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roundTripId)||!["approve","reject"].includes(decision)||!/^[0-9a-f]{64}$/.test(suppliedDigest))return reply({ok:false,error:"ROUND_TRIP_ID_DECISION_AND_CURRENT_EVIDENCE_DIGEST_REQUIRED"},400);
+ const registry=await rows("nbd_nbb_round_trip_admin_registry?user_id=eq."+encodeURIComponent(userId)+"&is_active=eq.true&select=user_id,reviewer_role&limit=1");
+ const reviewer=Array.isArray(registry)?registry[0]:null;
+ if(!reviewer||!["project_admin","independent_reviewer"].includes(reviewer.reviewer_role))return reply({ok:false,error:"REVIEWER_NOT_REGISTERED_OR_NOT_ACTIVE"},403);
+ const tripRows=await rows("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId)+"&select=*&limit=1");
+ const trip=Array.isArray(tripRows)?tripRows[0]:null;
+ if(!trip)return reply({ok:false,error:"ROUND_TRIP_NOT_FOUND"},404);
+ if(trip.status==="valued"&&trip.net_pnl_verified===true&&trip.net_pnl_evidence_digest===suppliedDigest)return reply({ok:true,idempotent:true,decision:"ROUND_TRIP_PNL_ALREADY_VERIFIED",round_trip_id:roundTripId,net_pnl_usdc:trip.net_pnl_usdc,net_return_bps:trip.net_return_bps});
+ if(trip.status!=="return_settled"||trip.settlement_evidence_verified!==true||trip.forward_linkage_verified!==true||trip.return_linkage_verified!==true||trip.verified_costs_complete!==true)return reply({ok:false,error:"SETTLEMENT_AND_ALL_VERIFIED_COSTS_REQUIRED_BEFORE_REVIEW"},409);
+ const events=await rows("nbd_nbb_round_trip_events?round_trip_id=eq."+encodeURIComponent(roundTripId)+"&select=event_type,evidence,observed_at&order=observed_at.asc&limit=1000");
+ const currentDigest=await digestEvidence(trip,events);
+ if(currentDigest!==suppliedDigest)return reply({ok:false,error:"EVIDENCE_DIGEST_MISMATCH_REFRESH_AUDIT_BEFORE_REVIEW",current_evidence_digest:currentDigest},409);
+ const initialSnapshot=trip.initial_valuation_snapshot?.exact_amount_valuation;
+ const finalSnapshot=trip.final_valuation_snapshot?.exact_amount_valuation;
+ const initialValue=num(trip.initial_value_usdc),finalValue=num(trip.final_nbd_value_usdc),costs=num(trip.verified_cost_usdc);
+ if(!initialSnapshot||!finalSnapshot||trip.initial_valuation_snapshot?.valuation_eligible!==true||trip.final_valuation_snapshot?.valuation_eligible!==true||trip.initial_valuation_snapshot?.time_alignment_passed!==true||trip.final_valuation_snapshot?.time_alignment_passed!==true||initialValue===null||initialValue<=0||finalValue===null||finalValue<=0||costs===null||costs<0)return reply({ok:false,error:"BOTH_TIME_ALIGNED_EXACT_AMOUNT_VALUATION_CANDIDATES_REQUIRED"},409);
+ const existing=await rows("nbd_nbb_round_trip_reviews?round_trip_id=eq."+encodeURIComponent(roundTripId)+"&reviewer_user_id=eq."+encodeURIComponent(userId)+"&evidence_digest=eq."+suppliedDigest+"&select=id,decision,reviewer_role&limit=1");
+ if(Array.isArray(existing)&&existing.length){
+  if(existing[0].decision!==decision)return reply({ok:false,error:"REVIEWER_ALREADY_SUBMITTED_DIFFERENT_DECISION_FOR_THIS_EVIDENCE_DIGEST"},409);
+ }else{
+  const inserted=await write("nbd_nbb_round_trip_reviews","POST",{round_trip_id:roundTripId,reviewer_user_id:userId,reviewer_role:reviewer.reviewer_role,decision,evidence_digest:suppliedDigest});
+  if(!inserted.ok||!Array.isArray(inserted.data)||inserted.data.length!==1)return reply({ok:false,error:"REVIEW_RECORD_INSERT_FAILED",status:inserted.status,detail:inserted.data},502);
+ }
+ await write("nbd_nbb_round_trip_events","POST",{round_trip_id:roundTripId,event_type:"round_trip_review_submitted",evidence:{reviewer_user_id:userId,reviewer_role:reviewer.reviewer_role,decision,evidence_digest:suppliedDigest}});
+ const reviews=await rows("nbd_nbb_round_trip_reviews?round_trip_id=eq."+encodeURIComponent(roundTripId)+"&evidence_digest=eq."+suppliedDigest+"&select=reviewer_user_id,reviewer_role,decision&limit=10");
+ const rejected=(reviews??[]).some((x:any)=>x.decision==="reject");
+ if(rejected){
+  const updated=await write("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId),"PATCH",{status:"blocked",payout_status:"blocked",net_pnl_evidence_digest:suppliedDigest});
+  await write("nbd_nbb_round_trip_events","POST",{round_trip_id:roundTripId,event_type:"blocked",evidence:{reason:"TWO_PERSON_REVIEW_REJECTED",evidence_digest:suppliedDigest,reviews}});
+  return reply({ok:true,decision:"ROUND_TRIP_REVIEW_REJECTED",round_trip_id:roundTripId,reviews,round_trip_update:updated.data});
+ }
+ const projectApproval=(reviews??[]).find((x:any)=>x.reviewer_role==="project_admin"&&x.decision==="approve");
+ const independentApproval=(reviews??[]).find((x:any)=>x.reviewer_role==="independent_reviewer"&&x.decision==="approve");
+ if(!projectApproval||!independentApproval||projectApproval.reviewer_user_id===independentApproval.reviewer_user_id)return reply({ok:true,decision:"WAITING_FOR_SECOND_DISTINCT_REVIEWER",round_trip_id:roundTripId,reviewer_role_submitted:reviewer.reviewer_role,approved_roles:(reviews??[]).filter((x:any)=>x.decision==="approve").map((x:any)=>x.reviewer_role),evidence_digest:suppliedDigest});
+ const netPnl=Number((finalValue-initialValue-costs).toFixed(10)),netBps=Math.round(netPnl/initialValue*10000),targetBps=Number(trip.target_return_bps),withinBand=netBps>=200&&netBps<=500,targetMet=withinBand&&netBps>=targetBps,now=new Date().toISOString();
+ const patch={status:"valued",initial_valuation_verified:true,final_valuation_verified:true,net_pnl_usdc:netPnl,net_return_bps:netBps,net_pnl_verified:true,net_pnl_verified_at:now,net_pnl_evidence_digest:suppliedDigest,participant_payout_usdc:targetMet?netPnl:0,payout_status:targetMet?"eligible_pending_wallet_check":"not_eligible",treasury_reconciliation_status:targetMet?"pending":"not_started"};
+ const updated=await write("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId)+"&status=eq.return_settled","PATCH",patch);
+ if(!updated.ok||!Array.isArray(updated.data)||updated.data.length!==1)return reply({ok:false,error:"REALIZED_PNL_FINALIZATION_UPDATE_FAILED",status:updated.status,detail:updated.data},502);
+ await write("nbd_nbb_round_trip_events","POST",{round_trip_id:roundTripId,event_type:"net_pnl_verified",evidence:{evidence_digest:suppliedDigest,initial_value_usdc:initialValue,final_value_usdc:finalValue,verified_cost_usdc:costs,net_pnl_usdc:netPnl,net_return_bps:netBps,target_return_bps:targetBps,within_2_to_5_percent_band:withinBand,target_met:targetMet,reviewers:[projectApproval,independentApproval],verified_at:now}});
+ return reply({ok:true,decision:targetMet?"REALIZED_RETURN_VERIFIED_PAYOUT_FUNDING_CHECK_REQUIRED":"REALIZED_RETURN_VERIFIED_BUT_OUTSIDE_2_TO_5_PERCENT_TARGET",round_trip:updated.data[0],reviewers:[projectApproval,independentApproval],evidence_digest:suppliedDigest,net_pnl_usdc:netPnl,net_return_bps:netBps,within_2_to_5_percent_band:withinBand,target_met:targetMet,transfer_executed:false,payout_executed:false,funds_moved:false});
+}
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
- if(req.method!=="GET")return reply({ok:false,error:"GET_ONLY",read_only:true},405);
+ if(req.method!=="GET"&&req.method!=="POST")return reply({ok:false,error:"GET_OR_POST_ONLY",read_only:true},405);
  if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",read_only:true},401);
+ if(req.method==="POST"){
+  try{
+   const body=await req.json().catch(()=>({}));
+   if(body?.action!=="submit_two_person_review")return reply({ok:false,error:"UNSUPPORTED_REVIEW_ACTION"},400);
+   return await submitTwoPersonReview(req,body);
+  }catch(e){return reply({ok:false,error:e instanceof Error?e.message:String(e),review_submitted:false,funds_moved:false},500);}
+ }
  if(!URL||!KEY)return reply({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE",read_only:true},503);
  try{
   const [trips,events,fees,reserve,funding,startup]=await Promise.all([
