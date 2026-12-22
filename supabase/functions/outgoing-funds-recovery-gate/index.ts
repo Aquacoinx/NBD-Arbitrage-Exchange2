@@ -37,7 +37,7 @@ Deno.serve(async(req:Request)=>{
    const settled=String(r.status).toLowerCase()==="settled"&&settlementTx&&!!r.settled_at;
    const blockers:string[]=[];
    if(!auth)blockers.push("explicit_authorization_reference_missing");
-   if(!path.ok)blockers.push(path.reason);
+   if(!path.ok)blockers.push(path.reason ?? "recovery_path_evidence_invalid");
    else if(Number(path.expected_recovery_amount_usd)<Number(r.amount_usd??0))blockers.push("recovery_amount_below_outgoing_capital_amount");
    if(!settled&&String(r.status).toLowerCase()==="pending_settlement")blockers.push("outgoing_transfer_not_settled");
    return {reservation_id:r.id,cycle_key:r.cycle_key,amount_usd:Number(r.amount_usd??0),status:r.status,authorization_reference_present:auth,recovery_path:path,settlement_tx_present:settlementTx,settled_at:r.settled_at??null,decision:blockers.length===0?"RECOVERY_PATH_EVIDENCE_PRESENT_NOT_EXECUTION_AUTHORIZATION":"BLOCKED",blockers};
