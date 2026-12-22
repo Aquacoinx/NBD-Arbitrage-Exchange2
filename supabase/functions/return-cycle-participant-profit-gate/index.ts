@@ -42,7 +42,7 @@ Deno.serve(async(req:Request)=>{
     const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
     if(adminPassword){
      try{
-      const wr=await fetch(URL+"/functions/v1/central-wallet-balance-snapshot",{method:"POST",headers:{"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id}),signal:AbortSignal.timeout(95000)});
+      const wr=await fetch(URL+"/functions/v1/central-wallet-balance-snapshot",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id}),signal:AbortSignal.timeout(95000)});
       walletRefresh=await wr.json().catch(()=>({ok:false,error:"WALLET_SNAPSHOT_RESPONSE_NOT_JSON"}));
       walletRefresh.http_status=wr.status;
      }catch(e){walletRefresh={ok:false,error:e instanceof Error?e.message:String(e)};}
