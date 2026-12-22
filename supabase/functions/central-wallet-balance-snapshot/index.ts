@@ -105,7 +105,7 @@ Deno.serve(async(req:Request)=>{
       const trip=Array.isArray(tripRows)?tripRows[0]:null;
       if(!trip) throw new Error("NBD-NBB round trip not found");
       const eligible=trip.status==="valued"&&trip.net_pnl_verified===true&&trip.initial_valuation_verified===true&&trip.final_valuation_verified===true&&trip.settlement_evidence_verified===true&&trip.verified_costs_complete===true&&Number(trip.net_return_bps)>=200&&Number(trip.net_return_bps)<=500;
-      const amount=Number(trip.participant_payout_nbd_amount??trip.return_nbd_amount??0);
+      const amount=Number(trip.participant_payout_nbd_amount??0);
       const queueRows=await rest("trade_queue?id=eq."+encodeURIComponent(String(trip.queue_id))+"&select=id,user_id,wallet_id");
       const queue=Array.isArray(queueRows)?queueRows[0]:null;
       let destination:any=null;
@@ -118,7 +118,7 @@ Deno.serve(async(req:Request)=>{
       const reservedNbd=Number(existing.get("solana:"+NBD.toLowerCase())??0);
       const availableNbd=Math.max(0,liveNbd-reservedNbd);
       const destinationValid=!!queue&&queue.user_id===trip.participant_user_id&&destination?.chain==="solana"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(destination.wallet_address??""));
-      const fundsSufficient=eligible&&destinationValid&&amount>0&&Number.isFinite(availableNbd)&&availableNbd>=amount;
+      const fundsSufficient=eligible&&destinationValid&&Number.isFinite(amount)&&amount>0&&Number.isFinite(availableNbd)&&availableNbd>=amount;
       const payoutStatus=fundsSufficient?"wallet_funds_verified":eligible?"blocked":"not_eligible";
       const snapshot={asset:"NBD",chain:"solana",token_address:NBD,central_wallet_address:SOL_WALLET,live_balance_nbd:liveNbd,reserved_balance_nbd:reservedNbd,available_balance_nbd:availableNbd,participant_payout_nbd:amount,destination_wallet:destination?.wallet_address??null,observed_at:observedAt,solana_finalized_slot:String(solTokens.context.slot),balance_source:"solana_finalized_rpc"};
       const update=await rest("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId),"PATCH",{central_wallet_available_nbd:availableNbd,central_wallet_snapshot:snapshot,central_wallet_verified_at:observedAt,participant_payout_destination:destination?.wallet_address??null,payout_status:payoutStatus});
