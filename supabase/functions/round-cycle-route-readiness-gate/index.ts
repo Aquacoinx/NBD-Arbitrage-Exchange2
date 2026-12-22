@@ -1,8 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 
 const H = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-admin-password",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Content-Type": "application/json",
   "Cache-Control": "no-store"
@@ -111,11 +112,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: H });
   if (req.method !== "GET") return out({ ok: false, error: "GET only", read_only: true }, 405);
 
-  const expectedPassword = Deno.env.get("NBD_ADMIN_PASSWORD") ?? "";
-  const suppliedPassword = req.headers.get("x-admin-password") ?? "";
-  if (!expectedPassword || suppliedPassword !== expectedPassword) {
-    return out({ ok: false, error: "Unauthorized", read_only: true }, 401);
-  }
+  const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
 
   const base = Deno.env.get("SUPABASE_URL") ?? "";
   const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -137,7 +134,7 @@ Deno.serve(async (req: Request) => {
     url.searchParams.set("target_profit_bps", String(targetBps));
     const response = await fetch(url, {
       method: "GET",
-      headers: { apikey: service, Authorization: "Bearer " + service, Accept: "application/json" },
+      headers: { ...forwardedAdminHeaders(req), Accept: "application/json" },
       signal: AbortSignal.timeout(110000)
     });
     const raw = await response.text();
