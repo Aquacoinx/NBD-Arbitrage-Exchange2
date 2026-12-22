@@ -153,7 +153,8 @@ Deno.test("Pons V3 route quote uses the deployed Quoter's actual factory and rem
   assert(ponsV3.includes("quoteExactInputSingle"), "Pons V3 quote method is missing");
   assert(ponsV3.includes("fee_tier_units:FEE") && !ponsV3.includes("fee_bps:FEE"), "V3 fee tier units must not be mislabeled as basis points");
   const preflight = source("round-cycle-live-six-leg-preflight");
-  assert(preflight.includes("pool_fee_tier_units:body.fee_tier_units"), "six-leg preflight must consume corrected V3 fee tier units");
+  assert(preflight.includes("ponsV2CurveQuote(req") && preflight.includes("pons-v2-usdg-nbb-curve-quote"), "six-leg preflight must use the token-specific Pons V2 curve in both directions");
+  assert(!preflight.includes("ponsV3RouteQuote("), "Pons V3 must not be treated as the NBB Pons V2 route");
   assert(ponsV3.includes('req.method!=="GET"'), "Pons V3 diagnostic must remain GET-only");
   assert(!ponsV3.includes("eth_sendRawTransaction"), "Pons V3 diagnostic must not broadcast EVM transactions");
 });
