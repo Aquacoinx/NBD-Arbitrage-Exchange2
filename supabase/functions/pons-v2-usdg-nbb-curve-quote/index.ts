@@ -2,7 +2,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { encodeFunctionData, decodeFunctionResult, parseAbi, type Address, type Hex } from "npm:viem@2.21.54";
 import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
-import { PONS_V2_CURVE_TRADE_ABI } from "../_shared/pons-v2-curve-events.ts";
+import { PONS_V2_CURVE_TRADE_ABI, PONS_V2_FACTORY_LIFECYCLE_TOPICS } from "../_shared/pons-v2-curve-events.ts";
 
 const RPC = "https://rpc.mainnet.chain.robinhood.com";
 const NBB: Address = "0xfc786a3d29753aea901020c628e57354a1361690";
@@ -12,11 +12,6 @@ const CURVE_RESERVE_SELECTOR = "0x4f1f58fd";
 const CURVE_FEE_BPS_SELECTOR = "0x24a9d853";
 const CREATOR_TAX_BPS_SELECTOR = "0xc1bb8901";
 const PONS_V2_FACTORY: Address = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
-const LAUNCH_SWEPT_TOPIC = "0xcdb72f157fd3666758a6ce201387ffb52038c7562e4fff352828da1096c4b6b4";
-const POOL_GRADUATED_TOPIC = "0x0a44ef75df69c534f43cd6c1aa3ef8983065fe5fe79ef9e79f6494e6f258c259";
-const GRADUATION_LOCKED_TOPIC = "0xa0a18f5bf205becee8b268d7cf69addab8548ae8ef361791464cf0e0e17c1361";
-const LAUNCH_FORCE_SWEPT_TOPIC = "0x52c1a28345695afc7f6b7629133124dec5d61ee745affd65e4fd2a776bc05840";
-const LAUNCH_GRADUATION_RESCUED_TOPIC = "0x7017304fdd491394686dce984eac721f0be1a22228346210f16694772bde44ca";
 const curveTradeAbi = parseAbi([...PONS_V2_CURVE_TRADE_ABI]);
 const erc20Abi = parseAbi([
   "function balanceOf(address) view returns(uint256)",
@@ -147,15 +142,15 @@ Deno.serve(async (req: Request) => {
       address: PONS_V2_FACTORY,
       fromBlock: "0x" + launchBlock.toString(16),
       toBlock: "latest",
-      topics: [[LAUNCH_SWEPT_TOPIC, POOL_GRADUATED_TOPIC, GRADUATION_LOCKED_TOPIC, LAUNCH_FORCE_SWEPT_TOPIC, LAUNCH_GRADUATION_RESCUED_TOPIC], "0x" + word(NBB)],
+      topics: [[PONS_V2_FACTORY_LIFECYCLE_TOPICS.LaunchSwept, PONS_V2_FACTORY_LIFECYCLE_TOPICS.PoolGraduated, PONS_V2_FACTORY_LIFECYCLE_TOPICS.GraduationTokensPermanentlyLocked, PONS_V2_FACTORY_LIFECYCLE_TOPICS.LaunchForceSwept, PONS_V2_FACTORY_LIFECYCLE_TOPICS.LaunchGraduationRescued], "0x" + word(NBB)],
     }]);
     const graduationEvents = graduationLogs.map((log) => {
       const topic = String(log.topics?.[0] ?? "").toLowerCase();
-      const event = topic === POOL_GRADUATED_TOPIC ? "PoolGraduated"
-        : topic === LAUNCH_SWEPT_TOPIC ? "LaunchSwept"
-        : topic === GRADUATION_LOCKED_TOPIC ? "GraduationTokensPermanentlyLocked"
-        : topic === LAUNCH_FORCE_SWEPT_TOPIC ? "LaunchForceSwept"
-        : topic === LAUNCH_GRADUATION_RESCUED_TOPIC ? "LaunchGraduationRescued" : "UNKNOWN";
+      const event = topic === PONS_V2_FACTORY_LIFECYCLE_TOPICS.PoolGraduated ? "PoolGraduated"
+        : topic === PONS_V2_FACTORY_LIFECYCLE_TOPICS.LaunchSwept ? "LaunchSwept"
+        : topic === PONS_V2_FACTORY_LIFECYCLE_TOPICS.GraduationTokensPermanentlyLocked ? "GraduationTokensPermanentlyLocked"
+        : topic === PONS_V2_FACTORY_LIFECYCLE_TOPICS.LaunchForceSwept ? "LaunchForceSwept"
+        : topic === PONS_V2_FACTORY_LIFECYCLE_TOPICS.LaunchGraduationRescued ? "LaunchGraduationRescued" : "UNKNOWN";
       return { event, transaction_hash: log.transactionHash, block_number: log.blockNumber, log_index: log.logIndex };
     });
     const isGraduated = graduationEvents.some((event) => event.event === "PoolGraduated" || event.event === "GraduationTokensPermanentlyLocked");
