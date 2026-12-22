@@ -126,3 +126,12 @@ invocation path with a real administrator session.
 Consequently, market freshness/independent attestation, fee and settlement
 evidence, inventory snapshots, and a positive-net-profit preflight remain hard
 launch blockers. No data was inserted or modified during this audit.
+Additional verification on 2026-12-22:
+- Both allowlisted Auth UUIDs still exist, are not deleted or banned, and have
+  confirmed email addresses. This confirms allowlist identity records only;
+  it does not prove a live access-token `getUser` exchange.
+- The read-only realized-P&L audit source reads `round_trip_accounting`,
+  `cycle_leg_fee_evidence`, same-chain settlement reconciliation, cross-chain
+  settlement pairs, and Relay correlation. Its code deliberately blocks
+  final P&L when evidence is incomplete; current zero-row tables therefore
+  prevent a completed audit rather than being silently treated as zero fees.
