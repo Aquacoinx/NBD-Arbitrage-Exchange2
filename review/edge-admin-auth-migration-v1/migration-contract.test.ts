@@ -213,3 +213,11 @@ Deno.test("market reference collector authorizes admins before external requests
   assert(auth >= 0 && fetch >= 0 && auth < fetch, "market fetch must not start before verified-admin authorization");
   assert(collector.includes("record_route_token_usd_valuation"), "valuation persistence RPC must remain explicit");
 });
+
+Deno.test("realized P&L audit never treats an internal central-wallet quote as a Relay settlement", () => {
+  const audit = source("round-cycle-realized-pnl-audit");
+  assert(audit.includes('!String(l.quote_provider ?? "").toLowerCase().includes("internal_central_wallet")'), "internal conversion legs must be excluded from Relay correlation calls");
+  assert(audit.includes("const internalConversionEvidenceProven = false"), "internal conversion must remain unmatched until its evidence contract exists");
+  assert(audit.includes("internal_central_wallet_settlement_evidence_not_implemented"), "audit must identify the missing internal settlement evidence");
+  assert(audit.includes("internal_conversion_evidence_required: isInternalCentralWalletLeg"), "audit output must expose the internal evidence requirement");
+});
