@@ -96,6 +96,10 @@ begin
        or x.observed_at < now() - interval '60 seconds'
        or (x.input_value_usd is not null and x.input_value_usd < 0)
        or (x.output_value_usd is not null and x.output_value_usd < 0)
+       or (upper(x.from_asset) in ('USDC','NBD','USDG') and scale(x.input_amount)>6)
+       or (upper(x.from_asset)='NBB' and scale(x.input_amount)>18)
+       or (upper(x.to_asset) in ('USDC','NBD','USDG') and scale(x.output_amount)>6)
+       or (upper(x.to_asset)='NBB' and scale(x.output_amount)>18)
        or (x.price_impact_bps is not null and x.price_impact_bps not between -10000 and 10000)
   ) then
     raise exception 'invalid_or_stale_quote_leg_fields';
