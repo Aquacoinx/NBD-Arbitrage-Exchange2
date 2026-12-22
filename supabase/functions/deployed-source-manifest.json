@@ -197,6 +197,14 @@
       "preserved_source_sha256": "7d25e35424ac488e722dd8dd4c60a4866350b404e9428eda21508ac078211bdb"
     },
     {
+      "slug": "round-cycle-independent-market-reference-collector",
+      "version": 14,
+      "verify_jwt": true,
+      "path": "supabase/functions/round-cycle-independent-market-reference-collector/index.ts",
+      "deployed_bundle_sha256": "5ead14df33af7e37adac3374db88982d1e1dc65e5dd03cce738e77a3d98da851",
+      "preserved_source_sha256": "0c2c5b6ef8a426508776422edddc004efc800e8ca72f012400f7d24efdcded72"
+    },
+    {
       "slug": "round-cycle-live-six-leg-preflight",
       "version": 37,
       "verify_jwt": true,
