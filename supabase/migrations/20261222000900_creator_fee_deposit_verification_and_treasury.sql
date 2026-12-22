@@ -1,4 +1,4 @@
--- Creator-fee deposit amount verification, time-aligned USD valuation and separate treasury allocation.
+-- Creator-fee deposit verification, time-aligned USD valuation and separate $30 startup-recovery/working-capital treasury.
 alter table arbitrage.creator_fee_revenue_ledger
   add column if not exists deposit_amount_verified_raw text,
   add column if not exists deposit_amount_verified_at timestamptz,
@@ -14,12 +14,50 @@ alter table arbitrage.creator_fee_revenue_ledger
 alter table arbitrage.creator_fee_revenue_ledger
   add constraint creator_fee_revenue_ledger_deposit_valuation_status_check
   check (deposit_valuation_status in ('pending','verified','rejected'));
-
 alter table arbitrage.creator_fee_revenue_ledger
   drop constraint if exists creator_fee_revenue_ledger_treasury_allocation_status_check;
 alter table arbitrage.creator_fee_revenue_ledger
   add constraint creator_fee_revenue_ledger_treasury_allocation_status_check
   check (treasury_allocation_status in ('pending','posted','rejected'));
+
+create table if not exists arbitrage.creator_fee_startup_recovery_target (
+  id smallint primary key check (id=1),
+  target_usd numeric(38,18) not null check (target_usd>0),
+  recovered_usd numeric(38,18) not null default 0 check (recovered_usd>=0 and recovered_usd<=target_usd),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+insert into arbitrage.creator_fee_startup_recovery_target(id,target_usd,recovered_usd)
+values(1,30,0) on conflict(id) do nothing;
+
+create table if not exists arbitrage.creator_fee_startup_recovery_ledger (
+  id bigint generated always as identity primary key,
+  creator_fee_id uuid not null unique references arbitrage.creator_fee_revenue_ledger(id) on delete restrict,
+  idempotency_key text not null unique,
+  amount_usd numeric(38,18) not null check(amount_usd>0),
+  central_wallet_deposit_tx_hash text not null,
+  evidence jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+CREATE OR REPLACE FUNCTION arbitrage.prevent_creator_fee_startup_recovery_mutation()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'arbitrage'
+AS $function$ begin raise exception 'CREATOR_FEE_STARTUP_RECOVERY_LEDGER_IS_APPEND_ONLY'; end; $function$
+;
+drop trigger if exists creator_fee_startup_recovery_immutable on arbitrage.creator_fee_startup_recovery_ledger;
+create trigger creator_fee_startup_recovery_immutable
+before update or delete on arbitrage.creator_fee_startup_recovery_ledger
+for each row execute function arbitrage.prevent_creator_fee_startup_recovery_mutation();
+
+alter table arbitrage.creator_fee_startup_recovery_target enable row level security;
+alter table arbitrage.creator_fee_startup_recovery_ledger enable row level security;
+revoke all on arbitrage.creator_fee_startup_recovery_target from public,anon,authenticated;
+revoke all on arbitrage.creator_fee_startup_recovery_ledger from public,anon,authenticated;
+grant select,update on arbitrage.creator_fee_startup_recovery_target to service_role;
+grant select,insert on arbitrage.creator_fee_startup_recovery_ledger to service_role;
+grant usage,select on sequence arbitrage.creator_fee_startup_recovery_ledger_id_seq to service_role;
 
 CREATE OR REPLACE FUNCTION arbitrage.allocate_verified_creator_fee_treasury(p_creator_fee_id uuid)
  RETURNS jsonb
@@ -28,13 +66,11 @@ CREATE OR REPLACE FUNCTION arbitrage.allocate_verified_creator_fee_treasury(p_cr
 AS $function$
 declare
   v_fee arbitrage.creator_fee_revenue_ledger%rowtype;
-  v_cycle_key text;
-  v_allocated numeric(38,18);
+  v_target numeric(38,18);
   v_recovered numeric(38,18);
   v_outstanding numeric(38,18);
   v_startup_share numeric(38,18);
   v_startup_recovery numeric(38,18);
-  v_existing_recovery numeric(38,18);
   v_working_capital numeric(38,18);
   v_expected_wallet text;
   v_snapshot jsonb;
@@ -62,61 +98,47 @@ begin
      or v_fee.deposit_valuation_snapshot->>'input_amount_raw' is distinct from v_fee.deposit_amount_verified_raw
      or coalesce((v_fee.deposit_valuation_snapshot->>'time_alignment_passed')::boolean,false) is not true
      or v_fee.fee_value_usd<=0
+     or v_fee.allocation_bps<>7000
      or v_fee.reserve_allocation_usd<=0
-     or v_fee.platform_retained_usd<0 then
-    return jsonb_build_object('ok',false,'error','VERIFIED_DEPOSIT_AND_INDEPENDENT_USD_VALUATION_REQUIRED');
+     or v_fee.platform_retained_usd<0
+     or abs(v_fee.fee_value_usd-v_fee.reserve_allocation_usd-v_fee.platform_retained_usd)>0.0000000001
+     or abs(v_fee.reserve_allocation_usd-round(v_fee.fee_value_usd*0.70,18))>0.0000000001 then
+    return jsonb_build_object('ok',false,'error','VERIFIED_DEPOSIT_TIME_ALIGNED_USD_VALUATION_AND_70_30_SPLIT_REQUIRED');
   end if;
 
-  select x.cycle_key,x.allocated,x.recovered,greatest(x.allocated-x.recovered,0)
-    into v_cycle_key,v_allocated,v_recovered,v_outstanding
-  from (
-    select cycle_key,
-      coalesce(sum(amount_usd) filter(where event_type='capital_allocated'),0) as allocated,
-      coalesce(sum(amount_usd) filter(where event_type in ('principal_returned','capital_replenished')),0) as recovered,
-      max(recorded_at) as last_event_at
-    from arbitrage.startup_capital_ledger group by cycle_key
-  ) x
-  where x.allocated>x.recovered
-  order by x.last_event_at desc limit 1;
-
-  v_outstanding:=coalesce(v_outstanding,0);
+  select target_usd,recovered_usd into v_target,v_recovered
+  from arbitrage.creator_fee_startup_recovery_target where id=1 for update;
+  if not found then return jsonb_build_object('ok',false,'error','CREATOR_FEE_STARTUP_RECOVERY_TARGET_NOT_CONFIGURED'); end if;
+  v_outstanding:=greatest(v_target-v_recovered,0);
   v_startup_share:=coalesce(v_fee.reserve_allocation_usd,0);
-  select coalesce(sum(amount_usd),0) into v_existing_recovery
-  from arbitrage.startup_capital_ledger
-  where evidence->>'creator_fee_id'=v_fee.id::text and event_type='capital_replenished';
-  if v_existing_recovery>0 then
-    if v_existing_recovery>v_startup_share then
-      return jsonb_build_object('ok',false,'error','EXISTING_STARTUP_RECOVERY_EXCEEDS_THIS_CREATOR_FEE_70_PERCENT_SHARE');
-    end if;
-    v_startup_recovery:=v_existing_recovery;
-    v_working_capital:=coalesce(v_fee.platform_retained_usd,0)+greatest(v_startup_share-v_existing_recovery,0);
+  v_startup_recovery:=least(v_startup_share,v_outstanding);
+  if v_outstanding>0 then
+    v_working_capital:=coalesce(v_fee.platform_retained_usd,0)+greatest(v_startup_share-v_startup_recovery,0);
   else
-    v_startup_recovery:=least(v_startup_share,v_outstanding);
-    if v_outstanding>0 then
-      v_working_capital:=coalesce(v_fee.platform_retained_usd,0)+greatest(v_startup_share-v_startup_recovery,0);
-    else
-      v_startup_recovery:=0;
-      v_working_capital:=coalesce(v_fee.fee_value_usd,0);
-    end if;
+    v_startup_recovery:=0;
+    v_working_capital:=coalesce(v_fee.fee_value_usd,0);
   end if;
 
-  if v_startup_recovery>0 and v_cycle_key is not null and v_existing_recovery=0 then
-    insert into arbitrage.startup_capital_ledger(
-      cycle_key,idempotency_key,event_type,amount_usd,chain,token_symbol,token_address,tx_hash,evidence
+  if v_startup_recovery>0 then
+    insert into arbitrage.creator_fee_startup_recovery_ledger(
+      creator_fee_id,idempotency_key,amount_usd,central_wallet_deposit_tx_hash,evidence
     ) values (
-      v_cycle_key,'creator-fee-startup-recovery:'||v_fee.idempotency_key,
-      'capital_replenished',v_startup_recovery,v_fee.chain,v_fee.creator_fee_asset,
-      v_fee.token_address,v_fee.central_wallet_deposit_tx_hash,
+      v_fee.id,'creator-fee-startup-recovery:'||v_fee.idempotency_key,
+      v_startup_recovery,v_fee.central_wallet_deposit_tx_hash,
       jsonb_build_object(
         'creator_fee_id',v_fee.id,
         'claim_tx_hash',v_fee.claim_tx_hash,
-        'central_wallet_deposit_tx_hash',v_fee.central_wallet_deposit_tx_hash,
         'deposit_valuation_snapshot',v_fee.deposit_valuation_snapshot,
+        'startup_recovery_target_usd',v_target,
+        'startup_outstanding_before_usd',v_outstanding,
         'source_reserve_allocation_usd',v_fee.reserve_allocation_usd,
         'recovery_source','verified_creator_fee_reserve_allocation_70_percent',
         'internal_accounting_only',true,'no_wallet_transfer',true
       )
-    ) on conflict(idempotency_key) do nothing;
+    );
+    update arbitrage.creator_fee_startup_recovery_target
+    set recovered_usd=recovered_usd+v_startup_recovery,updated_at=now()
+    where id=1;
   end if;
 
   if v_working_capital>0 then
@@ -126,19 +148,22 @@ begin
       'creator-fee-working-capital:'||v_fee.idempotency_key,
       'creator_fee_allocation',v_fee.id,'credit',v_working_capital,'posted',
       case when v_outstanding>0
-        then '30% creator-fee working capital plus startup recovery allocation exceeding outstanding principal'
-        else '100% creator-fee working capital after startup capital recovery completed' end,
+        then '30% creator-fee working capital plus any 70% startup recovery allocation exceeding the remaining $30 recovery target'
+        else '100% creator-fee working capital after the $30 startup recovery target is met' end,
       now()
-    ) on conflict(idempotency_key) do nothing;
+    );
   end if;
 
   v_snapshot:=jsonb_build_object(
-    'allocation_policy','70_percent_startup_recovery_30_percent_working_capital_until_startup_recovered',
+    'allocation_policy','70_percent_startup_recovery_30_percent_working_capital_until_30_usd_target_recovered',
+    'startup_recovery_target_usd',v_target,
+    'startup_recovered_before_usd',v_recovered,
+    'startup_outstanding_before_usd',v_outstanding,
     'fee_value_usd',v_fee.fee_value_usd,
     'startup_recovery_share_usd',v_startup_share,
     'startup_recovery_posted_usd',v_startup_recovery,
     'working_capital_posted_usd',v_working_capital,
-    'startup_outstanding_before_usd',v_outstanding,
+    'startup_recovered_after_usd',v_recovered+v_startup_recovery,
     'central_wallet_deposit_tx_hash',v_fee.central_wallet_deposit_tx_hash,
     'deposit_valuation_snapshot',v_fee.deposit_valuation_snapshot,
     'internal_accounting_only',true,'no_wallet_transfer',true
@@ -273,91 +298,13 @@ CREATE OR REPLACE FUNCTION arbitrage.recover_startup_capital_from_creator_fee(p_
  SET search_path TO 'pg_catalog', 'arbitrage'
 AS $function$
 declare
-  v_fee arbitrage.creator_fee_revenue_ledger%rowtype;
-  v_cycle_key text;
-  v_allocated numeric(38,18);
-  v_recovered numeric(38,18);
-  v_outstanding numeric(38,18);
-  v_recovery numeric(38,18);
-  v_existing arbitrage.startup_capital_ledger%rowtype;
-  v_expected_wallet text;
+  v_result jsonb;
 begin
   if p_creator_fee_id is null or nullif(trim(p_idempotency_key),'') is null then
     return jsonb_build_object('ok',false,'error','creator_fee_id_and_idempotency_key_required');
   end if;
-  perform pg_advisory_xact_lock(hashtext('startup_capital_creator_fee_recovery'));
-  select * into v_fee from arbitrage.creator_fee_revenue_ledger where id=p_creator_fee_id for update;
-  if not found then return jsonb_build_object('ok',false,'error','creator_fee_record_not_found'); end if;
-  select * into v_existing from arbitrage.startup_capital_ledger where idempotency_key=p_idempotency_key;
-  if found then
-    if v_existing.evidence->>'creator_fee_id' is distinct from p_creator_fee_id::text then
-      return jsonb_build_object('ok',false,'error','idempotency_key_conflict');
-    end if;
-    return jsonb_build_object('ok',true,'idempotent_replay',true,'recorded_usd',v_existing.amount_usd,'cycle_key',v_existing.cycle_key,'trading_enabled',false,'wallet_transfer_enabled',false);
-  end if;
-  if exists(select 1 from arbitrage.startup_capital_ledger where evidence->>'creator_fee_id'=p_creator_fee_id::text) then
-    return jsonb_build_object('ok',false,'error','creator_fee_already_used_for_startup_recovery');
-  end if;
-  v_expected_wallet:=case when lower(v_fee.chain)='solana'
-    then '6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY'
-    when lower(v_fee.chain) in ('robinhood','robinhood_chain','4663')
-    then '0x7d2fdbd9d99287c866f97fa161469ce828f52dfa' else null end;
-  if v_fee.collection_status<>'confirmed'
-     or v_fee.deposit_status<>'verified'
-     or v_fee.central_wallet_deposit_tx_hash is null
-     or v_fee.deposit_verified_at is null
-     or v_fee.deposit_verification_source<>'independent_chain_receipt_verifier'
-     or v_fee.central_wallet_address is distinct from v_expected_wallet
-     or v_fee.deposit_amount_verified_raw is null
-     or v_fee.deposit_valuation_status<>'verified'
-     or v_fee.deposit_value_verified_at is null
-     or coalesce((v_fee.deposit_valuation_snapshot->>'independent_sources_passed')::boolean,false) is not true
-     or v_fee.reserve_allocation_usd is null
-     or v_fee.reserve_allocation_usd<=0 then
-    return jsonb_build_object('ok',false,'error','FEE_MUST_HAVE_VERIFIED_CENTRAL_DEPOSIT_AND_INDEPENDENT_USD_VALUATION');
-  end if;
-  select x.cycle_key,x.allocated,x.recovered,greatest(x.allocated-x.recovered,0)
-    into v_cycle_key,v_allocated,v_recovered,v_outstanding
-  from (
-    select cycle_key,
-      coalesce(sum(amount_usd) filter(where event_type='capital_allocated'),0) as allocated,
-      coalesce(sum(amount_usd) filter(where event_type in ('principal_returned','capital_replenished')),0) as recovered,
-      max(recorded_at) as last_event_at
-    from arbitrage.startup_capital_ledger group by cycle_key
-  ) x
-  where x.allocated>x.recovered
-  order by x.last_event_at desc limit 1;
-  if v_cycle_key is null or coalesce(v_outstanding,0)<=0 then
-    return jsonb_build_object('ok',false,'error','no_outstanding_startup_principal_to_recover');
-  end if;
-  v_recovery:=least(v_fee.reserve_allocation_usd,v_outstanding);
-  if v_recovery<=0 then return jsonb_build_object('ok',false,'error','no_eligible_70_percent_startup_recovery_allocation'); end if;
-  insert into arbitrage.startup_capital_ledger(
-    cycle_key,idempotency_key,event_type,amount_usd,chain,token_symbol,token_address,tx_hash,evidence
-  ) values (
-    v_cycle_key,p_idempotency_key,'capital_replenished',v_recovery,
-    v_fee.chain,v_fee.creator_fee_asset,v_fee.token_address,v_fee.central_wallet_deposit_tx_hash,
-    jsonb_build_object(
-      'creator_fee_id',v_fee.id,
-      'creator_fee_idempotency_key',v_fee.idempotency_key,
-      'claim_tx_hash',v_fee.claim_tx_hash,
-      'central_wallet_deposit_tx_hash',v_fee.central_wallet_deposit_tx_hash,
-      'deposit_verification_source',v_fee.deposit_verification_source,
-      'deposit_verified_at',v_fee.deposit_verified_at,
-      'deposit_valuation_snapshot',v_fee.deposit_valuation_snapshot,
-      'source_reserve_allocation_usd',v_fee.reserve_allocation_usd,
-      'platform_retained_working_capital_usd',v_fee.platform_retained_usd,
-      'recovery_source','verified_creator_fee_reserve_allocation_70_percent',
-      'internal_accounting_only',true,'no_wallet_transfer',true
-    )
-  );
-  return jsonb_build_object(
-    'ok',true,'cycle_key',v_cycle_key,'recovered_usd',v_recovery,
-    'outstanding_after_usd',v_outstanding-v_recovery,
-    'creator_fee_startup_recovery_allocation_usd',v_fee.reserve_allocation_usd,
-    'creator_fee_working_capital_allocation_usd',v_fee.platform_retained_usd,
-    'internal_accounting_only',true,'wallet_transfer_enabled',false,'trading_enabled',false
-  );
+  v_result:=arbitrage.allocate_verified_creator_fee_treasury(p_creator_fee_id);
+  return v_result||jsonb_build_object('legacy_entrypoint','delegated_to_creator_fee_startup_recovery_target','idempotency_key',p_idempotency_key);
 end;
 $function$
 ;
