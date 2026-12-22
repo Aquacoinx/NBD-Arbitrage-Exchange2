@@ -161,7 +161,7 @@ Deno.serve(async (req: Request) => {
     const isGraduated = graduationEvents.some((event) => event.event === "PoolGraduated" || event.event === "GraduationTokensPermanentlyLocked");
     const isSwept = graduationEvents.some((event) => event.event === "LaunchSwept" || event.event === "LaunchForceSwept");
     const isRescued = graduationEvents.some((event) => event.event === "LaunchGraduationRescued");
-    const graduationStatus = isGraduated ? "GRADUATED"
+    const lifecycleStatus = isGraduated ? "GRADUATED"
       : isRescued ? "RESCUED_NEEDS_REVIEW"
       : isSwept ? "SWEPT_AWAITING_POOL" : "ACTIVE_PRE_GRADUATION";
 
@@ -175,6 +175,8 @@ Deno.serve(async (req: Request) => {
       readUint(curve, CREATOR_TAX_BPS_SELECTOR as Hex),
       rpc("eth_gasPrice", []),
     ]);
+    const graduationStatus = lifecycleStatus === "ACTIVE_PRE_GRADUATION" && reserve >= resolved.graduationThreshold
+      ? "GRADUATION_PENDING" : lifecycleStatus;
     const curveActive = graduationStatus === "ACTIVE_PRE_GRADUATION";
     const requestedUsdgRaw = amountRaw(requestedUsdg, usdgDecimals);
     const requestedNbbRaw = amountRaw(requestedNbb, nbbDecimals);
