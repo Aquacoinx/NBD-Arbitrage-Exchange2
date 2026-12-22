@@ -71,8 +71,10 @@ The 28 deployed functions identified by the read-only audit are:
 The exact deployed source for all 28 functions has now been exported read-only
 from Supabase and preserved under
 `supabase/functions/_deployed_originals/<function>/index.ts`. The deployed
-bundle versions and SHA-256 values are recorded in
-`DEPLOYED-SOURCE-MANIFEST.md`. These originals are rollback baselines and
+bundle versions and bundle SHA-256 values are recorded in
+`DEPLOYED-SOURCE-MANIFEST.md`; raw preserved-source SHA-256 values are also
+stored separately in `supabase/functions/deployed-source-manifest.json` and
+checked by the rollback integrity test. These originals are rollback baselines and
 must remain untouched. The working candidate files are stored separately at
 `supabase/functions/<function>/index.ts`.
 
