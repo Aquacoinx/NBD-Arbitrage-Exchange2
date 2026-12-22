@@ -96,3 +96,6 @@ verify_jwt = true
 
 [functions.round-cycle-independent-market-reference-collector]
 verify_jwt = true
+
+[functions.pons-v2-usdg-nbb-curve-quote]
+verify_jwt = true
