@@ -69,23 +69,30 @@ The 28 deployed functions identified by the read-only audit are:
 - cross-chain-two-sided-settlement-reconciler
 - round-cycle-realized-pnl-audit
 
-The deployed Edge Function source is not present in this GitHub repository
-(the repository tree contains the Next.js app and the existing review
-candidate, but no supabase/functions source tree). Therefore this review
-package supplies the shared helper, contract tests, and integration contract;
-it does not pretend that the 28 deployed function bodies have been patched.
+The exact deployed source for all 28 functions has now been exported read-only
+from Supabase and preserved under
+`supabase/functions/_deployed_originals/<function>/index.ts`. The deployed
+bundle versions and SHA-256 values are recorded in
+`DEPLOYED-SOURCE-MANIFEST.md`. These originals are rollback baselines and
+must remain untouched. The working candidate files are stored separately at
+`supabase/functions/<function>/index.ts`.
 
 ## Deployment sequence (not authorized by this review task)
 
-1. Export and preserve exact deployed source for all 28 functions.
-2. Trace all inbound and outbound callers, including schedulers and workflows.
-3. Port source into version control and apply the helper to every route.
-4. Add per-function tests for GET/POST behavior, CORS, caller forwarding, and
-   read/write side effects.
-5. Set verify_jwt = true for user-facing protected functions.
-6. Run contract and integration tests in an isolated candidate environment.
-7. Review the complete diff and rollback bundle.
-8. Obtain separate approval before any Supabase deployment or secret change.
+1. [x] Export and preserve exact deployed source for all 28 functions; see
+   `DEPLOYED-SOURCE-MANIFEST.md`.
+2. [ ] Complete caller graph from pristine sources, including pg_cron,
+   GitHub workflows, scheduled tasks, and function-to-function invocations.
+3. [ ] Compare each working candidate against its pristine source and apply
+   the helper without dropping behavior or weakening method/CORS protections.
+4. [ ] Add per-function tests for GET/POST behavior, CORS, caller forwarding,
+   and read/write side effects; classify machine callers separately.
+5. [ ] Verify platform `verify_jwt` configuration for every user-facing
+   protected function, without changing production configuration yet.
+6. [ ] Run all contract, type-check, and integration tests in an isolated
+   candidate environment and resolve every failure.
+7. [ ] Review the complete diff and rollback bundle.
+8. [ ] Obtain separate approval before any Supabase deployment or secret change.
 
 Production trading, signing, broadcasting, swaps, transfers, approvals, and
 payouts must remain disabled throughout.
