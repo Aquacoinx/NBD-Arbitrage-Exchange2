@@ -2,9 +2,9 @@
 
 Project: `crcjqloicrucpygrzszb`
 Review branch: `review/edge-admin-auth-migration-v1`
-Scope: all 28 affected deployed Edge Functions plus the other 72 active Edge Functions and active `cron.job` entries, read-only.
+Scope: all 29 protected deployed Edge Functions plus the other 71 active Edge Functions and active `cron.job` entries, read-only.
 
-## Direct references found inside the 28 affected functions
+## Direct references found inside the 29 affected functions
 
 | Caller | Callee(s) referenced in source |
 |---|---|
@@ -24,16 +24,16 @@ These source references are candidate call edges; the exact request method, payl
 
 ## Other active Edge Functions
 
-All 72 other active Edge Function sources were fetched and checked for literal references to any of the 28 affected function slugs. No literal caller references were found. This does not prove the absence of dynamically constructed URLs, external callers, or calls made through a generic dispatcher.
+All 71 other active Edge Function sources were fetched and checked for literal references to any of the 29 affected function slugs. No literal caller references were found. This does not prove the absence of dynamically constructed URLs, external callers, or calls made through a generic dispatcher.
 
 ## Active scheduled jobs
 
 Read-only inspection of `cron.job` found six active jobs:
 
-- Jobs 1–4 run SQL functions for round-cycle batch closure, scheduler dispatch, confirmation expiry, and pending confirmation refresh. None directly invokes one of the 28 affected Edge Function endpoints.
+- Jobs 1–4 run SQL functions for round-cycle batch closure, scheduler dispatch, confirmation expiry, and pending confirmation refresh. None directly invokes one of the 29 affected Edge Function endpoints.
 - Jobs 5–6 invoke `recovery-audit-external-anchor` and `recovery-audit-bitcoin-proof-verifier`, respectively. Neither endpoint is in the 28-function migration scope.
 
-No active cron job directly targets any of the 28 affected functions. The scheduler SQL functions still require separate source review to determine whether they dispatch work indirectly through a queue or another service.
+No active cron job directly targets any of the 29 affected functions. The scheduler SQL functions still require separate source review to determine whether they dispatch work indirectly through a queue or another service.
 
 ## Authentication migration constraints
 
@@ -41,7 +41,7 @@ No active cron job directly targets any of the 28 affected functions. The schedu
 - Other identified parent-child edges must be reviewed for the same pattern before patching.
 - Do not treat a service-role JWT as an administrator.
 - No scheduler or machine caller may be silently granted the human-admin allowlist. If a legitimate machine caller is discovered, give it a separately scoped service-to-service credential and explicit tests.
-- No deployment, secret changes, database writes, or production behavior changes were performed as part of this trace.
+- No deployment, secret changes, application/business database writes, or production behavior changes were performed as part of this trace. Read-only external probes created internal `pg_net` request/response records.
 
 ## Completeness boundary
 
