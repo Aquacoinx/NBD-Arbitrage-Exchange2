@@ -25,3 +25,10 @@ The documented Pons V2 schema describes `CurveBuy.fee` as base fee plus any laun
 ## Graduated Uniswap v4 hook event fallback
 
 The Pons V2 fee pipeline also carries a separate event-only hook ABI fallback for `PoolRegistered`, `HookFeeCollected` and `PoolFeesSwept`. The documented hook is `0xe5e702641ea86f4ae6cc3cdaed2b886f976be044`. `HookFeeCollected` is the source for actual hook fee and creator-tax amounts on graduated pools; the Uniswap v4 PoolKey LP fee is zero and must not be mistaken for the total trading cost. The hook fallback remains unverified ABI metadata and does not establish storage layout or recipient role on its own.
+
+Hook event signatures and topic0 values:
+- `PoolRegistered(bytes32,address,address,address)`: `0x01bf263a1db1652580721573296e1a1fa70b3d4c87f61d02a69c4e1109d2d573`
+- `HookFeeCollected(bytes32,address,uint256,uint256)`: `0xc532c43b3423e14ef72748f1c8291238829ca0af8ba9b67975ad1483485a4b4d`
+- `PoolFeesSwept(bytes32,uint256,uint256,uint256,uint256)`: `0x2f3c43579b9064b6f28edcf41608f3815792d274a56afe024359703cb4ea9b30`
+
+The topic hashes are checked against their event signatures in the Deno contract tests. Hook fee and tax values are amounts, not rates. The PoolKey's LP fee is zero for Pons V2 graduated pools, so `HookFeeCollected` must be included in realized cost reconciliation.
