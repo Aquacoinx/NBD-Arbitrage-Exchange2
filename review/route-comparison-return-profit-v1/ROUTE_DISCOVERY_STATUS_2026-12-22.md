@@ -1,0 +1,40 @@
+# Read-only route discovery — 22 December 2026
+
+Source: GitHub Actions read-only inventory/market evidence job, run `51020443564`, captured around 09:19 UTC. No transaction was signed or broadcast.
+
+## Pons V3 pool discovery
+
+Factory `0x1f7d7550b1b028f7571e69a784071f0205fd2efa` was queried for USDG/WETH and WETH/NBB across fee tiers 100, 500, 3000 and 10000 bps.
+
+- USDG/WETH pool exists at all four checked fee tiers.
+- WETH/NBB pool is absent at all four checked fee tiers.
+- Therefore no USDG→WETH→NBB route exists through this factory at the checked fee tiers. The 1% route is not merely missing at its configured tier; no pair combination exists across the checked tiers.
+
+## Relay route smoke tests
+
+Both read-only requests returned `NO_SWAP_ROUTES_FOUND`:
+- Robinhood NBB → Solana NBD, 10,000 NBB.
+- Solana NBD → Robinhood NBB, 5,200 NBD.
+
+## Independent market evidence
+
+- NBD GeckoTerminal pool reserve: approximately $11,148.81; 24h volume: $0; no buys or sells; no exact-address DexScreener pair.
+- NBB GeckoTerminal reserve: approximately $3,197.22; 24h volume: $0; no buys or sells.
+- NBB Crius reference: approximately $0.0000029769, low confidence, approximately $85.97 liquidity.
+- NBB GeckoTerminal reference: approximately $0.000003078165246. The references differ by more than the 2% dispute threshold.
+- USDG Crius reference: $1.00 with approximately $1.116 million liquidity.
+
+## Pons curve and inventory
+
+- NBB held: approximately 14,653,938.6777217.
+- Allowance to Pons: 100,000 NBB, approximately 0.68241% of the wallet inventory.
+- The tested 100,000 NBB quote returns approximately 0.285754 USDG, about 401 bps below the NBB spot reference before other costs.
+- No allowance was changed.
+
+## Qualification
+
+The route remains blocked. Market evidence fails the configured volume/confidence gates; Relay has no route at the tested sizes; Pons V3 has no WETH/NBB pool at the checked fee tiers; Pons curve output is below spot before other costs and does not cover full inventory.
+
+The internal central-wallet conversion remains an indicative reference calculation only. Its 2%/4% fee assumptions are unverified, and the realized-P&L audit does not yet accept internal conversion settlement evidence. It cannot be counted as a completed route or profit.
+
+No production deployment, approval, swap, transfer, signing, broadcasting or fund movement occurred.
