@@ -652,25 +652,40 @@ jobs:
           const ponsCurveActive = ponsCurveAddressVerifiedForNbb && ponsGraduationStatus === "ACTIVE_PRE_GRADUATION" && ponsGraduationEvidence.history_complete === true;
           const nbbSellRaw = nbbRaw < nbbAllowanceRaw ? nbbRaw : nbbAllowanceRaw;
           const usdgBuyRaw = usdgRaw < usdgAllowanceRaw ? usdgRaw : usdgAllowanceRaw;
-          const ponsSellCallData = PONS_V2_CURVE_SELL_SELECTOR + nbbSellRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
-          const ponsBuyCallData = PONS_V2_CURVE_BUY_SELECTOR + usdgBuyRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
+          // First obtain read-only expected outputs with minOut=0, then separately
+          // simulate the same calls with the configured 50 bps minimum-output bound.
+          // queue_controls.max_slippage_bps was independently read as 50 bps for this run.
+          const ponsMinOutSlippageBps = 50n;
+          const ponsSellQuoteCallData = PONS_V2_CURVE_SELL_SELECTOR + nbbSellRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
+          const ponsBuyQuoteCallData = PONS_V2_CURVE_BUY_SELECTOR + usdgBuyRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
+          const [ponsSellQuoteCall, ponsBuyQuoteCall] = ponsCurveActive ? await Promise.all([
+            nbbSellRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsSellQuoteCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "NBB balance/allowance is zero" }),
+            usdgBuyRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsBuyQuoteCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "USDG balance/allowance is zero" }),
+          ]) : [
+            { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
+            { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
+          ];
+          const ponsQuoteHex = ponsSellQuoteCall.ok ? ponsSellQuoteCall.value : null;
+          const ponsBuyQuoteHex = ponsBuyQuoteCall.ok ? ponsBuyQuoteCall.value : null;
+          const ponsQuoteRaw = ponsQuoteHex ? decodeUint(ponsQuoteHex) : 0n;
+          const ponsBuyQuoteRaw = ponsBuyQuoteHex ? decodeUint(ponsBuyQuoteHex) : 0n;
+          const ponsSellMinOutRaw = ponsQuoteRaw > 0n ? ponsQuoteRaw * (10000n - ponsMinOutSlippageBps) / 10000n : 0n;
+          const ponsBuyMinOutRaw = ponsBuyQuoteRaw > 0n ? ponsBuyQuoteRaw * (10000n - ponsMinOutSlippageBps) / 10000n : 0n;
+          const ponsSellProtectedCallData = PONS_V2_CURVE_SELL_SELECTOR + nbbSellRaw.toString(16).padStart(64, "0") + ponsSellMinOutRaw.toString(16).padStart(64, "0") + word(WALLET_RH);
+          const ponsBuyProtectedCallData = PONS_V2_CURVE_BUY_SELECTOR + usdgBuyRaw.toString(16).padStart(64, "0") + ponsBuyMinOutRaw.toString(16).padStart(64, "0") + word(WALLET_RH);
           const [ponsSellCall, ponsSellGas, ponsBuyCall, ponsBuyGas] = ponsCurveActive ? await Promise.all([
-            nbbSellRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsSellCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "NBB balance/allowance is zero" }),
-            nbbSellRaw > 0n ? rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsSellCallData }]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "NBB balance/allowance is zero" }),
-            usdgBuyRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsBuyCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "USDG balance/allowance is zero" }),
-            usdgBuyRaw > 0n ? rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsBuyCallData }]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "USDG balance/allowance is zero" }),
+            ponsSellMinOutRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsSellProtectedCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "No valid NBB→USDG quote for minimum-output simulation" }),
+            ponsSellMinOutRaw > 0n ? rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsSellProtectedCallData }]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "No valid NBB→USDG quote for gas estimate" }),
+            ponsBuyMinOutRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsBuyProtectedCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "No valid USDG→NBB quote for minimum-output simulation" }),
+            ponsBuyMinOutRaw > 0n ? rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsBuyProtectedCallData }]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "No valid USDG→NBB quote for gas estimate" }),
           ]) : [
             { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
             { ok: false, error: "Curve is not active" },
             { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
             { ok: false, error: "Curve is not active" },
           ];
-          const ponsQuoteHex = ponsSellCall.ok ? ponsSellCall.value : null;
-          const ponsBuyQuoteHex = ponsBuyCall.ok ? ponsBuyCall.value : null;
           const ponsGasHex = ponsSellGas.ok ? ponsSellGas.value : null;
           const ponsBuyGasHex = ponsBuyGas.ok ? ponsBuyGas.value : null;
-          const ponsQuoteRaw = ponsQuoteHex ? decodeUint(ponsQuoteHex) : 0n;
-          const ponsBuyQuoteRaw = ponsBuyQuoteHex ? decodeUint(ponsBuyQuoteHex) : 0n;
           const ethUsd = Number(usdg.eth_usd ?? 0);
           const rhGasCostUsd = ponsGasHex ? Number(decodeUint(ponsGasHex) * decodeUint(gasPriceHex)) / 1e18 * ethUsd : null;
           const ponsBuyGasCostUsd = ponsBuyGasHex ? Number(decodeUint(ponsBuyGasHex) * decodeUint(gasPriceHex)) / 1e18 * ethUsd : null;
