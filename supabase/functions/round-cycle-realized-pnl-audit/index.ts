@@ -44,6 +44,7 @@ async function registerReviewer(req:Request,body:any){
  const action=String(body?.action??"");
  if(action==="bootstrap_project_admin"){
   if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"BOOTSTRAP_ADMIN_SECRET_REQUIRED"},401);
+  if(!(caller.email_confirmed_at||caller.phone_confirmed_at)||(caller.banned_until&&Date.parse(caller.banned_until)>Date.now()))return reply({ok:false,error:"BOOTSTRAP_ACCOUNT_MUST_BE_CONFIRMED_AND_ACTIVE"},403);
   const active=await rows("nbd_nbb_round_trip_admin_registry?reviewer_role=eq.project_admin&is_active=eq.true&select=user_id&limit=1");
   if(Array.isArray(active)&&active.length)return reply({ok:false,error:"PROJECT_ADMIN_ALREADY_BOOTSTRAPPED"},409);
   const result=await write("nbd_nbb_round_trip_admin_registry","POST",{user_id:userId,reviewer_role:"project_admin",is_active:true,activated_at:new Date().toISOString(),activated_by:userId});
@@ -59,7 +60,7 @@ async function registerReviewer(req:Request,body:any){
   const targetData=await targetResponse.json().catch(()=>null);
   const targetUser=targetData?.user??targetData;
   if(!targetResponse.ok||String(targetUser?.id??"")!==target)return reply({ok:false,error:"TARGET_SUPABASE_AUTH_USER_NOT_FOUND"},404);
-  if(!targetUser.email_confirmed_at||targetUser.banned_until&&Date.parse(targetUser.banned_until)>Date.now())return reply({ok:false,error:"TARGET_REVIEWER_MUST_HAVE_CONFIRMED_ACTIVE_AUTH_ACCOUNT"},409);
+  if(!(targetUser.email_confirmed_at||targetUser.phone_confirmed_at)||targetUser.banned_until&&Date.parse(targetUser.banned_until)>Date.now())return reply({ok:false,error:"TARGET_REVIEWER_MUST_HAVE_CONFIRMED_ACTIVE_AUTH_ACCOUNT"},409);
   const result=await write("nbd_nbb_round_trip_admin_registry","POST",{user_id:target,reviewer_role:"independent_reviewer",is_active:true,activated_at:new Date().toISOString(),activated_by:userId});
   if(!result.ok)return reply({ok:false,error:"INDEPENDENT_REVIEWER_REGISTRATION_FAILED",detail:result.data},502);
   return reply({ok:true,decision:"INDEPENDENT_REVIEWER_REGISTERED",reviewer_user_id:target,reviewer_role:"independent_reviewer",activated_by:userId});
