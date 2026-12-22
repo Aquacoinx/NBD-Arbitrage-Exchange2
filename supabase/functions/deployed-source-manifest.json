@@ -2,7 +2,7 @@
   "project_id": "crcjqloicrucpygrzszb",
   "source_of_truth": "Supabase deployed Edge Function export",
   "exported_at": "2026-12-22",
-  "note": "Preservation manifest only. Source files are unmodified exports; deployment configuration has not been changed.",
+  "note": "Preservation manifest only. Original source files under _deployed_originals are unmodified deployed exports; candidate files are separate. Deployment configuration has not been changed.",
   "functions": [
     {
       "slug": "admin-creator-fee-funding-dashboard",
