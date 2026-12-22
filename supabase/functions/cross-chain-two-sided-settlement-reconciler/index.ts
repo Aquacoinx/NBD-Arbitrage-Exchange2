@@ -116,7 +116,7 @@ Deno.serve(async(req:Request)=>{
    return_settlement_evidence:evidence,return_settled_at:new Date().toISOString(),return_linkage_verified:true,
    settlement_evidence_verified:t.forward_linkage_verified===true&&!!t.forward_settled_at
   };
-  if(!forward)patch.settlement_evidence_verified=true;
+  
   const saved=await db("nbd_nbb_round_trips?id=eq."+id+"&status=eq."+expectedStatus,"PATCH",patch);
   if(!saved.ok||!Array.isArray(saved.data)||saved.data.length!==1)return out({ok:false,error:"SETTLEMENT_EVIDENCE_DATABASE_UPDATE_FAILED",status:saved.status,detail:saved.data},502);
   const event=await db("nbd_nbb_round_trip_events","POST",{round_trip_id:id,event_type:forward?"forward_settlement_verified":"return_settlement_verified",evidence});
