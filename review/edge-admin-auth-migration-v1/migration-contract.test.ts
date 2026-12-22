@@ -25,6 +25,7 @@ const FUNCTIONS = [
   "cross-chain-recovery-qualification-gate",
   "internal-cross-chain-route-feasibility-engine",
   "round-cycle-live-six-leg-preflight",
+  "round-cycle-independent-market-reference-collector",
   "relay-message-correlation-verifier",
   "chain-settlement-reconciliation-writer",
   "transaction-settlement-evidence-reader",
@@ -37,8 +38,8 @@ function source(slug: string): string {
   return Deno.readTextFileSync(new URL(`../../supabase/functions/${slug}/index.ts`, import.meta.url));
 }
 
-Deno.test("all 30 protected Edge Functions use the shared verified-admin gate", () => {
-  assertEquals(FUNCTIONS.length, 30);
+Deno.test("all 31 protected Edge Functions use the shared verified-admin gate", () => {
+  assertEquals(FUNCTIONS.length, 31);
   for (const slug of FUNCTIONS) {
     const text = source(slug);
     assert(text.includes('../_shared/admin-auth.ts'), `${slug}: shared helper import missing`);
@@ -75,7 +76,7 @@ Deno.test("shared helper does not identify administrators using service-role cre
   assert(!helper.includes("NBD_ADMIN_PASSWORD"), "legacy password fallback must not exist");
 });
 
-Deno.test("all 30 protected admin functions require platform JWT verification", () => {
+Deno.test("all 31 protected admin functions require platform JWT verification", () => {
   const config = Deno.readTextFileSync(new URL("../../supabase/config.toml", import.meta.url));
   for (const slug of FUNCTIONS) {
     const section = config.split(`[functions.${slug}]`)[1]?.split("\n\n")[0] ?? "";
@@ -97,12 +98,12 @@ Deno.test("Solana USDC and ERC-20 Transfer identifiers use canonical values", ()
 });
 
 
-Deno.test("rollback rehearsal verifies all 30 preserved originals and restore destinations", async () => {
+Deno.test("rollback rehearsal verifies all 31 preserved originals and restore destinations", async () => {
   const manifestText = await Deno.readTextFile(
     new URL("../../supabase/functions/deployed-source-manifest.json", import.meta.url),
   );
   const manifest = JSON.parse(manifestText);
-  assertEquals(manifest.functions.length, 30);
+  assertEquals(manifest.functions.length, 31);
 
   for (const entry of manifest.functions) {
     const originalPath = new URL(
