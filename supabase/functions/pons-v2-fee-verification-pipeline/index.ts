@@ -1151,6 +1151,29 @@ Deno.serve(async (req: Request) => {
   const u = new URL(req.url);
   const requestedAction = u.searchParams.get("action");
   const scanOnly = u.searchParams.get("scan_only") === "true";
+  if (requestedAction === "scan_only_capability") {
+    if (!scanOnly) return response({ok:false,error:"SCAN_ONLY_FLAG_REQUIRED",read_only:true,funds_moved:false},400);
+    return response({
+      ok:true,
+      pipeline:"pons-v2-fee-verification-pipeline",
+      scan_only:true,
+      scan_only_guard_version:1,
+      persistence_guards:{
+        fee_credit_events:"SKIP_INSERT_UPSERT",
+        withdrawal_reconciliation_reports:"SKIP_INSERT_UPSERT",
+        scan_checkpoints:"ALLOW_CREATE_UPDATE"
+      },
+      read_only:true,
+      execution_enabled:false,
+      signing_enabled:false,
+      broadcasting_enabled:false,
+      approvals_enabled:false,
+      swaps_enabled:false,
+      transfers_enabled:false,
+      payouts_enabled:false,
+      funds_moved:false
+    });
+  }
   if (requestedAction === "fee_escrow_withdrawal_reconciliation") {
     const requestedTradeHash = u.searchParams.get("trade_tx_hash") ?? "";
     if (!isHash(requestedTradeHash)) return response({ok:false,error:"VALID_TRADE_TX_HASH_REQUIRED",read_only:true,funds_moved:false,pnl_eligible:false,profitability_eligible:false},400);
