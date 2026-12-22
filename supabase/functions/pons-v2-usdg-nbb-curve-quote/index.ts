@@ -215,6 +215,10 @@ Deno.serve(async (req: Request) => {
       quote_output_includes_curve_fees_and_creator_tax: true,
       transaction_built: false,
       approval_requested: false,
+      approvals_enabled: false,
+      swaps_enabled: false,
+      transfers_enabled: false,
+      payouts_enabled: false,
       signing_enabled: false,
       broadcasting_enabled: false,
       trading_enabled: false,
@@ -223,6 +227,6 @@ Deno.serve(async (req: Request) => {
       note: "Read-only eth_call and eth_estimateGas against the token-specific Pons V2 bonding curve. The quote output is already net of curve fee/tax; do not deduct the same charges twice. This is not an execution guarantee or profitability proof.",
     });
   } catch (error) {
-    return reply({ ok: false, provider: "pons_v2_bonding_curve", read_only: true, error: error instanceof Error ? error.message : String(error), trading_enabled: false, funds_moved: false }, 200);
+    return reply({ ok: false, provider: "pons_v2_bonding_curve", read_only: true, error: error instanceof Error ? error.message : String(error), trading_enabled: false, approvals_enabled: false, swaps_enabled: false, transfers_enabled: false, payouts_enabled: false, funds_moved: false }, 200);
   }
 });
