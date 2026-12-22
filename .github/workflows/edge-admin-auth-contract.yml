@@ -176,6 +176,27 @@ jobs:
           }
           const solRpc = (method, params) => postJson(SOL_RPC, { jsonrpc: "2.0", id: 1, method, params });
           const rhRpc = (method, params) => postJson(RH_RPC, { jsonrpc: "2.0", id: 1, method, params });
+          // Robinhood RPC rejects eth_getLogs ranges above 100,000 blocks.
+          // Scan in 90,000-block inclusive windows and fail closed on any missing window.
+          const rhGetLogsChunked = async (filter, fromBlock, toBlock, chunkSize = 90000n) => {
+            const logs = [];
+            let cursor = BigInt(fromBlock);
+            const endBlock = BigInt(toBlock);
+            let windows = 0;
+            while (cursor <= endBlock) {
+              const end = cursor + chunkSize - 1n > endBlock ? endBlock : cursor + chunkSize - 1n;
+              const batch = await rhRpc("eth_getLogs", [{
+                ...filter,
+                fromBlock: "0x" + cursor.toString(16),
+                toBlock: "0x" + end.toString(16),
+              }]);
+              if (!Array.isArray(batch)) throw new Error("ETH_GETLOGS_NON_ARRAY_WINDOW_" + cursor.toString());
+              logs.push(...batch);
+              windows++;
+              cursor = end + 1n;
+            }
+            return { logs, windows, from_block: fromBlock.toString(), to_block: endBlock.toString(), complete: true };
+          };
           const word = (address) => address.toLowerCase().replace(/^0x/, "").padStart(64, "0");
           const ethCall = (token, data) => rhRpc("eth_call", [{ to: token, data }, "latest"]);
           const decodeUint = (hex) => BigInt(hex || "0x0");
@@ -212,37 +233,18 @@ jobs:
                 [[PONS_CURVE_BUY_TOPIC, PONS_CURVE_SELL_TOPIC], walletTopic],
                 [[PONS_CURVE_BUY_TOPIC, PONS_CURVE_SELL_TOPIC], null, walletTopic],
               ];
-              let fromBlock = latestBlock > 5000000n ? latestBlock - 5000000n : 0n;
-              let rawLogs = [];
-              try {
-                const result = await Promise.all([
-                  ...filters.map((topics) => rhRpc("eth_getLogs", [{
-                    address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
-                    toBlock: "latest", topics,
-                  }])),
-                  rhRpc("eth_getLogs", [{
-                    address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
-                    toBlock: "latest", topics: [[PONS_SNIPE_TAX_CHARGED_TOPIC, PONS_SNIPE_TAX_EXEMPTED_TOPIC], walletTopic],
-                  }]),
-                ]);
-                rawLogs = result.slice(0, filters.length).flat();
-                var rawSnipeTaxLogs = result[filters.length] ?? [];
-              } catch (wideRangeError) {
-                fromBlock = latestBlock > 500000n ? latestBlock - 500000n : 0n;
-                const result = await Promise.all([
-                  ...filters.map((topics) => rhRpc("eth_getLogs", [{
-                    address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
-                    toBlock: "latest", topics,
-                  }])),
-                  rhRpc("eth_getLogs", [{
-                    address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
-                    toBlock: "latest", topics: [[PONS_SNIPE_TAX_CHARGED_TOPIC, PONS_SNIPE_TAX_EXEMPTED_TOPIC], walletTopic],
-                  }]),
-                ]);
-                rawLogs = result.slice(0, filters.length).flat();
-                var rawSnipeTaxLogs = result[filters.length] ?? [];
-                ponsCurveTradeEvidence.range_fallback = String(wideRangeError);
-              }
+              const fromBlock = latestBlock > 5000000n ? latestBlock - 5000000n : 0n;
+              const tradeScans = await Promise.all([
+                ...filters.map((topics) => rhGetLogsChunked({ address: CURVE, topics }, fromBlock, latestBlock)),
+                rhGetLogsChunked({
+                  address: CURVE,
+                  topics: [[PONS_SNIPE_TAX_CHARGED_TOPIC, PONS_SNIPE_TAX_EXEMPTED_TOPIC], walletTopic],
+                }, fromBlock, latestBlock),
+              ]);
+              const rawLogs = tradeScans.slice(0, filters.length).flatMap((scan) => scan.logs);
+              const rawSnipeTaxLogs = tradeScans[filters.length]?.logs ?? [];
+              ponsCurveTradeEvidence.scan_windows = tradeScans.map((scan) => scan.windows);
+              ponsCurveTradeEvidence.history_complete = tradeScans.every((scan) => scan.complete);
               const uniqueLogs = [...new Map(rawLogs.map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()].sort((a, b) => BigInt(a.blockNumber) < BigInt(b.blockNumber) ? -1 : BigInt(a.blockNumber) > BigInt(b.blockNumber) ? 1 : Number(BigInt(a.logIndex) - BigInt(b.logIndex))).slice(-20);
               const uniqueSnipeTaxLogs = [...new Map((rawSnipeTaxLogs ?? []).map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()];
               const topicAddress = (topic) => "0x" + String(topic ?? "").slice(-40).toLowerCase();
@@ -613,12 +615,11 @@ jobs:
               if (!launchReceipt?.blockNumber) throw new Error("Pons launch receipt block missing.");
               const launchBlock = BigInt(launchReceipt.blockNumber);
               const latestBlock = BigInt(await rhRpc("eth_blockNumber", []));
-              const lifecycleLogs = await rhRpc("eth_getLogs", [{
+              const lifecycleScan = await rhGetLogsChunked({
                 address: PONS_V2_FACTORY,
-                fromBlock: "0x" + launchBlock.toString(16),
-                toBlock: "latest",
                 topics: [[PONS_LAUNCH_SWEPT_TOPIC, PONS_POOL_GRADUATED_TOPIC, PONS_GRADUATION_LOCKED_TOPIC, PONS_LAUNCH_FORCE_SWEPT_TOPIC, PONS_LAUNCH_GRADUATION_RESCUED_TOPIC], "0x" + word(NBB)],
-              }]);
+              }, launchBlock, latestBlock);
+              const lifecycleLogs = lifecycleScan.logs;
               const events = (lifecycleLogs ?? []).map((log) => {
                 const topic = String(log.topics?.[0] ?? "").toLowerCase();
                 const event = topic === PONS_POOL_GRADUATED_TOPIC ? "PoolGraduated"
@@ -633,7 +634,8 @@ jobs:
               const rescued = events.some((event) => event.event === "LaunchGraduationRescued");
               ponsGraduationEvidence = {
                 status: graduated ? "GRADUATED" : rescued ? "RESCUED_NEEDS_REVIEW" : swept ? "SWEPT_AWAITING_POOL" : "ACTIVE_PRE_GRADUATION",
-                history_complete: true,
+                history_complete: lifecycleScan.complete === true,
+                scan_windows: lifecycleScan.windows,
                 launch_block: "0x" + launchBlock.toString(16),
                 scanned_through_block: "0x" + latestBlock.toString(16),
                 events,
