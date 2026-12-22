@@ -33,7 +33,10 @@ begin
      or p_round_trip_key !~ '^[A-Za-z0-9:_-]+$' then
     raise exception 'invalid_round_trip_key';
   end if;
-  if jsonb_typeof(p_legs) <> 'array' or jsonb_array_length(p_legs) <> 6 then
+  if p_legs is null or jsonb_typeof(p_legs) <> 'array' then
+    raise exception 'six_leg_quote_array_required';
+  end if;
+  if jsonb_array_length(p_legs) <> 6 then
     raise exception 'exactly_six_leg_quote_records_required';
   end if;
 
