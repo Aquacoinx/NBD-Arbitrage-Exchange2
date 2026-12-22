@@ -54,14 +54,15 @@ The scan detects literal function-slug references in deployed Edge Function sour
 
 ## CI execution
 
-Latest successful review run: [51002152377](https://github.com/Aquacoinx/NBD-Arbitrage-Exchange2/actions/runs/51002152377).
+Latest successful review run: [51005267128](https://github.com/Aquacoinx/NBD-Arbitrage-Exchange2/actions/runs/51005267128).
 
 - Shared auth helper, all 29 protected functions, and both diagnostic candidates type-checked.
 - Legacy password-auth scan passed.
 - Migration/authorization contract tests: 23 passed, 0 failed.
 - Rollback integrity test enforced all 29 preserved-source SHA-256 values.
 - Live Supabase Auth `getUser` negative path passed: missing token → 401; invalid token → 401.
-- Read-only market/inventory job passed, including Jupiter unsigned simulations, Pons reserve/gas diagnostics, Pons V3 two-hop pool checks, and both Relay smoke quotes.
+- Read-only market/inventory job passed, including live market checks, Jupiter unsigned simulations, Pons reserve/gas checks, Pons V3 pool checks, Relay quote smoke tests, and historical Solana/Robinhood receipt fee extraction.
+- Publicly documented `CurveBuy` event fields were decoded from raw receipts; deployed contract source ABI remains unverified.
 - A valid allowlisted admin session and an authenticated-but-not-allowlisted user session have not been tested live; no user credential was requested or used.
 
 No production deployment, merge, secret change, or trading activation occurred.
