@@ -62,12 +62,23 @@ Deno.test("reward evidence is scoped to matching round trip and both settlement 
   assertStringIncludes(source, 'settlementUrl.searchParams.set("cycle_id","in.("+cycleIds.join(",")+")")');
   assertStringIncludes(source, 'reconciliation_status!=="reconciled"');
   assertStringIncludes(source, "reward_nbd_raw:rewardNbdRaw.toString()");
-  assertStringIncludes(source, "system_net_after_reward_usd:systemNetAfterRewardUsd");
+  assertStringIncludes(source, 'funding_source:"central_wallet_verified_free_nbd_inventory"');
+  assertStringIncludes(source, "funding_is_separate_from_arbitrage_pnl:true");
+  assertStringIncludes(source, "roundTripEvidenceGate(roundTripId)");
 });
 
-Deno.test("candidate remains read-only with all execution controls disabled and no subsidy sizing", () => {
-  assertStringIncludes(source, 'status:"platform_subsidy_sizing_disabled"');
-  assert(!source.includes("await centralWalletTopup(e.output_raw"));
+Deno.test("Cycle 2 sizes a central-wallet NBD reward against the requested final USDC return", () => {
+  assertStringIncludes(source, "targetFinalUsdcRaw=(startUsdcRaw*BigInt(10000+targetProfitBps)+9999n)/10000n");
+  assertStringIncludes(source, "rewardWallet?.verified===true");
+  assertStringIncludes(source, "CENTRAL_WALLET_TOPUP_QUOTED_TO_TARGET");
+  assertStringIncludes(source, 'funding_source:"central_wallet_verified_free_nbd_inventory"');
+  assertStringIncludes(source, "participant_reward_is_trading_profit:false");
+  assertStringIncludes(source, "funded:false,issued:false");
+  assertStringIncludes(source, "BigInt(e.output_raw)+topupRaw");
+  assert(!source.includes("platform_subsidy_sizing_disabled"));
+});
+
+Deno.test("candidate remains read-only with all execution controls disabled", () => {
   assertStringIncludes(source, "trading_enabled:false");
   assertStringIncludes(source, "signing_enabled:false");
   assertStringIncludes(source, "broadcasting_enabled:false");
