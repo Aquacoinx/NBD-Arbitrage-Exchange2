@@ -105,8 +105,8 @@ rpc(SOL_RPC,"getSlot",[{commitment:"confirmed"}])
 const sum=(x:any)=> (x?.value??[]).reduce((a:bigint,v:any)=>a+BigInt(v.account.data.parsed.info.tokenAmount.amount),0n);
 const nbd=sum(nAccounts),usdc=sum(uAccounts),nbb=BigInt(nbbH),usdg=BigInt(usdgH),nbbAllow=BigInt(nbbA),usdgAllow=BigInt(usdgA),reserve=BigInt(resH);
 const [solLiquidation,rhLiquidation]=await Promise.all([
-nbd>0n?jupSell(nbd.toString()):Promise.resolve({ok:false,error:"No NBD inventory"}),
-nbb>0n&&nbbAllow>0n?ponsSell(nbb<nbbAllow?nbb:nbbAllow):Promise.resolve({ok:false,error:nbb===0n?"No NBB inventory":"No NBB allowance available"})
+nbd>0n?jupSell(nbd.toString()):Promise.resolve({ok:false as const,error:"No NBD inventory",output_usdc_raw:null,solana_fee_lamports:null}),
+nbb>0n&&nbbAllow>0n?ponsSell(nbb<nbbAllow?nbb:nbbAllow):Promise.resolve({ok:false as const,error:nbb===0n?"No NBB inventory":"No NBB allowance available",gross_usdg_raw:null,estimated_gas:null})
 ]);
 const solanaNbdSizeTests=await Promise.all([1,5,10].map(async(percent)=>{const amount=nbd*BigInt(percent)/100n;if(amount<=0n)return {inventory_percent:percent,input_amount_raw:"0",ok:false,error:"Amount rounds to zero"};const [jupiter,meteora_sdk]=await Promise.all([jupSell(amount.toString()),meteoraSdkSellQuote(amount.toString(),Number(slot))]);return {inventory_percent:percent,jupiter,meteora_sdk,meteora_sdk_output_usdc:meteora_sdk.output_raw?fmt(BigInt(meteora_sdk.output_raw),6):null,meteora_sdk_minimum_usdc:meteora_sdk.minimum_output_raw?fmt(BigInt(meteora_sdk.minimum_output_raw),6):null};}));
 const rhOut=rhLiquidation.ok&&rhLiquidation.gross_usdg_raw?BigInt(rhLiquidation.gross_usdg_raw):null;
