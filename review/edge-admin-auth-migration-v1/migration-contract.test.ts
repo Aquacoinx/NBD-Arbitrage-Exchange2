@@ -51,7 +51,7 @@ Deno.test("all known user-initiated child calls preserve the original administra
     "central-wallet-capital-refresh": ["forwardedAdminHeaders(req)", 'call(req,"central-wallet-balance-snapshot"'],
     "central-wallet-capital-plan": ["forwardedAdminHeaders(req)"],
     "central-wallet-nbd-valuation-pipeline": ["forwardedAdminHeaders(req)", 'call("central-wallet-nbd-balance-refresh",req)'],
-    "capital-readiness-smoke-test": ["forwardedAdminHeaders(req)"],
+    "capital-readiness-smoke-test": ["forwardedAdminHeaders(request)", 'probe("central-wallet-capital-allocator",req)', 'probe("queue-capital-coverage-gate",req)', 'probe("outgoing-funds-recovery-gate",req)'],
     "queue-capital-coverage-gate": ["forwardedAdminHeaders(req)"],
     "round-cycle-route-readiness-gate": ["forwardedAdminHeaders(req)"],
     "creator-fee-admin-workflow": ["forwardedAdminHeaders(req)"],
