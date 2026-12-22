@@ -55,3 +55,18 @@ This is a review-branch status record. It does not authorize merge, production d
 ## Safety state
 
 No merge or deployment. No secret changes. No approvals, signing, broadcasting, swaps, transfers, payouts or funds moved. Backend only; no frontend changes.
+
+## Pons V2 route correction — review candidate update
+
+- NBB is being treated as a Pons V2 launch, not as a Pons V3 Uniswap V3 pool. The V3 pool scan remains diagnostic-only and is no longer a six-leg route blocker.
+- The correct pre-graduation route is the token-specific Pons V2 bonding curve: USDG→NBB via `buy(uint256,uint256,address)`, and NBB→USDG via `sell(uint256,uint256,address)`.
+- The six-leg preflight candidate now calls a new admin-gated, GET-only Pons V2 quote function. It caps quote sizes to the central wallet's current balance and allowance, simulates only with `eth_call`/`eth_estimateGas`, and does not approve, sign, broadcast or move funds.
+- The curve's reserve/threshold comparison is not sufficient to establish its lifecycle phase. The quote function and CI evidence job now query the Pons V2 factory's full event history from the launch block. `LaunchSwept`, `PoolGraduated`, permanent-lock and rescue events determine whether the curve is active, swept, graduated or rescued. If the lifecycle query fails or the threshold is reached before sweep, curve quoting is blocked.
+- The event-only curve ABI fallback decodes documented `CurveBuy`, `CurveSell`, snipe-tax and fee events when the public Blockscout ABI endpoint is unavailable. It remains explicitly unverified as a full contract ABI and cannot prove recipient roles or storage layout.
+- Curve event `fee` and `tax` values are retained as raw quote-asset amounts; `CurveBuy.fee` includes base fee plus any snipe tax, `CurveSell.fee` is base fee, and creator tax is separate. `SnipeTaxCharged` is a component of the buy fee and must not be double-counted. Actual transfer recipients and gas still require receipt reconciliation.
+- The read-only CI evidence job now scans recent curve buy/sell logs involving the central wallet and fetches their receipts and NBB/USDG Transfer logs. This remains diagnostic; it does not persist accounting evidence.
+- The new Pons V2 quote function and updated preflight are review-only and not deployed. Their latest CI run is pending.
+
+## Branch-safety correction
+
+A review-only Pons V2 quote file was briefly created on `main` due to a branch-targeting mistake, then immediately deleted in a follow-up commit. The candidate now exists only on `review/edge-admin-auth-migration-v1`. A Vercel deployment-history check for the linked project found no deployment created during that interval. No Supabase function deployment occurred.
