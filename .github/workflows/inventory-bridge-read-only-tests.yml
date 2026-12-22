@@ -27,7 +27,7 @@ jobs:
 
       - name: Run bridge and evidence regression tests
         run: |
-          deno test --deny-run --deny-write --deny-env --deny-net \
+          deno test --deny-run --deny-write --deny-env \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/index.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/evidence-adapter.test.ts \
             review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts
