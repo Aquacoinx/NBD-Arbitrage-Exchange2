@@ -69,10 +69,12 @@ The inventory-ledger initializer also requires each finalized inventory observat
 
 The NBB token is a Pons V2 launch, not a Pons V1 Uniswap V3 token. Pons V2 uses its per-token bonding curve until graduation; after graduation it uses a Uniswap V4 pool with the Pons V2 meme hook. Therefore the absence of a WETH/NBB Uniswap V3 pool is not a valid blocker for this token's current route.
 
-The NBB launch receipt reports a USDG graduation threshold of `7,225,722,000` raw units = `7,225.722 USDG`. The live curve quote reserve is approximately `42.984018 USDG`, well below that threshold. The NBB curve is therefore still active and the correct Pons route is its own curve in both directions:
+The NBB launch receipt reports a USDG graduation threshold of `7,225,722,000` raw units = `7,225.722 USDG`. The live curve quote reserve is approximately `42.984018 USDG`, well below that threshold. That reserve comparison alone does **not** prove the curve is active: Pons V2 graduation is two-phase (`LaunchSwept`, then `PoolGraduated`), with a non-tradeable interval between them. The review code now scans the factory's full lifecycle history from the token's launch block and only quotes the curve when no sweep/graduation/rescue event exists and the history query succeeds. The correct pre-graduation Pons route is its own curve in both directions:
 - USDG→NBB via `buy(uint256,uint256,address)`, selector `0x59a87bc1`.
 - NBB→USDG via `sell(uint256,uint256,address)`, selector `0xd04c6983`.
 
 The review workflow has been updated to simulate both calls with `eth_call` and `eth_estimateGas`, bounded by the central wallet's verified balances and existing allowances. No approval is requested. The new buy-side simulation result is pending CI; the existing sell-side quote remains limited to the current 100,000 NBB allowance.
 
 Pons V2 curve quote outputs already reflect the contract's buy/sell fee and tax logic. Do not deduct the curve's fee/tax rates a second time from the returned net quote. Receipt event amounts and recipient transfers still require independent reconciliation before realized P&L.
+
+The read-only quote candidate and the CI evidence workflow now use the factory lifecycle events rather than inferring the phase from reserve balance. If the token is already swept or graduated, the curve quote is blocked; a graduated token requires its Pons V2 Uniswap v4 hook pool, while a swept-but-not-yet-pooled token has no confirmed trade venue.
