@@ -5,7 +5,7 @@ const URL = Deno.env.get("SUPABASE_URL") ?? "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const SOL = "https://api.mainnet-beta.solana.com";
 const RH = "https://rpc.mainnet.chain.robinhood.com";
-const TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952adf163c4a11628f55a4df523b3ef";
+const TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const HEADERS = {
   "content-type":"application/json", "cache-control":"no-store",
   "access-control-allow-origin":"*", "access-control-allow-headers": "authorization, apikey, content-type",
