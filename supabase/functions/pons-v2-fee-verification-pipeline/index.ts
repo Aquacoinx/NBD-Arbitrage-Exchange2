@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { Interface, id, keccak256 } from "https://esm.sh/ethers@6.14.4";
 import { serviceRoleFailure } from "../_shared/service-role-auth.ts";
-import { PONS_V2_CURVE_EVENT_ABI } from "../_shared/pons-v2-curve-events.ts";
+import { PONS_V2_CURVE_EVENT_ABI, PONS_V2_HOOK_EVENT_ABI } from "../_shared/pons-v2-curve-events.ts";
 
 const RPC = "https://rpc.mainnet.chain.robinhood.com";
 const TRANSFER_TOPIC = id("Transfer(address,address,uint256)");
@@ -449,9 +449,12 @@ async function historicalPonsSettlementTrace(args:any) {
   const abiResults=await Promise.all(roleTargets.map(async t=>{
     const hosts=[{base:blockscoutBase,headers:blockscoutHeaders,label:"primary"},{base:"https://robinhoodchain.blockscout.com/api/v2",headers:{accept:"application/json"},label:"public_fallback"}];
     const suppliedCurveAbi=t.role==="curve"&&Array.isArray(args.curveAbi)&&args.curveAbi.length?args.curveAbi:null;
+    const suppliedHookAbi=t.role==="hook"&&Array.isArray(args.hookAbi)&&args.hookAbi.length?args.hookAbi:null;
     const fallbackCurveAbi=suppliedCurveAbi??(t.role==="curve"?[...PONS_V2_CURVE_EVENT_ABI]:[]);
-    let last:any={role:t.role,address:t.address,abi:fallbackCurveAbi,verified:false,
-      abi_source:suppliedCurveAbi?"caller_supplied_curve_abi":t.role==="curve"?"documented_event_signature_fallback":"none",
+    const fallbackHookAbi=suppliedHookAbi??(t.role==="hook"?[...PONS_V2_HOOK_EVENT_ABI]:[]);
+    const fallbackAbi=t.role==="curve"?fallbackCurveAbi:t.role==="hook"?fallbackHookAbi:[];
+    let last:any={role:t.role,address:t.address,abi:fallbackAbi,verified:false,
+      abi_source:suppliedCurveAbi?"caller_supplied_curve_abi":suppliedHookAbi?"caller_supplied_hook_abi":t.role==="curve"?"documented_curve_event_signature_fallback":t.role==="hook"?"documented_hook_event_signature_fallback":"none",
       storage_layout:null,storage_layout_status:"VERIFIED_LAYOUT_NOT_EXPOSED",error:"CONTRACT_METADATA_LOOKUP_UNAVAILABLE"};
     for(const host of hosts) {
       try {
@@ -459,8 +462,8 @@ async function historicalPonsSettlementTrace(args:any) {
         const j=await r.json();
         if(r.ok&&Array.isArray(j.abi)&&j.abi.length) {
           const layout=j.storage_layout??j.storageLayout??j.compiler_output?.storageLayout??j.compilerOutput?.storageLayout??j.metadata?.output?.storageLayout??null;
-          return {role:t.role,address:t.address,abi:suppliedCurveAbi??j.abi,verified:j.is_verified===true,
-            abi_source:suppliedCurveAbi?"caller_supplied_curve_abi":host.label,
+          return {role:t.role,address:t.address,abi:suppliedCurveAbi??suppliedHookAbi??j.abi,verified:j.is_verified===true,
+            abi_source:suppliedCurveAbi?"caller_supplied_curve_abi":suppliedHookAbi?"caller_supplied_hook_abi":host.label,
             storage_layout:layout,storage_layout_status:layout&&Array.isArray(layout.storage)&&layout.types?"VERIFIED_LAYOUT_METADATA_PRESENT":"VERIFIED_LAYOUT_NOT_EXPOSED",
             layout_source_host:host.label,http_status:r.status,source_host:host.label};
         }
@@ -476,7 +479,7 @@ async function historicalPonsSettlementTrace(args:any) {
     fee_escrow:/Credited|Withdraw|Claim|Paid|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     buyback_vault:/Locked|Released|Recipient|Vesting|Fee|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     factory:/CreatorFeeRecipient|TokenLaunched|Fee|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
-    hook:/ProtocolFeeRecipient|FeeRecipient|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/
+    hook:/PoolRegistered|HookFeeCollected|PoolFeesSwept|ProtocolFeeRecipient|FeeRecipient|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/
   };
   // v29 had already advanced FeeEscrow through one window before inbound
   // recipient-filtered transfers existed. Replay that last completed window
