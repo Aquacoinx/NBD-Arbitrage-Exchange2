@@ -632,7 +632,7 @@ jobs:
               const swept = events.some((event) => event.event === "LaunchSwept" || event.event === "LaunchForceSwept");
               const rescued = events.some((event) => event.event === "LaunchGraduationRescued");
               ponsGraduationEvidence = {
-                status: graduated ? "GRADUATED" : swept ? "SWEPT_AWAITING_POOL" : rescued ? "RESCUED_NEEDS_REVIEW" : "ACTIVE_PRE_GRADUATION",
+                status: graduated ? "GRADUATED" : rescued ? "RESCUED_NEEDS_REVIEW" : swept ? "SWEPT_AWAITING_POOL" : "ACTIVE_PRE_GRADUATION",
                 history_complete: true,
                 launch_block: "0x" + launchBlock.toString(16),
                 scanned_through_block: "0x" + latestBlock.toString(16),
@@ -920,7 +920,7 @@ jobs:
                 ...(nbb.confidence !== "high" || nbbLiquidity < 1000 || nbbVolume < 100 ? ["NBB Crius reference is low-confidence or below liquidity/volume thresholds."] : []),
                 ...(Number(geckoNbbAttrs.volume_usd?.h24 ?? 0) < 100 ? ["NBB GeckoTerminal pool has insufficient 24h volume."] : []),
                 ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
-                ...(!ponsCurveActive ? [ponsGraduationEvidence.status === "GRADUATED" ? "NBB Pons V2 curve has graduated; a verified Uniswap V4 Pons-hook quote is required." : ponsGraduationEvidence.status === "SWEPT_AWAITING_POOL" ? "NBB Pons V2 curve has been swept but the graduated pool is not yet confirmed." : "NBB Pons V2 graduation lifecycle could not be verified; curve quoting is blocked."] : []),
+                ...(!ponsCurveActive ? [ponsGraduationEvidence.status === "GRADUATED" ? "NBB Pons V2 curve has graduated; a verified Uniswap V4 Pons-hook quote is required." : ponsGraduationEvidence.status === "SWEPT_AWAITING_POOL" ? "NBB Pons V2 curve has been swept but the graduated pool is not yet confirmed." : ponsGraduationEvidence.status === "RESCUED_NEEDS_REVIEW" ? "NBB Pons V2 launch was rescued; route requires manual lifecycle review." : "NBB Pons V2 graduation lifecycle could not be verified; curve quoting is blocked."] : []),
                 ...(!ponsBuyQuoteHex ? ["Pons V2 USDG→NBB buy quote unavailable for the verified central-wallet balance/allowance."] : []),
                 ...(!ponsQuoteHex ? ["Pons V2 NBB→USDG sell quote unavailable for the verified central-wallet balance/allowance."] : []),
                 ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
