@@ -49,7 +49,7 @@ async function inspectDex(token:any,retrievedAt:string){
   const matches=pairs.filter((p:any)=>{
    const chain=String(p?.chainId??"").toLowerCase(), base=String(p?.baseToken?.address??"").toLowerCase(), quote=String(p?.quoteToken?.address??"").toLowerCase();
    return chain===token.network&&(base===token.address.toLowerCase()||quote===token.address.toLowerCase())&&num(p?.priceUsd)!==null;
-  }).map((p:any)=>({pair_address:p.pairAddress??null,dex:p.dexId??null,price_usd:num(p.priceUsd),liquidity_usd:num(p?.liquidity?.usd)??0,volume_24h_usd:num(p?.volume?.h24)??0,base_token_address:p?.baseToken?.address??null,quote_token_address:p?.quoteToken?.address??null,pair_url:p.url??null})).sort((a:any,b:any)=>b.liquidity_usd-a.liquidity_usd);
+  }).map((p:any)=>({pair_address:p.pairAddress??null,dex:p.dexId??null,price_usd:num(p.priceUsd)??0,liquidity_usd:num(p?.liquidity?.usd)??0,volume_24h_usd:num(p?.volume?.h24)??0,base_token_address:p?.baseToken?.address??null,quote_token_address:p?.quoteToken?.address??null,pair_url:p.url??null})).sort((a:any,b:any)=>b.liquidity_usd-a.liquidity_usd);
   const best=matches[0]??null;
   if(!best)return {token:token.symbol,ok:false,status:"no_matching_market_pair",provider:"DexScreener",pairs_returned:pairs.length,reason:"No pair matched the exact chain and token address with a positive USD price."};
   const quoteId="dexscreener-"+token.network+"-"+String(best.pair_address)+"-"+retrievedAt.replace(/[:.]/g,"-");
