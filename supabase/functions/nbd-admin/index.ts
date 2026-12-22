@@ -1,8 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { adminAuthFailure } from "../_shared/admin-auth.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-admin-password",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -16,10 +17,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
 
-  const expected = Deno.env.get("NBD_ADMIN_PASSWORD");
-  if (!expected || req.headers.get("x-admin-password") !== expected) {
-    return reply({ error: "Incorrect admin password or admin secret is not configured." }, 401);
-  }
+  const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
 
   const url = Deno.env.get("SUPABASE_URL");
   const secretKeysRaw = Deno.env.get("SUPABASE_SECRET_KEYS");
