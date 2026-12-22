@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
+let currentAdminPassword:string|null=null;
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function rows(path:string){
@@ -65,6 +66,15 @@ async function registerReviewer(req:Request,body:any){
   return reply({ok:true,decision:"INDEPENDENT_REVIEWER_REGISTERED",reviewer_user_id:target,reviewer_role:"independent_reviewer",activated_by:userId});
  }
  return reply({ok:false,error:"UNSUPPORTED_REGISTRATION_ACTION"},400);
+}
+async function allocateCreatorFeeTreasury(body:any){
+ const adminPassword=reqAdminPassword();
+ if(!ADMIN||adminPassword!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",treasury_allocation_posted:false},401);
+ const id=String(body?.creator_fee_id??"");
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return reply({ok:false,error:"VALID_CREATOR_FEE_ID_REQUIRED"},400);
+ const result=await write("rpc/allocate_verified_creator_fee_treasury","POST",{p_creator_fee_id:id});
+ if(!result.ok||result.data?.ok!==true)return reply({ok:false,error:"VERIFIED_CREATOR_FEE_TREASURY_ALLOCATION_FAILED",detail:result.data},409);
+ return reply({ok:true,decision:"CREATOR_FEE_TREASURY_ALLOCATION_POSTED",allocation:result.data,internal_accounting_only:true,wallet_transfer_enabled:false,funds_moved:false});
 }
 async function submitTwoPersonReview(req:Request,body:any){
  const auth=req.headers.get("authorization")??"";
@@ -132,6 +142,10 @@ Deno.serve(async(req:Request)=>{
    const body=await req.json().catch(()=>({}));
    if(body?.action==="submit_two_person_review")return await submitTwoPersonReview(req,body);
    if(body?.action==="bootstrap_project_admin"||body?.action==="register_independent_reviewer")return await registerReviewer(req,body);
+   if(body?.action==="allocate_verified_creator_fee_treasury"){
+    currentAdminPassword=req.headers.get("x-admin-password");
+    return await allocateCreatorFeeTreasury(body);
+   }
    return reply({ok:false,error:"UNSUPPORTED_POST_ACTION"},400);
   }catch(e){return reply({ok:false,error:e instanceof Error?e.message:String(e),review_submitted:false,funds_moved:false},500);}
  }
@@ -178,8 +192,11 @@ Deno.serve(async(req:Request)=>{
   const reserveTotals=posted.reduce((a:any,r:any)=>{const v=num(r.amount_usd)??0;if(r.direction==="credit")a.credits_usd+=v;else if(r.direction==="debit")a.debits_usd+=v;return a;},{credits_usd:0,debits_usd:0});
   const verifiedFunding=funding.filter((d:any)=>d.deposit_status==="verified"&&!!d.deposit_tx_hash&&!!d.verified_at);
   const verifiedFeeIds=new Set(verifiedFees.map((f:any)=>String(f.id)));
-  const feeReserveCredits=posted.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&verifiedFeeIds.has(String(x.source_id)));
-  const unverifiedFeeReserveCredits=posted.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&!verifiedFeeIds.has(String(x.source_id)));
+  const allocatedFees=verifiedFees.filter((f:any)=>f.treasury_allocation_status==="posted");
+  const allocatedFeeIds=new Set(allocatedFees.map((f:any)=>String(f.id)));
+  const unallocatedVerifiedFees=verifiedFees.filter((f:any)=>f.treasury_allocation_status!=="posted");
+  const feeReserveCredits=posted.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&allocatedFeeIds.has(String(x.source_id)));
+  const unverifiedFeeReserveCredits=posted.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&!allocatedFeeIds.has(String(x.source_id)));
   const payoutDebits=posted.filter((x:any)=>x.source_type==="payout"&&x.direction==="debit");
   const sumAmount=(xs:any[])=>xs.reduce((n:number,x:any)=>n+(num(x.amount_usd)??0),0);
   const verifiedCreatorFeeReserveAvailable=Math.max(0,sumAmount(feeReserveCredits)-sumAmount(payoutDebits));
@@ -195,7 +212,8 @@ Deno.serve(async(req:Request)=>{
   if(audited.some((t:any)=>!t.realized_round_trip_verified))blockers.push("ONE_OR_MORE_ROUND_TRIPS_NOT_FULLY_VERIFIED");
   if(fees.some((f:any)=>f.deposit_status==="verified"&&(!f.central_wallet_deposit_tx_hash||!f.deposit_verified_at)))blockers.push("CREATOR_FEE_MARKED_VERIFIED_WITHOUT_CENTRAL_DEPOSIT_EVIDENCE");
   if(allocationMismatches.length)blockers.push("VERIFIED_CREATOR_FEE_DEPOSITS_DO_NOT_MATCH_70_30_STARTUP_RECOVERY_WORKING_CAPITAL_SPLIT");
-  if(unverifiedFeeReserveCredits.length)blockers.push("PAYOUT_RESERVE_CREDIT_NOT_BACKED_BY_FULLY_VERIFIED_CREATOR_FEE_DEPOSIT_AND_USD_VALUE");
+  if(unallocatedVerifiedFees.length)blockers.push("VERIFIED_CREATOR_FEE_DEPOSITS_NOT_ALLOCATED_TO_70_30_TREASURY");
+  if(unverifiedFeeReserveCredits.length)blockers.push("PAYOUT_RESERVE_CREDIT_NOT_BACKED_BY_FULLY_VERIFIED_AND_ALLOCATED_CREATOR_FEE_DEPOSIT");
   if(verifiedCreatorFeeReserveAvailable+0.00000001<pendingPayoutRequirement)blockers.push("VERIFIED_CREATOR_FEE_WORKING_CAPITAL_RESERVE_INSUFFICIENT_FOR_PENDING_PARTICIPANT_PAYOUTS");
   return reply({
    ok:true,audit:"nbd_nbb_two_cycle_realized_pnl_and_treasury_audit",version:1,read_only:true,
@@ -212,7 +230,8 @@ Deno.serve(async(req:Request)=>{
     allocation_policy_validation:{startup_capital_outstanding_usd:startupOutstanding,"70_30_required":startupOutstanding!==null&&startupOutstanding>0,mismatched_verified_deposit_ids:allocationMismatches},
     unverified_or_claim_only_records_excluded:fees.length-verifiedFees.length,
     amount_verified_but_usd_valuation_pending:fees.filter((f:any)=>f.deposit_status==="verified"&&!!f.deposit_amount_verified_at&&f.deposit_valuation_status!=="verified").length,
-    verified_records:verifiedFees.map((f:any)=>({id:f.id,launchpad_source:f.launchpad_source,claim_tx_hash:f.claim_tx_hash,central_wallet_deposit_tx_hash:f.central_wallet_deposit_tx_hash,deposit_verified_at:f.deposit_verified_at,deposit_amount_verified_raw:f.deposit_amount_verified_raw,deposit_value_verified_at:f.deposit_value_verified_at,fee_value_usd:f.fee_value_usd,reserve_allocation_usd:f.reserve_allocation_usd,platform_retained_usd:f.platform_retained_usd}))
+    treasury_allocation_pending:unallocatedVerifiedFees.length,
+    verified_records:verifiedFees.map((f:any)=>({id:f.id,launchpad_source:f.launchpad_source,claim_tx_hash:f.claim_tx_hash,central_wallet_deposit_tx_hash:f.central_wallet_deposit_tx_hash,deposit_verified_at:f.deposit_verified_at,deposit_amount_verified_raw:f.deposit_amount_verified_raw,deposit_value_verified_at:f.deposit_value_verified_at,fee_value_usd:f.fee_value_usd,reserve_allocation_usd:f.reserve_allocation_usd,platform_retained_usd:f.platform_retained_usd,treasury_allocation_status:f.treasury_allocation_status,treasury_allocation_snapshot:f.treasury_allocation_snapshot}))
    },
    payout_reserve_ledger:{posted_credits_usd:Number(reserveTotals.credits_usd.toFixed(10)),posted_debits_usd:Number(reserveTotals.debits_usd.toFixed(10)),net_posted_reserve_usd:Number((reserveTotals.credits_usd-reserveTotals.debits_usd).toFixed(10)),verified_creator_fee_working_capital_available_usd:Number(verifiedCreatorFeeReserveAvailable.toFixed(10)),pending_participant_payout_requirement_usd:Number(pendingPayoutRequirement.toFixed(10)),unverified_creator_fee_credit_count:unverifiedFeeReserveCredits.length,entries:posted},
    other_verified_central_wallet_funding:verifiedFunding.map((d:any)=>({id:d.id,chain:d.chain,token_symbol:d.token_symbol,token_amount:d.token_amount,value_usd:d.value_usd,deposit_tx_hash:d.deposit_tx_hash,verified_at:d.verified_at})),
