@@ -129,3 +129,38 @@ Deno.test("shared HTTP gate returns 401 for missing user JWT", async () => {
   const response = await adminAuthFailure(request(), async () => ({ id: PROJECT_ADMIN }));
   if (!response || response.status !== 401) throw new Error("HTTP gate accepted missing JWT");
 });
+
+
+Deno.test("complete parent-to-child request chain re-verifies the forwarded user JWT", async () => {
+  const cases = [
+    { token: "valid-project-admin-token", user: PROJECT_ADMIN, expected: 200 },
+    { token: "valid-non-admin-token", user: OTHER_USER, expected: 403 },
+    { token: "expired-token", user: null, expected: 401 },
+  ];
+  for (const item of cases) {
+    const parentRequest = request("Bearer " + item.token);
+    const verifyUser: UserVerifier = async (token) =>
+      token === item.token && item.user ? { id: item.user } : null;
+
+    const parentFailure = await adminAuthFailure(parentRequest, verifyUser);
+    if (item.expected !== 200) {
+      if (!parentFailure || parentFailure.status !== item.expected) {
+        throw new Error("Parent gate returned the wrong authorization status");
+      }
+      continue;
+    }
+    if (parentFailure) throw new Error("Authorized parent request was rejected");
+
+    const childHeaders = forwardedAdminHeaders(parentRequest, "anon-public-key");
+    if (childHeaders.authorization !== "Bearer " + item.token) {
+      throw new Error("Parent did not forward the exact original user JWT");
+    }
+    const childRequest = new Request("https://edge.example.test/child", {
+      method: "POST",
+      headers: childHeaders,
+      body: JSON.stringify({ action: "read_only_probe" }),
+    });
+    const childFailure = await adminAuthFailure(childRequest, verifyUser);
+    if (childFailure) throw new Error("Child function rejected the verified administrator JWT");
+  }
+});
