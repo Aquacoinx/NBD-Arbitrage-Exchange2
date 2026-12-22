@@ -69,6 +69,8 @@ The 29 protected deployed functions identified by the expanded read-only audit a
 - cross-chain-two-sided-settlement-reconciler
 - round-cycle-realized-pnl-audit
 
+The expanded audit also found `nbd-relay-sequential-cycle-evaluator` (deployed v6, `verify_jwt=false`). It is a quote-only endpoint but writes successful cross-chain Relay quote snapshots using the service-role key and consumes `RELAY_API_KEY`. It is therefore included as the 29th protected function. Its candidate now uses the shared admin allowlist, candidate gateway verification is enabled, and the invalid USDC mint is corrected. The deployed endpoint has not been changed.
+
 The exact deployed source for all 29 functions has now been exported read-only
 from Supabase and preserved under
 `supabase/functions/_deployed_originals/<function>/index.ts`. The deployed
@@ -138,3 +140,22 @@ Additional verification on 2026-12-22:
   settlement pairs, and Relay correlation. Its code deliberately blocks
   final P&L when evidence is incomplete; current zero-row tables therefore
   prevent a completed audit rather than being silently treated as zero fees.
+
+## Live market, inventory and route evidence — 2026-12-22
+
+Read-only external RPC/API probes refreshed current diagnostics without writing application evidence rows:
+
+- Solana inventory: 11,649,668.20951 NBD, 4.955981 USDC, and 0.021864597 SOL.
+- Robinhood inventory: 14,653,938.677721726 NBB, 2.509448 USDG, and approximately 0.001753682 ETH. Current Pons allowances are 100,000 NBB and 1.0 USDG; no approval was requested.
+- NBD GeckoTerminal pool: price about $0.0000105078, reserve about $11,148.81, but zero 24-hour volume/transactions. DexScreener returned no exact-address NBD pair.
+- NBB market references conflict: Crius reports about $0.0000029769 with low confidence and about $85.97 liquidity; GeckoTerminal reports about $0.0000030782 and about $3,197 reserve, also with zero 24-hour volume. The direct Pons contract quote reserve is only about 42.984 USDG, consistent with the lower quote-side liquidity, not the larger GeckoTerminal reserve.
+- USDG is around $1.00 with high-confidence liquidity; this does not validate NBD or NBB markets.
+- Jupiter generated unsigned NBD→USDC orders for 1%, 5%, 10%, and 100% inventory sizes. Solana `simulateTransaction` succeeded at all four sizes; the full-inventory simulation output was about 118.241060 USDC with a network fee of 5,569 lamports. Jupiter still reports `priceImpactPct=-1` and `guaranteedPrice=false`, so this remains diagnostic, not a guaranteed executable price.
+- A direct Pons `eth_call` for the currently allowed 100,000 NBB returned about 0.285754 USDG. The allowance covers only about 0.68% of the NBB wallet balance. The contract reports a 100 bps fee and 300 bps creator tax; the precise fee inclusion in the quote still requires independent reconciliation.
+- The configured Pons V3 return route uses USDG→WETH→NBB at a 1% pool fee. The USDG/WETH pool exists; the WETH/NBB pool does not exist at that fee tier. The Pons V3 candidate factory address was corrected to match the Quoter's embedded factory. The configured return route therefore remains unavailable.
+- Relay smoke quotes returned `NO_SWAP_ROUTES_FOUND` for 10,000 NBB→NBD and 5,200 NBD→NBB. These are exact smoke-test amounts, not proof that every possible amount is unsupported; they do show the current configured Relay route is not quoteable at the tested sizes.
+- The existing two Relay quote snapshots are from 2026-12-16 and have no cycle-leg mapping. Relay execution intents, request-to-cycle-leg mappings, and webhook inbox rows are all zero.
+
+The round-trip USDG linkage trigger is present, but `round_trip_accounting`, cycle/leg accounting, settlement reconciliation, cross-chain bridge evidence, fee evidence, and inventory snapshots remain empty. `startup_capital_status` reports zero verified available startup capital and `new_startup_cycle_allowed=false`; platform operating capital reports zero verified available funds, `trading_enabled=false`, and `wallet_transfer_enabled=false`.
+
+These diagnostics do not establish a profitable six-leg loop. No positive net return is proven, no market or settlement evidence was inserted into application tables, and no approvals, swaps, transfers, signatures, broadcasts, or payouts occurred. Internal `pg_net` request/response records were created by the read-only probes.
