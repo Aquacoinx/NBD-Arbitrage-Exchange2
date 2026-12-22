@@ -60,6 +60,18 @@ jobs:
           const curve = process.env.CURVE_ADDRESS.toLowerCase();
           if (!key) throw new Error("SERVICE_ROLE_SECRET_MISSING");
           const headers = { apikey: key, authorization: "Bearer " + key, accept: "application/json" };
+          const capabilityUrl = base + "/functions/v1/pons-v2-fee-verification-pipeline?action=scan_only_capability&scan_only=true";
+          const capabilityResponse = await fetch(capabilityUrl, { headers });
+          const capabilityText = await capabilityResponse.text();
+          let capability;
+          try { capability = JSON.parse(capabilityText); } catch { throw new Error("SCAN_ONLY_CAPABILITY_NON_JSON_HTTP_" + capabilityResponse.status); }
+          if (!capabilityResponse.ok || capability?.ok !== true || capability?.scan_only !== true ||
+              capability?.scan_only_guard_version !== 1 ||
+              capability?.persistence_guards?.fee_credit_events !== "SKIP_INSERT_UPSERT" ||
+              capability?.persistence_guards?.withdrawal_reconciliation_reports !== "SKIP_INSERT_UPSERT" ||
+              capability?.persistence_guards?.scan_checkpoints !== "ALLOW_CREATE_UPDATE") {
+            throw new Error("DEPLOYED_SCAN_ONLY_CAPABILITY_NOT_CONFIRMED:" + JSON.stringify(capability));
+          }
           async function rows(table) {
             const all = [];
             for (let offset = 0; ; offset += 1000) {
@@ -77,7 +89,8 @@ jobs:
           }
           const canonical = (v) => Array.isArray(v) ? v.map(canonical) :
             v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
-          const same = (a,b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+          const canonicalRows = (items) => items.map(canonical).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+          const same = (a,b) => JSON.stringify(canonicalRows(a)) === JSON.stringify(canonicalRows(b));
           const before = {
             feeCredits: await rows("pons_fee_credit_events"),
             withdrawalReports: await rows("pons_fee_escrow_withdrawal_reconciliations"),
@@ -123,6 +136,7 @@ jobs:
           if (!same(before.withdrawalReports, after.withdrawalReports)) throw new Error("WITHDRAWAL_REPORT_ROWS_CHANGED_DURING_SCAN_ONLY");
           const summary = {
             result: "PASS_SCAN_ONLY_PERSISTENCE_GUARDS",
+            scan_only_capability: capability,
             trade_tx_hash: tx,
             curve_address: curve,
             fee_credit_rows_before: before.feeCredits.length,
