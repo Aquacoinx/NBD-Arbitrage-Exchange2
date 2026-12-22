@@ -52,7 +52,9 @@ async function submitTwoPersonReview(req:Request,body:any){
  const initialSnapshot=trip.initial_valuation_snapshot?.exact_amount_valuation;
  const finalSnapshot=trip.final_valuation_snapshot?.exact_amount_valuation;
  const initialValue=num(trip.initial_value_usdc),finalValue=num(trip.final_nbd_value_usdc),costs=num(trip.verified_cost_usdc);
- if(!initialSnapshot||!finalSnapshot||trip.initial_valuation_snapshot?.valuation_eligible!==true||trip.final_valuation_snapshot?.valuation_eligible!==true||trip.initial_valuation_snapshot?.time_alignment_passed!==true||trip.final_valuation_snapshot?.time_alignment_passed!==true||initialValue===null||initialValue<=0||finalValue===null||finalValue<=0||costs===null||costs<0)return reply({ok:false,error:"BOTH_TIME_ALIGNED_EXACT_AMOUNT_VALUATION_CANDIDATES_REQUIRED"},409);
+ if(!initialSnapshot||!finalSnapshot||trip.initial_valuation_snapshot?.stage!=="initial"||trip.final_valuation_snapshot?.stage!=="final"||trip.initial_valuation_snapshot?.valuation_eligible!==true||trip.final_valuation_snapshot?.valuation_eligible!==true||trip.initial_valuation_snapshot?.time_alignment_passed!==true||trip.final_valuation_snapshot?.time_alignment_passed!==true||initialValue===null||initialValue<=0||finalValue===null||finalValue<=0||costs===null||costs<0)return reply({ok:false,error:"BOTH_TIME_ALIGNED_EXACT_AMOUNT_VALUATION_CANDIDATES_REQUIRED"},409);
+ const targetBps=Number(trip.target_return_bps);
+ if(!Number.isInteger(targetBps)||targetBps<200||targetBps>500)return reply({ok:false,error:"ROUND_TRIP_TARGET_MUST_REMAIN_WITHIN_200_TO_500_BPS"},409);
  const existing=await rows("nbd_nbb_round_trip_reviews?round_trip_id=eq."+encodeURIComponent(roundTripId)+"&reviewer_user_id=eq."+encodeURIComponent(userId)+"&evidence_digest=eq."+suppliedDigest+"&select=id,decision,reviewer_role&limit=1");
  if(Array.isArray(existing)&&existing.length){
   if(existing[0].decision!==decision)return reply({ok:false,error:"REVIEWER_ALREADY_SUBMITTED_DIFFERENT_DECISION_FOR_THIS_EVIDENCE_DIGEST"},409);
@@ -71,7 +73,7 @@ async function submitTwoPersonReview(req:Request,body:any){
  const projectApproval=(reviews??[]).find((x:any)=>x.reviewer_role==="project_admin"&&x.decision==="approve");
  const independentApproval=(reviews??[]).find((x:any)=>x.reviewer_role==="independent_reviewer"&&x.decision==="approve");
  if(!projectApproval||!independentApproval||projectApproval.reviewer_user_id===independentApproval.reviewer_user_id)return reply({ok:true,decision:"WAITING_FOR_SECOND_DISTINCT_REVIEWER",round_trip_id:roundTripId,reviewer_role_submitted:reviewer.reviewer_role,approved_roles:(reviews??[]).filter((x:any)=>x.decision==="approve").map((x:any)=>x.reviewer_role),evidence_digest:suppliedDigest});
- const netPnl=Number((finalValue-initialValue-costs).toFixed(10)),netBps=Math.round(netPnl/initialValue*10000),targetBps=Number(trip.target_return_bps),withinBand=netBps>=200&&netBps<=500,targetMet=withinBand&&netBps>=targetBps,now=new Date().toISOString();
+ const netPnl=Number((finalValue-initialValue-costs).toFixed(10)),netBps=Math.round(netPnl/initialValue*10000),withinBand=netBps>=200&&netBps<=500,targetMet=withinBand&&netBps>=targetBps,now=new Date().toISOString();
  const patch={status:"valued",initial_valuation_verified:true,final_valuation_verified:true,net_pnl_usdc:netPnl,net_return_bps:netBps,net_pnl_verified:true,net_pnl_verified_at:now,net_pnl_evidence_digest:suppliedDigest,participant_payout_usdc:targetMet?netPnl:0,payout_status:targetMet?"eligible_pending_wallet_check":"not_eligible",treasury_reconciliation_status:targetMet?"pending":"not_started"};
  const updated=await write("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId)+"&status=eq.return_settled","PATCH",patch);
  if(!updated.ok||!Array.isArray(updated.data)||updated.data.length!==1)return reply({ok:false,error:"REALIZED_PNL_FINALIZATION_UPDATE_FAILED",status:updated.status,detail:updated.data},502);
