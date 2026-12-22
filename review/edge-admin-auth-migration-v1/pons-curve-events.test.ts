@@ -179,3 +179,21 @@ Deno.test("Pons V2 graduated-hook event topics match documented signatures", () 
   }
   if (PONS_V2_HOOK_EVENT_ABI.length !== 3) throw new Error("Expected three graduated-hook event definitions");
 });
+
+
+Deno.test("Pons scan-only reconciliation advances checkpoints without persisting fee evidence", () => {
+  const source = Deno.readTextFileSync(new URL("../../supabase/functions/pons-v2-fee-verification-pipeline/index.ts", import.meta.url));
+  const requiredGuards = [
+    'const scanOnly = u.searchParams.get("scan_only") === "true";',
+    'if(scanOnly) return {stored:0,error:null,status:"SKIPPED_SCAN_ONLY"};',
+    'persistFeeCreditEvents(tradeTxHash,escrowCreditsDetailed,scanOnly)',
+    'if(!persistReport) return {...report,persistence:{status:"SKIPPED_SCAN_ONLY"}};',
+    'feeEscrowWithdrawalReconciliation(requestedTradeHash,bsBase,bsHeaders,!scanOnly)'
+  ];
+  for (const guard of requiredGuards) {
+    if (!source.includes(guard)) throw new Error("Missing scan-only persistence guard: " + guard);
+  }
+  if (!source.includes('checkpointRequest(base+"?on_conflict=scan_key"')) {
+    throw new Error("Scan-only mode must retain durable checkpoint writes");
+  }
+});
