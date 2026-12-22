@@ -34,3 +34,12 @@ export const PONS_V2_CURVE_TRADE_ABI = [
   "function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns (uint256 tokensOut)",
   "function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns (uint256 quoteOut)",
 ] as const;
+
+/** Pons V2 factory lifecycle topics; phase decisions must use these events, not reserve balance alone. */
+export const PONS_V2_FACTORY_LIFECYCLE_TOPICS = {
+  LaunchSwept: "0xcdb72f157fd3666758a6ce201387ffb52038c7562e4fff352828da1096c4b6b4",
+  PoolGraduated: "0x0a44ef75df69c534f43cd6c1aa3ef8983065fe5fe79ef9e79f6494e6f258c259",
+  GraduationTokensPermanentlyLocked: "0xa0a18f5bf205becee8b268d7cf69addab8548ae8ef361791464cf0e0e17c1361",
+  LaunchForceSwept: "0x52c1a28345695afc7f6b7629133124dec5d61ee745affd65e4fd2a776bc05840",
+  LaunchGraduationRescued: "0x7017304fdd491394686dce984eac721f0be1a22228346210f16694772bde44ca",
+} as const;
