@@ -1,14 +1,14 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 
 const URL = Deno.env.get("SUPABASE_URL") ?? "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const ADMIN = Deno.env.get("NBD_ADMIN_PASSWORD") ?? "";
 const SOL = "https://api.mainnet-beta.solana.com";
 const RH = "https://rpc.mainnet.chain.robinhood.com";
 const TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952adf163c4a11628f55a4df523b3ef";
 const HEADERS = {
   "content-type":"application/json", "cache-control":"no-store",
-  "access-control-allow-origin":"*", "access-control-allow-headers":"authorization,apikey,content-type,x-admin-password",
+  "access-control-allow-origin":"*", "access-control-allow-headers": "authorization, apikey, content-type",
   "access-control-allow-methods":"POST,OPTIONS"
 };
 const out=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:HEADERS});
@@ -64,7 +64,7 @@ Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:HEADERS});
  if(req.method!=="POST")return out({ok:false,error:"POST_ONLY"},405);
  if(!(req.headers.get("authorization")??"").startsWith("Bearer "))return out({ok:false,error:"AUTH_REQUIRED"},401);
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return out({ok:false,error:"ADMIN_AUTHENTICATION_FAILED"},401);
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  if(!URL||!KEY)return out({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE"},503);
  try{
   const b=await req.json();const cycle=String(b?.cycle_id??""),legId=String(b?.leg_id??""),sourceHash=String(b?.source_tx_hash??""),destHash=String(b?.destination_tx_hash??"");
