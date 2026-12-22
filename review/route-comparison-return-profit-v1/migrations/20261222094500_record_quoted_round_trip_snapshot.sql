@@ -146,6 +146,24 @@ begin
     raise exception 'six_leg_asset_chain_or_token_identity_does_not_match_required_route';
   end if;
 
+  -- Enforce the provider for each same-chain leg and allow either Relay or
+  -- the central-wallet quote engine for the two cross-chain conversion legs.
+  if exists (
+    select 1
+    from jsonb_to_recordset(p_legs) as x(
+      cycle_index smallint, leg_number smallint, quote_provider text
+    )
+    where
+      ((x.cycle_index=1 and x.leg_number=1) or (x.cycle_index=2 and x.leg_number=3))
+        and lower(trim(x.quote_provider)) not like '%jupiter%'
+      or ((x.cycle_index=1 and x.leg_number=3) or (x.cycle_index=2 and x.leg_number=1))
+        and lower(trim(x.quote_provider)) not like '%pons%'
+      or ((x.cycle_index=1 and x.leg_number=2) or (x.cycle_index=2 and x.leg_number=2))
+        and lower(trim(x.quote_provider)) not in ('relay','internal_central_wallet')
+  ) then
+    raise exception 'quote_provider_does_not_match_six_leg_route';
+  end if;
+
   -- Quote fees are already reflected in quoted output unless separately reconciled.
   -- This snapshot therefore stores zero fee fields; verified fee rows are added later.
   select * into v_c1_l1 from jsonb_to_recordset(p_legs) as x(
