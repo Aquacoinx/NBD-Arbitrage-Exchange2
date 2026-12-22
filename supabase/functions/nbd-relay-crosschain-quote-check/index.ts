@@ -59,7 +59,16 @@ Deno.serve(async(req:Request)=>{
    if(!insert.ok||!trip)return reply({ok:false,error:"ROUND_TRIP_RECORD_CREATE_FAILED",status:insert.status,detail:insert.data},502);
    const ev=await db("nbd_nbb_round_trip_events","POST",{round_trip_id:trip.id,event_type:"round_trip_created",evidence:{queue_id:queueId,initial_nbd_amount:ui(amountRaw,6),initial_value_usdc:value,initial_valuation_verified:false,target_return_bps:target,created_by:"authenticated_participant"}});
    if(!ev.ok)return reply({ok:false,error:"ROUND_TRIP_CREATED_EVENT_WRITE_FAILED",round_trip:trip,funds_moved:false},502);
-   return reply({ok:true,round_trip:trip,next_step:"Request stage=forward with this round_trip_id to persist the NBD-to-NBB quote. Initial USDC valuation remains unverified.",read_only:false,quote_only:true,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,transfers_enabled:false,payouts_enabled:false,funds_moved:false});
+   let initialValuation:any=null;
+   const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
+   if(adminPassword){
+    try{
+     const vr=await fetch(URL+"/functions/v1/central-wallet-nbd-valuation-pipeline",{method:"POST",headers:{"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id,stage:"initial"}),signal:AbortSignal.timeout(95000)});
+     initialValuation=await vr.json().catch(()=>({ok:false,error:"VALUATION_RESPONSE_NOT_JSON"}));
+     initialValuation.http_status=vr.status;
+    }catch(e){initialValuation={ok:false,error:e instanceof Error?e.message:String(e)};}
+   }
+   return reply({ok:true,round_trip:trip,initial_valuation:initialValuation,next_step:"Request stage=forward with this round_trip_id to persist the NBD-to-NBB quote. Initial valuation is stored as a candidate only until independent attestation.",read_only:false,quote_only:true,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,transfers_enabled:false,payouts_enabled:false,funds_moved:false});
   }
   const u=new URL(req.url),stage=u.searchParams.get("stage");
   if(stage!=="forward"&&stage!=="return")return reply({ok:false,error:"STAGE_MUST_BE_FORWARD_OR_RETURN"},400);
