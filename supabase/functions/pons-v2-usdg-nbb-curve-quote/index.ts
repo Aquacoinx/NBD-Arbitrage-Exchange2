@@ -11,6 +11,12 @@ const WALLET: Address = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const CURVE_RESERVE_SELECTOR = "0x4f1f58fd";
 const CURVE_FEE_BPS_SELECTOR = "0x24a9d853";
 const CREATOR_TAX_BPS_SELECTOR = "0xc1bb8901";
+const PONS_V2_FACTORY: Address = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
+const LAUNCH_SWEPT_TOPIC = "0xcdb72f157fd3666758a6ce201387ffb52038c7562e4fff352828da1096c4b6b4";
+const POOL_GRADUATED_TOPIC = "0x0a44ef75df69c534f43cd6c1aa3ef8983065fe5fe79ef9e79f6494e6f258c259";
+const GRADUATION_LOCKED_TOPIC = "0xa0a18f5bf205becee8b268d7cf69addab8548ae8ef361791464cf0e0e17c1361";
+const LAUNCH_FORCE_SWEPT_TOPIC = "0x52c1a28345695afc7f6b7629133124dec5d61ee745affd65e4fd2a776bc05840";
+const LAUNCH_GRADUATION_RESCUED_TOPIC = "0x7017304fdd491394686dce984eac721f0be1a22228346210f16694772bde44ca";
 const curveTradeAbi = parseAbi([...PONS_V2_CURVE_TRADE_ABI]);
 const erc20Abi = parseAbi([
   "function balanceOf(address) view returns(uint256)",
@@ -133,6 +139,31 @@ Deno.serve(async (req: Request) => {
     const curve = resolved.curve;
     const curveCode = String(await rpc("eth_getCode", [curve, "latest"]));
     if (curveCode === "0x") throw new Error("RESOLVED_CURVE_HAS_NO_RUNTIME_CODE");
+    if (!resolved.launchTxHash) throw new Error("PONS_V2_LAUNCH_TRANSACTION_HASH_MISSING");
+    const launchReceipt: any = await rpc("eth_getTransactionReceipt", [resolved.launchTxHash]);
+    if (!launchReceipt?.blockNumber) throw new Error("PONS_V2_LAUNCH_RECEIPT_BLOCK_MISSING");
+    const launchBlock = BigInt(launchReceipt.blockNumber);
+    const graduationLogs: any[] = await rpc("eth_getLogs", [{
+      address: PONS_V2_FACTORY,
+      fromBlock: "0x" + launchBlock.toString(16),
+      toBlock: "latest",
+      topics: [[LAUNCH_SWEPT_TOPIC, POOL_GRADUATED_TOPIC, GRADUATION_LOCKED_TOPIC, LAUNCH_FORCE_SWEPT_TOPIC, LAUNCH_GRADUATION_RESCUED_TOPIC], "0x" + word(NBB)],
+    }]);
+    const graduationEvents = graduationLogs.map((log) => {
+      const topic = String(log.topics?.[0] ?? "").toLowerCase();
+      const event = topic === POOL_GRADUATED_TOPIC ? "PoolGraduated"
+        : topic === LAUNCH_SWEPT_TOPIC ? "LaunchSwept"
+        : topic === GRADUATION_LOCKED_TOPIC ? "GraduationTokensPermanentlyLocked"
+        : topic === LAUNCH_FORCE_SWEPT_TOPIC ? "LaunchForceSwept"
+        : topic === LAUNCH_GRADUATION_RESCUED_TOPIC ? "LaunchGraduationRescued" : "UNKNOWN";
+      return { event, transaction_hash: log.transactionHash, block_number: log.blockNumber, log_index: log.logIndex };
+    });
+    const isGraduated = graduationEvents.some((event) => event.event === "PoolGraduated");
+    const isSwept = graduationEvents.some((event) => event.event === "LaunchSwept" || event.event === "LaunchForceSwept");
+    const isRescued = graduationEvents.some((event) => event.event === "LaunchGraduationRescued");
+    const graduationStatus = isGraduated ? "GRADUATED"
+      : isSwept ? "SWEPT_AWAITING_POOL"
+      : isRescued ? "RESCUED_NEEDS_REVIEW" : "ACTIVE_PRE_GRADUATION";
 
     const [nbbBalance, usdgBalance, nbbAllowance, usdgAllowance, reserve, feeBps, creatorTaxBps, gasPrice] = await Promise.all([
       readUint(NBB, encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [WALLET] })),
@@ -144,8 +175,7 @@ Deno.serve(async (req: Request) => {
       readUint(curve, CREATOR_TAX_BPS_SELECTOR as Hex),
       rpc("eth_gasPrice", []),
     ]);
-    const isGraduated = reserve >= resolved.graduationThreshold;
-    const curveActive = !isGraduated;
+    const curveActive = graduationStatus === "ACTIVE_PRE_GRADUATION";
     const requestedUsdgRaw = amountRaw(requestedUsdg, usdgDecimals);
     const requestedNbbRaw = amountRaw(requestedNbb, nbbDecimals);
     if (requestedUsdgRaw <= 0n || requestedNbbRaw <= 0n) throw new Error("QUOTE_AMOUNTS_MUST_BE_POSITIVE");
@@ -191,6 +221,7 @@ Deno.serve(async (req: Request) => {
       quote_asset: USDG,
       curve_address: curve,
       curve_resolution: { launch_tx_hash: resolved.launchTxHash, resolver_version: resolved.resolverVersion, verified_from_factory_receipt: true },
+      graduation_evidence: { factory: PONS_V2_FACTORY, launch_block: launchBlock.toString(), history_scanned_through_block: String(BigInt(blockHex as string)), history_complete: true, events: graduationEvents },
       curve_state: {
         quote_reserve_raw: reserve.toString(),
         quote_reserve_usdg: fmt(reserve, usdgDecimals),
@@ -198,6 +229,8 @@ Deno.serve(async (req: Request) => {
         graduation_threshold_usdg: fmt(resolved.graduationThreshold, usdgDecimals),
         is_graduated: isGraduated,
         is_active: curveActive,
+        graduation_status: graduationStatus,
+        next_venue: isGraduated ? "UNISWAP_V4_PONS_V2_HOOK" : curveActive ? "PONS_V2_BONDING_CURVE" : "NO_TRADE_VENUE_CONFIRMED",
       },
       balances: {
         nbb: fmt(nbbBalance, nbbDecimals),
