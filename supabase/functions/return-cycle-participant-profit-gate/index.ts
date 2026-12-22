@@ -37,7 +37,19 @@ Deno.serve(async(req:Request)=>{
    const bps=Number(trip.net_return_bps),required=Number(terms.required_net_profit_bps),band=bps>=200&&bps<=500,target=band&&bps>=required;
    const wallet=trip.payout_status==="wallet_funds_verified"&&!!trip.central_wallet_verified_at&&Date.now()-Date.parse(trip.central_wallet_verified_at)<=60000&&trip.participant_payout_asset==="NBD"&&!!trip.participant_payout_destination&&Number(trip.central_wallet_available_nbd)>=Number(trip.participant_payout_nbd_amount??0);
    const paid=trip.payout_status==="paid"&&!!trip.payout_tx_hash&&!!trip.payout_verified_at;
-   return out({ok:true,...base,decision:paid?"PARTICIPANT_PAYOUT_VERIFIED":!target?"BLOCKED_RETURN_OUTSIDE_2_TO_5_PERCENT_TARGET":wallet?"PAYOUT_READY_REQUIRES_APPROVED_TRANSFER":"REALIZED_RETURN_VERIFIED_CENTRAL_WALLET_CHECK_REQUIRED",reason:paid?"PAYOUT_TRANSACTION_INDEPENDENTLY_VERIFIED":!target?"VERIFIED_RETURN_OUTSIDE_CONFIGURED_TARGET":"NO_TRANSFER_EXECUTED",target_check:{required_net_profit_bps:required,observed_net_return_bps:bps,observed_net_return_percent:bps/100,within_2_to_5_percent_band:band,target_met:target},payout:{asset:trip.participant_payout_asset,amount_nbd:trip.participant_payout_nbd_amount,destination:trip.participant_payout_destination,status:trip.payout_status,central_wallet_available_nbd:trip.central_wallet_available_nbd,central_wallet_verified_at:trip.central_wallet_verified_at,payout_tx_hash:trip.payout_tx_hash,payout_verified_at:trip.payout_verified_at,treasury_reconciliation_status:trip.treasury_reconciliation_status},round_trip:trip});
+   let walletRefresh:any=null;
+   if(target&&!wallet&&!paid){
+    const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
+    if(adminPassword){
+     try{
+      const wr=await fetch(URL+"/functions/v1/central-wallet-balance-snapshot",{method:"POST",headers:{"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id}),signal:AbortSignal.timeout(95000)});
+      walletRefresh=await wr.json().catch(()=>({ok:false,error:"WALLET_SNAPSHOT_RESPONSE_NOT_JSON"}));
+      walletRefresh.http_status=wr.status;
+     }catch(e){walletRefresh={ok:false,error:e instanceof Error?e.message:String(e)};}
+    }
+   }
+   const refreshSucceeded=walletRefresh?.payout_readiness?.payout_status==="wallet_funds_verified";
+   return out({ok:true,...base,decision:paid?"PARTICIPANT_PAYOUT_VERIFIED":!target?"BLOCKED_RETURN_OUTSIDE_2_TO_5_PERCENT_TARGET":wallet?"PAYOUT_READY_REQUIRES_APPROVED_TRANSFER":refreshSucceeded?"CENTRAL_WALLET_PAYOUT_FUNDS_VERIFIED_REQUIRES_TRANSFER_APPROVAL":"REALIZED_RETURN_VERIFIED_CENTRAL_WALLET_CHECK_REQUIRED",reason:paid?"PAYOUT_TRANSACTION_INDEPENDENTLY_VERIFIED":!target?"VERIFIED_RETURN_OUTSIDE_CONFIGURED_TARGET":"NO_TRANSFER_EXECUTED",target_check:{required_net_profit_bps:required,observed_net_return_bps:bps,observed_net_return_percent:bps/100,within_2_to_5_percent_band:band,target_met:target},payout:{asset:trip.participant_payout_asset,amount_nbd:trip.participant_payout_nbd_amount,destination:trip.participant_payout_destination,status:trip.payout_status,central_wallet_available_nbd:trip.central_wallet_available_nbd,central_wallet_verified_at:trip.central_wallet_verified_at,payout_tx_hash:trip.payout_tx_hash,payout_verified_at:trip.payout_verified_at,treasury_reconciliation_status:trip.treasury_reconciliation_status},wallet_refresh:walletRefresh,round_trip:trip});
   }
   if(trip.status==="return_settled"){
    let finalValuation:any=null;
