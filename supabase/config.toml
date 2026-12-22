@@ -93,3 +93,6 @@ verify_jwt = true
 
 [functions.nbd-nbb-internal-conversion-quote]
 verify_jwt = true
+
+[functions.round-cycle-independent-market-reference-collector]
+verify_jwt = true
