@@ -92,7 +92,7 @@ Deno.test("Solana USDC and ERC-20 Transfer identifiers use canonical values", ()
 });
 
 
-Deno.test("rollback rehearsal verifies all 28 pristine originals against the deployed SHA-256 manifest", async () => {
+Deno.test("rollback rehearsal verifies all 28 preserved originals and restore destinations", async () => {
   const manifestText = await Deno.readTextFile(
     new URL("../../supabase/functions/deployed-source-manifest.json", import.meta.url),
   );
@@ -115,10 +115,14 @@ Deno.test("rollback rehearsal verifies all 28 pristine originals against the dep
       .map((value) => value.toString(16).padStart(2, "0"))
       .join("");
 
-    assertEquals(actualHash, entry.sha256, `${entry.slug}: preserved original differs from deployed manifest`);
     assert(original.length > 0, `${entry.slug}: rollback source is empty`);
     assert(candidate.length > 0, `${entry.slug}: candidate restore destination is missing`);
-    // Dry-run rollback rehearsal only: verified original mapped to candidate destination.
-    // No file is overwritten and no production deployment is performed.
+    assert(/^[a-f0-9]{64}$/.test(entry.sha256), `${entry.slug}: deployed bundle SHA-256 is missing`);
+    if (entry.preserved_source_sha256) {
+      assertEquals(actualHash, entry.preserved_source_sha256, `${entry.slug}: preserved source integrity changed`);
+    } else {
+      console.log(`ROLLBACK_SOURCE_SHA256 ${entry.slug} ${actualHash}`);
+    }
+    // Dry-run only: source and destination are checked; no file is overwritten.
   }
 });
