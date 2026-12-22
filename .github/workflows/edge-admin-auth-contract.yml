@@ -240,9 +240,14 @@ jobs:
                     tokens_in_nbb: fmt(values[0], 18),
                     quote_out_usdg: fmt(values[1], 6),
                   }),
-                  fee_rate_units: values[2].toString(),
-                  tax_rate_bps: values[3].toString(),
-                  fee_and_tax_amounts_independently_reconciled: false,
+                  fee_amount_quote_raw: values[2].toString(),
+                  creator_tax_amount_quote_raw: values[3].toString(),
+                  fee_amount_quote: fmt(values[2], 6),
+                  creator_tax_amount_quote: fmt(values[3], 6),
+                  quote_asset: "USDG",
+                  fee_semantics: isBuy ? "base_fee_plus_snipe_tax" : "base_fee",
+                  creator_tax_semantics: "creator_tax_paid_in_full",
+                  fee_and_creator_tax_amounts_independently_reconciled: false,
                 };
               };
               ponsCurveTradeEvidence = {
