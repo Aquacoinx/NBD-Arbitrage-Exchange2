@@ -163,9 +163,9 @@ async function ponsV2CurveQuote(req:Request,direction:"NBB_TO_USDG"|"USDG_TO_NBB
  const selected=direction==="NBB_TO_USDG"?body.quotes?.nbb_to_usdg:body.quotes?.usdg_to_nbb;
  if(selected?.ok!==true)throw new Error("Pons V2 "+direction+" curve quote unavailable: "+String(selected?.error??"No quote."));
  const outputRaw=String(selected.output_raw);
- if(!/^[1-9]\\d*$/.test(inputRaw)||!/^[1-9]\\d*$/.test(outputRaw))throw new Error("Pons V2 returned invalid raw input/output amounts.");
+ if(!/^[1-9]\d*$/.test(inputRaw)||!/^[1-9]\d*$/.test(outputRaw))throw new Error("Pons V2 returned invalid raw input/output amounts.");
  const block=String(body.observed_block??"");
- if(!/^\\d+$/.test(block))throw new Error("Pons V2 quote is missing its observed Robinhood block.");
+ if(!/^\d+$/.test(block))throw new Error("Pons V2 quote is missing its observed Robinhood block.");
  const minOutput=(BigInt(outputRaw)*BigInt(10000-slippageBps))/10000n;
  if(minOutput<=0n)throw new Error("Pons V2 slippage-protected minimum output rounded to zero.");
  const inputAsset=direction==="NBB_TO_USDG"?NBB:USDG,outputAsset=direction==="NBB_TO_USDG"?USDG:NBB;
