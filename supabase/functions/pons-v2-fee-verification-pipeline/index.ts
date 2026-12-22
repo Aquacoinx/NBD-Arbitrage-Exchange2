@@ -478,7 +478,7 @@ async function historicalPonsSettlementTrace(args:any) {
     curve:/CurveBuy|CurveSell|SnipeTaxCharged|SnipeTaxExempted|CurveBuyRefunded|CurveCompleted|FeesSwept|FeesRescued|BuybackLocked|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     fee_escrow:/Credited|Withdraw|Claim|Paid|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     buyback_vault:/Locked|Released|Recipient|Vesting|Fee|Beneficiar|Collector|Treasury|Config|Setting|Role/,
-    factory:/CreatorFeeRecipient|TokenLaunched|Fee|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
+    factory:/CreatorFeeRecipient|TokenLaunched|LaunchSwept|PoolGraduated|GraduationTokensPermanentlyLocked|LaunchForceSwept|LaunchGraduationRescued|Fee|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     hook:/PoolRegistered|HookFeeCollected|PoolFeesSwept|ProtocolFeeRecipient|FeeRecipient|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/
   };
   // v29 had already advanced FeeEscrow through one window before inbound
