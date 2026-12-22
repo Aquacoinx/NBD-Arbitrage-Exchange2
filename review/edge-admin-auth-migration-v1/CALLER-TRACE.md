@@ -22,6 +22,10 @@ Scope: all 29 protected deployed Edge Functions plus the other 71 active Edge Fu
 
 These source references are candidate call edges; the exact request method, payload, and authentication headers must be preserved and tested when the candidate patch is applied.
 
+## Additional protected quote writer discovered
+
+`nbd-relay-sequential-cycle-evaluator` was found in the prior set of other active functions. Its deployed v6 configuration has `verify_jwt=false`; it calls Relay `/quote/v3` and, for successful cross-chain quotes, writes `relay_quote_snapshots` through a service-role RPC. It does not sign or broadcast, but it is a privileged evidence writer and API-quota consumer. It has been moved into the 29-function protected scope on the review branch, with the original v6 source preserved, a shared admin JWT gate added, and candidate `verify_jwt=true`. Its USDC mint constant is also corrected. This is a candidate-only repair; the deployed endpoint remains unchanged until separate deployment approval.
+
 ## Other active Edge Functions
 
 All 71 other active Edge Function sources were fetched and checked for literal references to any of the 29 affected function slugs. No literal caller references were found. This does not prove the absence of dynamically constructed URLs, external callers, or calls made through a generic dispatcher.
