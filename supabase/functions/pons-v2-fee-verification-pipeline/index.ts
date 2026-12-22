@@ -40,7 +40,7 @@ const asText = (v:any):string => typeof v === "bigint" ? v.toString() : String(v
 const bigintText = (v:any):string|null => { if(v===null||v===undefined) return null; try { return BigInt(String(v)).toString(); } catch { return null; } };
 function eventTopics(iface:Interface, pattern:RegExp):string[] {
   const out:string[]=[];
-  for (const f of iface.fragments) {
+  for (const f of Array.from(iface.fragments as any) as any[]) {
     if (f.type !== "event" || !pattern.test(f.name)) continue;
     try { const e=iface.getEvent(f.name); if(e) out.push(e.topicHash); } catch {}
   }
