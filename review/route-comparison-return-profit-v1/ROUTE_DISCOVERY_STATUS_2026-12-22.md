@@ -64,3 +64,15 @@ This confirms the configured curve address is the NBB curve. It does **not** ver
 The 100,000 NBB quote returned approximately 0.285754 USDG; the full NBB inventory remains unquoted because current allowance covers only 100,000 NBB (0.68241%). The indicative output was approximately 401 bps below the NBB spot reference before other costs. No allowance was changed.
 
 The inventory-ledger initializer also requires each finalized inventory observation to be no older than 10 minutes. The persisted inventory rows were last observed on 21 December at 15:26 UTC, so they are stale for ledger initialization. The fresh CI wallet reads were diagnostic only and were not persisted. The inventory refresh requires the live administrator runtime path, which remains unverified.
+
+## Correct Pons V2 route stage
+
+The NBB token is a Pons V2 launch, not a Pons V1 Uniswap V3 token. Pons V2 uses its per-token bonding curve until graduation; after graduation it uses a Uniswap V4 pool with the Pons V2 meme hook. Therefore the absence of a WETH/NBB Uniswap V3 pool is not a valid blocker for this token's current route.
+
+The NBB launch receipt reports a USDG graduation threshold of `7,225,722,000` raw units = `7,225.722 USDG`. The live curve quote reserve is approximately `42.984018 USDG`, well below that threshold. The NBB curve is therefore still active and the correct Pons route is its own curve in both directions:
+- USDG→NBB via `buy(uint256,uint256,address)`, selector `0x59a87bc1`.
+- NBB→USDG via `sell(uint256,uint256,address)`, selector `0xd04c6983`.
+
+The review workflow has been updated to simulate both calls with `eth_call` and `eth_estimateGas`, bounded by the central wallet's verified balances and existing allowances. No approval is requested. The new buy-side simulation result is pending CI; the existing sell-side quote remains limited to the current 100,000 NBB allowance.
+
+Pons V2 curve quote outputs already reflect the contract's buy/sell fee and tax logic. Do not deduct the curve's fee/tax rates a second time from the returned net quote. Receipt event amounts and recipient transfers still require independent reconciliation before realized P&L.
