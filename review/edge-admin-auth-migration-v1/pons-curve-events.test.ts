@@ -3,7 +3,6 @@ import {
   PONS_V2_CURVE_EVENT_TOPICS,
   PONS_V2_CURVE_TRADE_ABI,
   PONS_V2_FACTORY_LIFECYCLE_TOPICS,
-  PONS_V2_CURVE_EVENT_TOPICS,
 } from "../../supabase/functions/_shared/pons-v2-curve-events.ts";
 
 const MASK64 = (1n << 64n) - 1n;
