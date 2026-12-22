@@ -2,7 +2,7 @@ project_id = "crcjqloicrucpygrzszb"
 
 # Review candidate only. These settings have not been applied to Supabase.
 [functions.central-wallet-capital-refresh]
-verify_jwt = true
+verify_jwt = false
 
 [functions.central-wallet-balance-snapshot]
 verify_jwt = true
