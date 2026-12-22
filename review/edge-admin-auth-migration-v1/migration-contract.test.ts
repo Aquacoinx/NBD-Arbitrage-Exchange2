@@ -209,5 +209,5 @@ Deno.test("market reference collector authorizes admins before external requests
   const auth = handler.indexOf("adminAuthFailure(req)");
   const fetch = handler.indexOf("inspectDex(");
   assert(auth >= 0 && fetch >= 0 && auth < fetch, "market fetch must not start before verified-admin authorization");
-  assert(handler.includes("record_route_token_usd_valuation"), "valuation persistence RPC must remain explicit");
+  assert(collector.includes("record_route_token_usd_valuation"), "valuation persistence RPC must remain explicit");
 });
