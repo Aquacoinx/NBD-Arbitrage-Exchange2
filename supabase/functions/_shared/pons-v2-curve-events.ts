@@ -21,7 +21,7 @@ export const PONS_V2_CURVE_EVENT_TOPICS = {
   CurveBuy: "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455",
   CurveSell: "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df",
   SnipeTaxCharged: "0x3bc39a5562b28f5fe8f36cecabfbaa12bb969acf05717994709225fc412a9934",
-  SnipeTaxExempted: "0xe4b7e48fbd47c2f602bacadee76ad33b16542ddb4997cfcde04c311adcfa8c7",
+  SnipeTaxExempted: "0xe4b7e48fbd47c2f602bacadee76ad33b16542ddb4997cfc0de04c311adcfa8c7",
   FeesSwept: "0x9f4cd7c4ed99d08a797804560c9c5d71d2cf7e101f2e3b5e7d1ca8a24c370e4f",
   CurveBuyRefunded: "0xa69e8258ccc7b9bbb70ab953fc2d1062b4ee28b8ca827534097e1732e87b0262",
   CurveCompleted: "0xf8d37a90738ae063b8b8058b66f5880cf3cf7ab0c5d4fa78219696591dfbfb67",
