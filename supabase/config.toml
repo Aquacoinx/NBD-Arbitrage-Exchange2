@@ -1,0 +1,86 @@
+project_id = "crcjqloicrucpygrzszb"
+
+# Review candidate only. These settings have not been applied to Supabase.
+[functions.central-wallet-capital-refresh]
+verify_jwt = true
+
+[functions.central-wallet-balance-snapshot]
+verify_jwt = true
+
+[functions.central-wallet-sell-valuation]
+verify_jwt = true
+
+[functions.central-wallet-capital-allocator]
+verify_jwt = true
+
+[functions.central-wallet-capital-plan]
+verify_jwt = true
+
+[functions.central-wallet-funding-admin]
+verify_jwt = true
+
+[functions.central-wallet-nbd-balance-refresh]
+verify_jwt = true
+
+[functions.central-wallet-nbd-valuation-pipeline]
+verify_jwt = true
+
+[functions.capital-readiness-smoke-test]
+verify_jwt = true
+
+[functions.startup-capital-dashboard]
+verify_jwt = true
+
+[functions.startup-capital-recovery-verifier]
+verify_jwt = true
+
+[functions.queue-capital-coverage-gate]
+verify_jwt = true
+
+[functions.outgoing-funds-recovery-gate]
+verify_jwt = true
+
+[functions.round-cycle-route-readiness-gate]
+verify_jwt = true
+
+[functions.admin-creator-fee-funding-dashboard]
+verify_jwt = true
+
+[functions.creator-fee-admin-workflow]
+verify_jwt = true
+
+[functions.creator-fee-central-wallet-deposit-verifier]
+verify_jwt = true
+
+[functions.creator-fee-deposit-valuation]
+verify_jwt = true
+
+[functions.nbd-admin]
+verify_jwt = true
+
+[functions.nbd-verify]
+verify_jwt = true
+
+[functions.cross-chain-recovery-qualification-gate]
+verify_jwt = true
+
+[functions.internal-cross-chain-route-feasibility-engine]
+verify_jwt = true
+
+[functions.round-cycle-live-six-leg-preflight]
+verify_jwt = true
+
+[functions.relay-message-correlation-verifier]
+verify_jwt = true
+
+[functions.chain-settlement-reconciliation-writer]
+verify_jwt = true
+
+[functions.transaction-settlement-evidence-reader]
+verify_jwt = true
+
+[functions.cross-chain-two-sided-settlement-reconciler]
+verify_jwt = true
+
+[functions.round-cycle-realized-pnl-audit]
+verify_jwt = true
