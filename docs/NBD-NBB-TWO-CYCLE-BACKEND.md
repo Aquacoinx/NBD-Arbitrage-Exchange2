@@ -1,0 +1,48 @@
+# NBD ↔ NBB two-cycle backend
+
+## Strategy boundary
+
+This backend implements only:
+
+1. NBD → NBB.
+2. Wait for a return opportunity.
+3. NBB → NBD.
+4. Value the returned NBD in USDC.
+5. Verify the participant's 2–5% realized return.
+6. Verify central-wallet NBD availability and the registered participant Solana destination.
+7. Reconcile participant payout and creator-fee treasury as separate ledgers.
+
+Jupiter USDC ↔ NBD and Pons NBB ↔ USDG remain independent trading routes. They are not legs in this strategy. NBD and NBB are valued independently; no unit parity or matched-quantity assumption is used.
+
+## Deployed backend components
+
+- `nbd-relay-crosschain-quote-check`: participant round-trip intake, NBD→NBB and NBB→NBD Relay quotes, exact quote persistence. It accepts `POST action=create_round_trip`, then `GET stage=forward` or `GET stage=return`. A quote never means a settlement.
+- `cross-chain-two-sided-settlement-reconciler`: verifies both chain transactions for one Relay leg, Relay status and signed webhook linkage, actual wallet token deltas, and amount continuity. Solana must be finalized; Robinhood Chain requires 12 confirmations. Amounts are checked against the quote within 50 bps.
+- `return-cycle-participant-profit-gate`: replaces the old six-leg participant gate. It waits for the first settlement, obtains/persists a return quote, then waits for actual return settlement and valuation/cost evidence.
+- `central-wallet-nbd-valuation-pipeline`: captures exact-amount candidate NBD→USDC valuations using Jupiter exact-in and Meteora DBC SDK quotes, cross-checked against the qualifying NBD/USDC market reference. Candidate values are stored separately from verified values.
+- `transaction-settlement-evidence-reader`: adds historical SOL/ETH gas-cost evidence for the four source/destination transactions. It counts gas only when the central wallet paid it. Relay fees are not deducted again; cost completion remains blocked unless Relay metadata explicitly proves fee inclusion.
+- `round-cycle-realized-pnl-audit`: audits the two-cycle realized P&L and the separate creator-fee/payout ledgers.
+- `central-wallet-balance-snapshot`: can refresh inventory and, when passed a round-trip ID, check live central-wallet NBD after existing reservations against the participant's registered Solana destination. This is readiness only, not a transfer.
+
+## Accounting tables
+
+- `arbitrage.nbd_nbb_round_trips`: one record per participant round trip; two legs only.
+- `arbitrage.nbd_nbb_round_trip_events`: append-only evidence history.
+- Existing creator-fee revenue and payout-reserve ledgers remain separate. Only creator-fee deposits independently verified at the central wallet count as received treasury funds. The configured 70% startup-recovery / 30% working-capital split is reported separately from arbitrage P&L.
+
+## Safety
+
+No function signs or broadcasts a transaction. Swaps, transfers, approvals, and payouts remain disabled. The settlement reconciler only records evidence after it independently verifies both chain sides and Relay linkage. The payout snapshot only reports whether NBD funds are available; it does not send them.
+
+## Current blockers
+
+- No round-trip records have been created yet.
+- The initial and final USDC values are candidate valuations until the independent valuation attestation is completed.
+- Verified all-in costs remain blocked until both chains' historical gas costs and Relay fee inclusion semantics are evidenced.
+- Net P&L cannot be marked verified until both valuations, settlement linkage, and all costs are verified.
+- Payout remains disabled until that verified net return is inside 2–5%, a fresh central-wallet NBD balance is sufficient after reservations, and the payout is separately approved and reconciled.
+- No admin reviewer identities were guessed or registered.
+
+## Deployment and cleanup
+
+Backend code and migrations are tracked on branch `strategy/nbd-nbb-two-cycle`; no frontend files were changed. The deployed Supabase project currently has 100 Edge Functions. The available Supabase integration exposes list/get/deploy but no Edge Function delete operation, so obsolete six-leg functions have not been falsely reported as deleted. The participant profit gate no longer calls the six-leg preflight. Old six-leg functions remain isolated pending a safe deletion path and full dependency review.
