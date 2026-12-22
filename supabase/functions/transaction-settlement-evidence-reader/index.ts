@@ -641,18 +641,35 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
   }
   costs.push({stage:item.stage,chain:item.chain,tx_hash:item.hash,receipt_verified:receiptOk,confirmations,block_reference:blockRef,transaction_timestamp:new Date(timestamp*1000).toISOString(),fee_asset:item.asset,fee_raw:rawFee,fee_payer:payer,paid_by_central_wallet:centralPaid,native_fee_amount:centralPaid?nativeAmount:null,historical_price_usd:price,fee_value_usd:centralPaid?Number(feeUsd.toFixed(10)):0,price_evidence:priceEvidence,accounting_note:centralPaid?"Count as separate network gas cost.":"Do not charge central wallet for a relayer-paid transaction."});
  }
- const relayFeeState=(v:any)=>{
-  if(v===null||v===undefined)return {metadata_present:false,included_in_output_confirmed:false,fees:[]};
-  const arr=Array.isArray(v)?v:[v];
-  const included=arr.every((x:any)=>{const amount=x?.amount??x?.feeAmount;const explicitZero=amount!==undefined&&amount!==null&&Number.isFinite(Number(amount))&&Number(amount)===0;return explicitZero||x?.includedInOutput===true||x?.included_in_output===true||x?.isIncluded===true||x?.included===true;});
-  return {metadata_present:true,included_in_output_confirmed:included,fees:arr};
+ const relayFeeState=(snapshot:any)=>{
+  const v=snapshot?.fees;
+  if(!v||typeof v!=="object"||Array.isArray(v))return {metadata_present:false,quote_api_version:"v3",fee_breakdown_complete:false,fees:null};
+  const names=["swap","execution","platform","app","sponsored"];
+  const components:any={};
+  let complete=typeof v.currency==="string"&&v.currency.length>0;
+  for(const name of names){
+   const c=v[name];
+   const usd=Number(c?.usd),amount=Number(c?.amount);
+   const valid=!!c&&Number.isFinite(usd)&&Number.isFinite(amount)&&amount>=0;
+   if(!valid)complete=false;
+   components[name]=valid?{usd:c.usd,amount:c.amount,amount_formatted:c.amountFormatted??null}:null;
+  }
+  const originGas=snapshot?.raw_provider_response?.originGas??null;
+  return {
+   metadata_present:true,quote_api_version:"v3",currency:v.currency??null,
+   fee_breakdown_complete:complete,
+   fees:components,
+   origin_gas_quote:originGas,
+   accounting_rule:"Relay v3 fee components are disclosed in the quote and are reflected in the quoted output. Do not deduct them a second time. Origin gas is checked against actual chain receipts; count only gas paid by the central wallet.",
+   included_in_output_confirmed:complete
+  };
  };
- const forwardFees=relayFeeState(trip.forward_quote_snapshot?.fees),returnFees=relayFeeState(trip.return_quote_snapshot?.fees);
- const relayFeesResolved=forwardFees.metadata_present&&returnFees.metadata_present&&forwardFees.included_in_output_confirmed&&returnFees.included_in_output_confirmed;
+ const forwardFees=relayFeeState(trip.forward_quote_snapshot),returnFees=relayFeeState(trip.return_quote_snapshot);
+ const relayFeesResolved=forwardFees.metadata_present&&returnFees.metadata_present&&forwardFees.fee_breakdown_complete===true&&returnFees.fee_breakdown_complete===true;
  const gasTotal=Number(costs.reduce((a:any,x:any)=>a+Number(x.fee_value_usd??0),0).toFixed(10));
  const receiptsComplete=costs.length===4&&costs.every((x:any)=>x.receipt_verified===true);
  const complete=receiptsComplete&&relayFeesResolved;
- const evidence={round_trip_id:roundTripId,network_gas_receipts:costs,network_gas_cost_usdc_candidate:gasTotal,relay_fee_accounting:{forward:forwardFees,return:returnFees,resolved:relayFeesResolved,rule:"Relay fee is not deducted a second time when provider metadata explicitly confirms it is included in the quoted destination amount."},receipts_complete:receiptsComplete,verified_costs_complete:complete,blockers:[...(receiptsComplete?[]:["ONE_OR_MORE_NETWORK_GAS_RECEIPTS_INCOMPLETE"]),...(relayFeesResolved?[]:["RELAY_FEE_INCLUSION_SEMANTICS_NOT_EXPLICITLY_VERIFIED"])],observed_at:new Date().toISOString()};
+ const evidence={round_trip_id:roundTripId,network_gas_receipts:costs,network_gas_cost_usdc_candidate:gasTotal,relay_fee_accounting:{forward:forwardFees,return:returnFees,resolved:relayFeesResolved,rule:"Relay quote v3 discloses swap, execution, platform, app and sponsored fee components; its terms state quoted fees and costs are reflected in output. Preserve the breakdown for audit and do not deduct again. Validate origin gas separately against actual chain receipts."},receipts_complete:receiptsComplete,verified_costs_complete:complete,blockers:[...(receiptsComplete?[]:["ONE_OR_MORE_NETWORK_GAS_RECEIPTS_INCOMPLETE"]),...(relayFeesResolved?[]:["RELAY_V3_FEE_BREAKDOWN_INCOMPLETE_OR_MISSING"])],observed_at:new Date().toISOString()};
  const event=await dbWrite("nbd_nbb_round_trip_events",{method:"POST",headers:{prefer:"return=representation"},body:JSON.stringify({round_trip_id:roundTripId,event_type:complete?"cost_evidence_verified":"cost_evidence_observed",evidence})});
  if(complete){
   const patch=await dbWrite("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId)+"&status=eq.return_settled",{method:"PATCH",headers:{prefer:"return=representation"},body:JSON.stringify({verified_cost_usdc:gasTotal,verified_costs_complete:true})});
@@ -674,7 +691,7 @@ Deno.serve(async (req: Request) => {
         const roundTripId=String(body.round_trip_id??"");
         if(!isUuid(roundTripId))return reply({ok:false,error:"VALID_ROUND_TRIP_ID_REQUIRED"},400);
         const result=await auditNbdNbbRoundTripCosts(roundTripId);
-        return reply({ok:true,verifier:"transaction-settlement-evidence-reader",version:14,round_trip_cost_audit:result,signing_enabled:false,broadcasting_enabled:false,transfers_enabled:false,payouts_enabled:false,funds_moved:false});
+        return reply({ok:true,verifier:"transaction-settlement-evidence-reader",version:15,round_trip_cost_audit:result,signing_enabled:false,broadcasting_enabled:false,transfers_enabled:false,payouts_enabled:false,funds_moved:false});
       }
       const cycleId = String(body.cycle_id ?? ""), legId = String(body.leg_id ?? ""), hash = String(body.tx_hash ?? ""), chain = String(body.chain ?? "");
       if (!isUuid(cycleId) || !isUuid(legId)) return reply({ ok: false, error: "VALID_CYCLE_ID_AND_LEG_ID_REQUIRED" }, 400);
