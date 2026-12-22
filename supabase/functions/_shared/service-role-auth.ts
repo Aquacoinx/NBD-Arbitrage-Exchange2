@@ -11,7 +11,7 @@ export function isServiceRoleRequest(
   expectedKey: string = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
 ): boolean {
   if (!expectedKey) return false;
-  const match = /^Bearer\\s+([^\\s]+)$/i.exec(request.headers.get("authorization") ?? "");
+  const match = /^Bearer\s+([^\s]+)$/i.exec(request.headers.get("authorization") ?? "");
   if (!match) return false;
   const actual = new TextEncoder().encode(match[1]);
   const expected = new TextEncoder().encode(expectedKey);
