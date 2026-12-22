@@ -643,8 +643,11 @@ jobs:
               ponsGraduationEvidence = { status: "UNKNOWN_GRADUATION_HISTORY", history_complete: false, events: [], error: String(error) };
             }
           }
-          const ponsCurveGraduated = ponsGraduationEvidence.status === "GRADUATED";
-          const ponsCurveActive = ponsCurveAddressVerifiedForNbb && ponsGraduationEvidence.status === "ACTIVE_PRE_GRADUATION" && ponsGraduationEvidence.history_complete === true;
+          const ponsGraduationStatus = ponsGraduationEvidence.status === "ACTIVE_PRE_GRADUATION" && graduationThresholdRaw > 0n && ponsReserveRaw >= graduationThresholdRaw
+            ? "GRADUATION_PENDING" : ponsGraduationEvidence.status;
+          ponsGraduationEvidence.status = ponsGraduationStatus;
+          const ponsCurveGraduated = ponsGraduationStatus === "GRADUATED";
+          const ponsCurveActive = ponsCurveAddressVerifiedForNbb && ponsGraduationStatus === "ACTIVE_PRE_GRADUATION" && ponsGraduationEvidence.history_complete === true;
           const nbbSellRaw = nbbRaw < nbbAllowanceRaw ? nbbRaw : nbbAllowanceRaw;
           const usdgBuyRaw = usdgRaw < usdgAllowanceRaw ? usdgRaw : usdgAllowanceRaw;
           const ponsSellCallData = PONS_V2_CURVE_SELL_SELECTOR + nbbSellRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
@@ -920,7 +923,7 @@ jobs:
                 ...(nbb.confidence !== "high" || nbbLiquidity < 1000 || nbbVolume < 100 ? ["NBB Crius reference is low-confidence or below liquidity/volume thresholds."] : []),
                 ...(Number(geckoNbbAttrs.volume_usd?.h24 ?? 0) < 100 ? ["NBB GeckoTerminal pool has insufficient 24h volume."] : []),
                 ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
-                ...(!ponsCurveActive ? [ponsGraduationEvidence.status === "GRADUATED" ? "NBB Pons V2 curve has graduated; a verified Uniswap V4 Pons-hook quote is required." : ponsGraduationEvidence.status === "SWEPT_AWAITING_POOL" ? "NBB Pons V2 curve has been swept but the graduated pool is not yet confirmed." : ponsGraduationEvidence.status === "RESCUED_NEEDS_REVIEW" ? "NBB Pons V2 launch was rescued; route requires manual lifecycle review." : "NBB Pons V2 graduation lifecycle could not be verified; curve quoting is blocked."] : []),
+                ...(!ponsCurveActive ? [ponsGraduationEvidence.status === "GRADUATED" ? "NBB Pons V2 curve has graduated; a verified Uniswap V4 Pons-hook quote is required." : ponsGraduationEvidence.status === "SWEPT_AWAITING_POOL" ? "NBB Pons V2 curve has been swept but the graduated pool is not yet confirmed." : ponsGraduationEvidence.status === "RESCUED_NEEDS_REVIEW" ? "NBB Pons V2 launch was rescued; route requires manual lifecycle review." : ponsGraduationEvidence.status === "GRADUATION_PENDING" ? "NBB Pons V2 curve has reached its graduation threshold; wait for sweep and pool lifecycle evidence." : "NBB Pons V2 graduation lifecycle could not be verified; curve quoting is blocked."] : []),
                 ...(!ponsBuyQuoteHex ? ["Pons V2 USDG→NBB buy quote unavailable for the verified central-wallet balance/allowance."] : []),
                 ...(!ponsQuoteHex ? ["Pons V2 NBB→USDG sell quote unavailable for the verified central-wallet balance/allowance."] : []),
                 ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
