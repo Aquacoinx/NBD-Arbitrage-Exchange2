@@ -87,3 +87,6 @@ verify_jwt = true
 
 [functions.round-cycle-realized-pnl-audit]
 verify_jwt = true
+
+[functions.pons-v2-fee-verification-pipeline]
+verify_jwt = true
