@@ -37,7 +37,7 @@ async function rpc(method:string, params:unknown[]) {
   return j.result;
 }
 async function call(to:Address,data:Hex): Promise<Hex> {
-  return await rpc("eth_call",[{to,data},"latest"]) as string;
+  return await rpc("eth_call",[{to,data},"latest"]) as Hex;
 }
 async function decimals(token:Address) {
   const raw = await call(token,encodeFunctionData({abi:ercAbi,functionName:"decimals"}));
