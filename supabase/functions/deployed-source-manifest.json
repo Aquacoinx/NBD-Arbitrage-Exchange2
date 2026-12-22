@@ -153,7 +153,8 @@
       "version": 6,
       "verify_jwt": false,
       "deployed_bundle_sha256": "94d2c0bc43f7dffc770473fb2c668bebedbef901873dfb52560af1cda363b433",
-      "path": "supabase/functions/nbd-relay-sequential-cycle-evaluator/index.ts"
+      "path": "supabase/functions/nbd-relay-sequential-cycle-evaluator/index.ts",
+      "preserved_source_sha256": "69c5eeba9f42582b3a92ccf9d9e110d1ad2191fb3b814f826e00cba04c046770"
     },
     {
       "slug": "nbd-verify",
