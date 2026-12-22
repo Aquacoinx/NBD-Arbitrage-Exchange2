@@ -1,13 +1,13 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const ADMIN = Deno.env.get("NBD_ADMIN_PASSWORD");
 const RH_RPC="https://rpc.mainnet.chain.robinhood.com";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
 const RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const TOPIC="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"GET,POST,OPTIONS"};
 async function rpc(url:string,method:string,params:unknown[]){const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});const j:any=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message??method+" RPC failed");return j.result;}
 function rawAmount(s:string,d:number){if(!/^\d+(\.\d+)?$/.test(s))throw new Error("Invalid token amount");const [w,f=""]=s.split(".");if(f.length>d)throw new Error("Token amount has excess decimals");return BigInt(w)*10n**BigInt(d)+BigInt((f+"0".repeat(d)).slice(0,d)||"0");}
 async function rest(path:string,method="GET",body?:unknown,profile="arbitrage"){const u=new URL("/rest/v1/"+path,SUPABASE_URL);const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":profile};if(body!==undefined){h["content-type"]="application/json";h["content-profile"]=profile;h.prefer="return=representation";}const r=await fetch(u,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});const t=await r.text();if(!r.ok)throw new Error("Database request failed: "+t.slice(0,300));return t?JSON.parse(t):null;}
@@ -42,7 +42,7 @@ async function verify(row:any,txHash:string){
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="GET"&&req.method!=="POST")return new Response(JSON.stringify({ok:false,error:"GET or POST required"}),{status:405,headers:H});
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return new Response(JSON.stringify({ok:false,error:"Admin authentication failed or NBD_ADMIN_PASSWORD is not configured"}),{status:401,headers:H});
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  try{
   if(req.method==="GET"){
    const rows=await rest("central_wallet_funding_status?select=*");
