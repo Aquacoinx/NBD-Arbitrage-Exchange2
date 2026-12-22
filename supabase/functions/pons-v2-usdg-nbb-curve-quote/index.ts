@@ -81,7 +81,7 @@ async function resolveNbbCurve(req: Request) {
   if (data.resolution_status !== "RESOLVED_FROM_VERIFIED_ABI_AND_RECEIPT") throw new Error("PONS_V2_CURVE_NOT_RESOLVED_FROM_VERIFIED_FACTORY_RECEIPT");
   if (token.toLowerCase() !== NBB.toLowerCase() || pairToken.toLowerCase() !== USDG.toLowerCase()) throw new Error("PONS_V2_TOKEN_OR_PAIR_TOKEN_MISMATCH");
   if (!/^0x[0-9a-fA-F]{40}$/.test(curve) || graduationThreshold <= 0n) throw new Error("PONS_V2_CURVE_OR_GRADUATION_THRESHOLD_INVALID");
-  return { curve: curve as Address, pairToken: pairToken as Address, graduationThreshold, launchTxHash: data.tx_hash ?? null, resolverVersion: data.version };
+  return { curve: curve as Address, pairToken: pairToken as Address, graduationThreshold, launchTxHash: data.factory_launch_transaction_hash ?? data.tx_hash ?? null, resolverVersion: data.version };
 }
 
 async function simulateBuy(curve: Address, amount: bigint) {
