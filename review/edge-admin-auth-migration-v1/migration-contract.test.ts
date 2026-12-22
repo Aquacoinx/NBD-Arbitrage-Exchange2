@@ -83,7 +83,7 @@ Deno.test("all 28 protected admin functions require platform JWT verification", 
 
 Deno.test("Solana USDC and ERC-20 Transfer identifiers use canonical values", () => {
   const verify = source("nbd-verify");
-  assert(verify.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkGZwyTDt1v"), "nbd-verify must use the canonical Solana USDC mint");
+  assert(verify.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "nbd-verify must use the canonical Solana USDC mint");
   assert(!verify.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v"), "incorrect Solana USDC mint must not be present");
   const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
   for (const slug of ["transaction-settlement-evidence-reader", "cross-chain-two-sided-settlement-reconciler"]) {
@@ -132,7 +132,7 @@ Deno.test("read-only inventory evaluator uses the canonical Solana USDC mint and
   const evaluator = await Deno.readTextFile(
     new URL("../../supabase/functions/nbd-independent-inventory-evaluator/index.ts", import.meta.url),
   );
-  assert(evaluator.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkGZwyTDt1v"), "canonical Solana USDC mint missing");
+  assert(evaluator.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "canonical Solana USDC mint missing");
   assert(!evaluator.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v"), "incorrect Solana USDC mint remains");
   assert(evaluator.includes('req.method!=="GET"'), "inventory evaluator must remain GET-only");
   assert(evaluator.includes("simulateTransaction"), "unsigned transaction simulation must remain available");
