@@ -1,8 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { adminAuthFailure } from "../_shared/admin-auth.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-admin-password",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Content-Type": "application/json",
 };
@@ -31,10 +32,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json(405, { error: "POST only" });
 
-  const adminPassword = Deno.env.get("NBD_ADMIN_PASSWORD");
-  if (!adminPassword || req.headers.get("x-admin-password") !== adminPassword) {
-    return json(401, { error: "Unauthorized" });
-  }
+  const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
 
   try {
     const body = await req.json();
