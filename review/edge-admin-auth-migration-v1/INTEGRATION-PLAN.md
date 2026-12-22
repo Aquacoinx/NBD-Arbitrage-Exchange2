@@ -186,3 +186,7 @@ All USD gas values above use the nearest hourly price sample, not a tick-level o
 ### Full-inventory Pons allowance boundary
 
 The latest read-only quote uses 100,000 NBB because the current Pons allowance is 100,000 NBB while the wallet holds approximately 14,653,938.677722 NBB. Allowance coverage is about 0.6824% of the wallet balance. The 100,000-NBB quote is therefore a small diagnostic only; a full-inventory NBB→USDG quote was not run. No approval was requested or changed. The full-inventory route remains blocked until allowance coverage and the contract's output protection are independently validated.
+
+## Administrator activation gate
+
+The two recovery-admin registry rows match the two shared JWT allowlist identities, but neither is active: 0/2 confirmations and 0/2 active admins. The database function requires both registered administrators to confirm from separate authenticated sessions. This cannot be completed with a service-role token or by the assistant; no activation or confirmation writes were made.
