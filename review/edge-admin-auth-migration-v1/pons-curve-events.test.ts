@@ -2,6 +2,7 @@ import {
   PONS_V2_CURVE_EVENT_ABI,
   PONS_V2_CURVE_EVENT_TOPICS,
   PONS_V2_CURVE_TRADE_ABI,
+  PONS_V2_FACTORY_LIFECYCLE_TOPICS,
 } from "../../supabase/functions/_shared/pons-v2-curve-events.ts";
 
 const MASK64 = (1n << 64n) - 1n;
@@ -135,4 +136,19 @@ Deno.test("Pons V2 curve buy/sell selectors match the documented trade ABI", () 
   if (buySelector !== "0x59a87bc1") throw new Error("Pons V2 buy selector mismatch");
   if (sellSelector !== "0xd04c6983") throw new Error("Pons V2 sell selector mismatch");
   if (PONS_V2_CURVE_TRADE_ABI.length !== 2) throw new Error("Expected read-only buy/sell ABI definitions");
+});
+
+Deno.test("Pons V2 factory lifecycle topics match documented event signatures", () => {
+  const signatures = {
+    LaunchSwept: "LaunchSwept(address,uint256,uint256)",
+    PoolGraduated: "PoolGraduated(address,uint256,uint256,uint256)",
+    GraduationTokensPermanentlyLocked: "GraduationTokensPermanentlyLocked(address,uint256)",
+    LaunchForceSwept: "LaunchForceSwept(address)",
+    LaunchGraduationRescued: "LaunchGraduationRescued(address,address,uint256,uint256)",
+  };
+  for (const [name, signature] of Object.entries(signatures)) {
+    if (keccak256(signature) !== PONS_V2_FACTORY_LIFECYCLE_TOPICS[name as keyof typeof PONS_V2_FACTORY_LIFECYCLE_TOPICS]) {
+      throw new Error(name + " topic0 mismatch");
+    }
+  }
 });
