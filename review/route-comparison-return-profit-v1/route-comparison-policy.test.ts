@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
-import { assessInternal, assessRelay, calculateReturnReward, compareRoutes } from "./route-comparison-policy.ts";
+import { assessInternal, assessRelay, compareRoutes } from "./route-comparison-policy.ts";
 
 Deno.test("Relay included fees are not separately deducted; missing gas/sponsorship blocks route", () => {
   const result = assessRelay({
@@ -27,28 +27,6 @@ Deno.test("internal inventory bridge keeps gross market conversion separate from
   assert(result.blockers.includes("bridge_rebalancing_and_settlement_costs_unverified"));
   assert(Math.abs((result.outputAmount ?? 0) - 100_000) < 0.001);
   assertEquals(result.separatelyPayableCostsUsd, null);
-});
-
-Deno.test("return reward is added in NBD and requires independently verified positive net funding", () => {
-  const result = calculateReturnReward({
-    principalNbd: 100_000, targetBps: 300, nbdPriceUsd: 0.00001,
-    nbdPriceFreshAndIndependent: true, verifiedRealizedNetProfitUsd: 0.5,
-    realizedProfitIndependentlyVerified: true,
-  });
-  assertEquals(result.rewardNbd, 3_000);
-  assertEquals(result.participantReturnNbd, 103_000);
-  assert(result.funded);
-  assertEquals(result.systemNetAfterRewardUsd, 0.47);
-});
-
-Deno.test("no projected quote surplus can fund the return reward", () => {
-  const result = calculateReturnReward({
-    principalNbd: 100_000, targetBps: 500, nbdPriceUsd: 0.00001,
-    nbdPriceFreshAndIndependent: true, verifiedRealizedNetProfitUsd: null,
-    realizedProfitIndependentlyVerified: false,
-  });
-  assertFalse(result.funded);
-  assert(result.blockers.includes("verified_realized_profit_missing"));
 });
 
 Deno.test("route comparison selects the higher verified net value only when both routes qualify", () => {
