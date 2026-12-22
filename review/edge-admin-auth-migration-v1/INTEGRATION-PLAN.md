@@ -159,3 +159,26 @@ Read-only external RPC/API probes refreshed current diagnostics without writing 
 The round-trip USDG linkage trigger is present, but `round_trip_accounting`, cycle/leg accounting, settlement reconciliation, cross-chain bridge evidence, fee evidence, and inventory snapshots remain empty. `startup_capital_status` reports zero verified available startup capital and `new_startup_cycle_allowed=false`; platform operating capital reports zero verified available funds, `trading_enabled=false`, and `wallet_transfer_enabled=false`.
 
 These diagnostics do not establish a profitable six-leg loop. No positive net return is proven, no market or settlement evidence was inserted into application tables, and no approvals, swaps, transfers, signatures, broadcasts, or payouts occurred. Internal `pg_net` request/response records were created by the read-only probes.
+
+## Historical on-chain receipt fee diagnostics — 2026-12-22
+
+The read-only evidence workflow now scans recent Solana signatures and Robinhood NBB/USDG transfer logs, fetches transaction receipts, and values native gas using the nearest hourly CoinGecko price sample. These receipts are historical wallet activity only; each is explicitly marked `cycle_leg_linkage=NONE` and `pnl_eligible=false`.
+
+### Robinhood Chain receipts
+
+- `0x59ef1fad925e7c8d8bc4b61efcd5dd97432306ef4cd2e8b49c804076ebacb778`: SUCCESS; wallet delta −15.000000 USDG / +4,932,836.548769167 NBB; gas 274,483 × 20,058,000 wei = 0.000005505580014 ETH. Nearest hourly WETH/USD sample $1,391.7199 was 60 seconds from the block timestamp; estimated gas value $0.007662.
+- Its documented `CurveBuy` event layout reports quoteIn 14.925 USDG, tokensOut 4,932,836.548769167 NBB, fee 0.14925 USDG (100 bps of quoteIn), and tax 0.44775 USDG (300 bps). The wallet separately transferred 0.075 USDG to `0x7797…` and 14.925 USDG to the buyer/router, which then transferred 14.925 USDG to the curve.
+- `0x34f7946efb3ee6de4143aed517c2b68d90a2e37199b6df067b12e4102d82ea94`: SUCCESS; wallet delta −30.000000 USDG / +9,721,102.128952559 NBB; gas 257,302 × 20,002,000 wei = 0.000005146554604 ETH. Nearest hourly WETH/USD sample $1,379.5836 was 411 seconds from the block timestamp; estimated gas value $0.007100.
+- Its `CurveBuy` event reports quoteIn 29.85 USDG, fee 0.2985 USDG (100 bps), and tax 0.8955 USDG (300 bps). A separate 0.15 USDG transfer went to `0x7797…` (0.5% of gross input); 29.85 USDG passed through the buyer/router to the curve.
+- `0x52498e070616ca1029022e05a5b64261e9f4b86b71eea6d39c5bb4a4e63a0368`: SUCCESS; wallet delta +27.509448 USDG and no NBB delta; gas 472,333 × 20,018,000 wei = 0.000009455161994 ETH. Nearest hourly WETH/USD sample $1,379.5836 was 327 seconds from the block timestamp; estimated gas value $0.013044. This is not an NBB cycle leg.
+
+The `CurveBuy` event topic matches the event signature documented publicly by Pons/KingPad. However, Blockscout ABI/source lookup returned HTTP 403, Sourcify had no verified match, and Routescan did not support this chain endpoint. Therefore the event layout is documentation-supported and matches the raw topic, but the deployed contract source ABI and the recipient role of `0x7797…` remain unverified. The observed 0.5% transfer is recorded separately; it is not yet booked as a verified fee. If the 100 bps fee and 300 bps tax fields are charged on quoteIn in addition to that 0.5% transfer, the nominal fee-like burden is 4.48% of gross input. This is a diagnostic calculation, not a finalized all-in fee ledger.
+
+### Solana receipts
+
+- `5DSKkbjptVssnESR9i5VYAN2QFDRUG8Nshe5JFNxVcFcvzvbPH7SbQArepQrtGWeaowqYXtEaXhYcUR983HVB5UH`: SUCCESS; NBD +93,276.605985 / USDC −1.000000; fee 10,010 lamports (0.00001001 SOL); nearest hourly SOL/USD $56.9873 was 400 seconds from the block timestamp; estimated fee $0.000570.
+- `4YmjJmuhqEBoGb8g5gDb7LkvSzUo49RBVLD3U8c1qifTtAHjqNahJq7k1fcjT4pjqKBawjuyp33GqujqY7jBkRcT`: SUCCESS; NBD −500,000 / USDC +5.129614; fee 10,136 lamports (0.000010136 SOL); nearest hourly SOL/USD $54.9891 was 256 seconds from the block timestamp; estimated fee $0.000557.
+- `3VBuMM5NUtSkX8PxNsYYjq8W2aP2ui1oSSDEjN1NsEtuhspNjL9rNMujeva4gDRgD6miUiKiNDUHM237GyaFZ8Jk`: SUCCESS; NBD +51,463.561736 / USDC 0; fee 137,530 lamports (0.00013753 SOL); nearest hourly SOL/USD $55.3087 was 679 seconds from the block timestamp; estimated fee $0.007607.
+- `47XaYGZj9SyPkmuReCBF7gjjwvan5PMTuSUMMFsbPGtpvMTbqbWcYoH5FhbQA7JKh826hT9SCDkK3beS5eaTvdPm`: SUCCESS; no NBD/USDC token delta; fee 5,000 lamports (0.000005 SOL); nearest hourly SOL/USD $56.9873 was 336 seconds from the block timestamp; estimated fee $0.000285.
+
+All USD gas values above use the nearest hourly price sample, not a tick-level oracle observation. Native receipt fees are authoritative in ETH/lamports; the USD conversions are approximate. None of these transactions has a cycle-leg or two-sided settlement link, so none is eligible for realized arbitrage P&L.
