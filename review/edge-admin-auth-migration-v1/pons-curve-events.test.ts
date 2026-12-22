@@ -1,4 +1,4 @@
-import { id } from "https://esm.sh/ethers@6.14.4";
+import { id, Interface } from "https://esm.sh/ethers@6.14.4";
 import { PONS_V2_CURVE_EVENT_ABI, PONS_V2_CURVE_EVENT_TOPICS } from "../../supabase/functions/_shared/pons-v2-curve-events.ts";
 
 Deno.test("Pons V2 CurveBuy and CurveSell event signatures match documented topic0 values", () => {
@@ -29,4 +29,19 @@ Deno.test("documented curve event fallback remains event-only and explicitly non
   if (PONS_V2_CURVE_EVENT_ABI.length !== 9) throw new Error("Expected nine documented curve events");
   if (!PONS_V2_CURVE_EVENT_ABI.some((item) => item.startsWith("event CurveBuy("))) throw new Error("CurveBuy ABI missing");
   if (!PONS_V2_CURVE_EVENT_ABI.some((item) => item.startsWith("event CurveSell("))) throw new Error("CurveSell ABI missing");
+});
+
+Deno.test("event-only ABI decodes a CurveBuy receipt log without guessing fee units", () => {
+  const iface = new Interface(PONS_V2_CURVE_EVENT_ABI);
+  const fragment = iface.getEvent("CurveBuy");
+  if (!fragment) throw new Error("CurveBuy event fragment missing");
+  const buyer = "0x1111111111111111111111111111111111111111";
+  const recipient = "0x2222222222222222222222222222222222222222";
+  const encoded = iface.encodeEventLog(fragment, [buyer, recipient, 1000000n, 250000000000000000n, 10000n, 300n]);
+  const decoded = iface.parseLog({ topics: encoded.topics, data: encoded.data });
+  if (!decoded) throw new Error("CurveBuy log did not decode");
+  if (decoded.args.buyer.toLowerCase() !== buyer) throw new Error("CurveBuy buyer mismatch");
+  if (decoded.args.recipient.toLowerCase() !== recipient) throw new Error("CurveBuy recipient mismatch");
+  if (decoded.args.quoteIn !== 1000000n || decoded.args.tokensOut !== 250000000000000000n) throw new Error("CurveBuy token amounts mismatch");
+  if (decoded.args.fee !== 10000n || decoded.args.tax !== 300n) throw new Error("CurveBuy fee/tax fields mismatch");
 });
