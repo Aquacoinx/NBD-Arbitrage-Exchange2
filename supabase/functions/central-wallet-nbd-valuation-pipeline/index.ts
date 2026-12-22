@@ -1,18 +1,18 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 const BASE=Deno.env.get("SUPABASE_URL")!;
-const ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD");
 const SERVICE=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"POST,OPTIONS"};
-async function call(path:string){const r=await fetch(BASE+"/functions/v1/"+path,{method:"POST",headers:{"content-type":"application/json","x-admin-password":ADMIN!},body:"{}",signal:AbortSignal.timeout(65000)});const body=await r.json().catch(()=>({error:"Non-JSON response"}));return {http_status:r.status,ok:r.ok&&body?.ok===true,body};}
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"POST,OPTIONS"};
+async function call(path:string,req:Request){const r=await fetch(BASE+"/functions/v1/"+path,{method:"POST",headers:forwardedAdminHeaders(req),body:"{}",signal:AbortSignal.timeout(65000)});const body=await r.json().catch(()=>({error:"Non-JSON response"}));return {http_status:r.status,ok:r.ok&&body?.ok===true,body};}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="POST")return new Response(JSON.stringify({ok:false,error:"POST required"}),{status:405,headers:H});
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return new Response(JSON.stringify({ok:false,error:"Admin authentication failed"}),{status:401,headers:H});
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  try{
   if(!BASE)throw new Error("Supabase URL is not configured");
-  const balance=await call("central-wallet-nbd-balance-refresh");
+  const balance=await call("central-wallet-nbd-balance-refresh",req);
   if(!balance.ok)return new Response(JSON.stringify({ok:false,stage:"balance_refresh",balance,valuation_skipped:true,topup_available:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false}),{status:409,headers:H});
-  const valuation=await call("central-wallet-sell-valuation");
+  const valuation=await call("central-wallet-sell-valuation",req);
   const results=Array.isArray(valuation.body?.results)?valuation.body.results:[];
   const nbd=results.find((x:any)=>x.chain==="solana"&&String(x.token??"").toUpperCase()==="NBD");
   let capacity:any={ok:false,topup_available:false,blocker:"capacity_check_not_run"};
