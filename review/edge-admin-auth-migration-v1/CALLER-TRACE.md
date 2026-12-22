@@ -77,3 +77,10 @@ Read-only database check: the recovery-admin registry contains exactly two rows 
 ## Production baseline re-check
 
 A fresh read-only comparison of the 29 manifest entries against the live Supabase Edge Function list matched **29/29 deployed versions and `verify_jwt` settings**. The candidate auth changes remain review-branch-only; production still matches the preserved pre-migration baseline.
+
+## Supabase advisor findings reviewed
+
+- `public.confirm_recovery_admin_activation()` is `SECURITY DEFINER` and executable by authenticated users, but its body requires the caller to be one of exactly two registered administrators, a confirmed email, and two distinct authenticated confirmations before activation. The registry is currently 0/2 active; no activation was performed.
+- `public.submit_nbd_entry(...)` is a public participant-submission RPC. Its body requires submissions to be open, validates wallet/hash/username formats, and only marks an entry verified when a matching verified on-chain log exists. Its fixed search path is `pg_catalog, public`. It is not an arbitrage trade or wallet-transfer function.
+- The two mutable-search-path findings are `SECURITY INVOKER` trigger functions for fee-evidence immutability. They are not `SECURITY DEFINER`; search-path hardening is a separate database migration and was not mixed into this auth patch.
+- Leaked-password protection remains disabled at the Supabase Auth setting level; no Auth setting was changed.
