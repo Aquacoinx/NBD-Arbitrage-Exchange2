@@ -56,6 +56,10 @@ async function authenticatedUser(req: Request): Promise<string | null> {
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("SUPABASE_AUTH_CONFIGURATION_MISSING");
+  if (
+    authorization === "Bearer " + key &&
+    req.headers.get("x-internal-scheduler") === "return-cycle-scheduler-worker"
+  ) return "internal_scheduler";
   const response = await fetch(url + "/auth/v1/user", {
     headers: { apikey: key, authorization },
     signal: AbortSignal.timeout(12000)
