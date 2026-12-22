@@ -16,3 +16,7 @@ No production Edge Function was deployed or changed. The preserved original is i
 ## Type-check qualification
 
 The deployed v67 source produces 29 existing TypeScript diagnostics under the current Deno 2 CI checker, including union inference, unknown collection element types, and ethers Fragment typing. These are not introduced by the machine-auth patch. The CI therefore type-checks the new shared helper and executes its unit/static contract tests, but does not claim that the legacy 162 KB Pons worker is Deno-2 type-clean. The deployed source remains preserved exactly for rollback comparison. A separate typed refactor is required before claiming full source type-check coverage.
+
+## Persistence behavior
+
+The deployed worker is not a zero-write endpoint despite returning `read_only: true`: it persists FeeEscrow scan checkpoints and Pons fee-credit event evidence through service-role database requests. Those are internal evidence writes, not wallet transfers or swaps. This is why a bearer-presence-only gate was insufficient. Caller discovery remains part of the required review; the known realized-P&L audit caller forwards the configured service-role bearer.
