@@ -2,6 +2,12 @@ name: Edge admin JWT contract tests
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - "review/edge-admin-auth-migration-v1"
+    paths:
+      - "review/edge-admin-auth-migration-v1/**"
+      - ".github/workflows/edge-admin-auth-contract.yml"
   pull_request:
     paths:
       - "review/edge-admin-auth-migration-v1/**"
