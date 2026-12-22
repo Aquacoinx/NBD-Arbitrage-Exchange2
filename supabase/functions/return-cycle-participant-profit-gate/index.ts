@@ -51,7 +51,21 @@ Deno.serve(async(req:Request)=>{
      }catch(e){finalValuation={ok:false,error:e instanceof Error?e.message:String(e)};}
     }
    }
-   return out({ok:true,...base,decision:"WAIT",reason:"ROUND_TRIP_SETTLED_USDC_VALUATION_CANDIDATE_CAPTURED_BUT_INDEPENDENT_ATTESTATION_AND_VERIFIED_COSTS_ARE_STILL_REQUIRED",final_valuation_candidate:finalValuation,round_trip:trip});
+   let costAudit:any=null;
+   if(trip.final_valuation_snapshot?.exact_amount_valuation&&trip.verified_costs_complete!==true){
+    const lastCost=await db("nbd_nbb_round_trip_events?round_trip_id=eq."+encodeURIComponent(String(trip.id))+"&event_type=in.(cost_evidence_observed,cost_evidence_verified)&select=observed_at&order=observed_at.desc&limit=1");
+    const lastAt=Array.isArray(lastCost.data)?lastCost.data[0]?.observed_at:null;
+    const shouldAudit=!lastAt||!Number.isFinite(Date.parse(lastAt))||Date.now()-Date.parse(lastAt)>300000;
+    const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
+    if(shouldAudit&&adminPassword){
+     try{
+      const cr=await fetch(URL+"/functions/v1/transaction-settlement-evidence-reader",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({action:"audit_nbd_nbb_round_trip_costs",round_trip_id:trip.id}),signal:AbortSignal.timeout(95000)});
+      costAudit=await cr.json().catch(()=>({ok:false,error:"COST_AUDIT_RESPONSE_NOT_JSON"}));
+      costAudit.http_status=cr.status;
+     }catch(e){costAudit={ok:false,error:e instanceof Error?e.message:String(e)};}
+    }
+   }
+   return out({ok:true,...base,decision:"WAIT",reason:"ROUND_TRIP_SETTLED_USDC_VALUATION_CANDIDATE_CAPTURED_BUT_INDEPENDENT_ATTESTATION_AND_VERIFIED_COSTS_ARE_STILL_REQUIRED",final_valuation_candidate:finalValuation,cost_audit:costAudit,round_trip:trip});
   }
   if(trip.status==="valued"&&!pnlVerified)return out({ok:true,...base,decision:"WAIT",reason:"VALUED_ROUND_TRIP_STILL_MISSING_VERIFIED_NET_PNL_OR_COST_EVIDENCE",round_trip:trip});
   if(terms.window_expired)return out({ok:true,...base,decision:"PARTICIPANT_DECISION_REQUIRED",reason:"RETURN_WAIT_WINDOW_EXPIRED",round_trip:trip});
