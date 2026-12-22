@@ -58,10 +58,7 @@ Deno.serve(async (req: Request) => {
     readerUrl.searchParams.set("tx_hash", txHash);
     const readerResponse = await fetch(readerUrl, {
       method: "GET",
-      headers: {
-        authorization: req.headers.get("Authorization")!,
-        ...(req.headers.get("apikey") ? { apikey: req.headers.get("apikey")! } : {})
-      },
+      headers: forwardedAdminHeaders(req),
       signal: AbortSignal.timeout(45000)
     });
     const readerText = await readerResponse.text();
