@@ -193,6 +193,7 @@ jobs:
           const PONS_CURVE_BUY_TOPIC = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455";
           const PONS_CURVE_SELL_TOPIC = "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df";
           let ponsCurveTradeEvidence = { query_status: "CURVE_NOT_RESOLVED", events: [], query_window_blocks: 0, error: null };
+          let ponsCurveTradeReceipts = [];
           if (ponsCurveAddressVerifiedForNbb) {
             try {
               const latestBlock = BigInt(await rhRpc("eth_blockNumber", []));
@@ -254,6 +255,42 @@ jobs:
                 events: uniqueLogs.map(decodeCurveLog),
                 error: null,
               };
+              const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+              ponsCurveTradeReceipts = await Promise.all(uniqueLogs.map(async (tradeLog) => {
+                try {
+                  const receipt = await rhRpc("eth_getTransactionReceipt", [tradeLog.transactionHash]);
+                  const transfers = (receipt?.logs ?? []).filter((log) =>
+                    [NBB.toLowerCase(), USDG.toLowerCase()].includes(String(log.address ?? "").toLowerCase())
+                    && String(log.topics?.[0] ?? "").toLowerCase() === TRANSFER_TOPIC
+                  ).map((log) => {
+                    const isNbb = String(log.address).toLowerCase() === NBB.toLowerCase();
+                    return {
+                      token: isNbb ? "NBB" : "USDG",
+                      from: topicAddress(log.topics?.[1]),
+                      to: topicAddress(log.topics?.[2]),
+                      amount: fmt(BigInt(log.data || "0x0"), isNbb ? 18 : 6),
+                      raw_amount: BigInt(log.data || "0x0").toString(),
+                      log_index: log.logIndex,
+                      role_attribution: "UNCLASSIFIED_REQUIRES_INDEPENDENT_PONS_ROLE_EVIDENCE",
+                    };
+                  });
+                  const gasUsed = BigInt(receipt?.gasUsed ?? "0x0");
+                  const effectiveGasPrice = BigInt(receipt?.effectiveGasPrice ?? receipt?.gasPrice ?? "0x0");
+                  return {
+                    transaction_hash: tradeLog.transactionHash,
+                    receipt_status: receipt?.status === "0x1" ? "SUCCESS" : receipt?.status === "0x0" ? "FAILED" : "UNKNOWN",
+                    block_number: receipt?.blockNumber ?? tradeLog.blockNumber,
+                    gas_used: gasUsed.toString(),
+                    effective_gas_price_wei: effectiveGasPrice.toString(),
+                    gas_fee_wei: (gasUsed * effectiveGasPrice).toString(),
+                    token_transfers: transfers,
+                    fee_amounts_reconciled: false,
+                    fee_recipient_roles_verified: false,
+                  };
+                } catch (error) {
+                  return { transaction_hash: tradeLog.transactionHash, receipt_status: "RECEIPT_LOOKUP_FAILED", error: String(error), token_transfers: [] };
+                }
+              }));
             } catch (error) {
               ponsCurveTradeEvidence = { query_status: "READ_ONLY_CURVE_LOG_SCAN_FAILED", events: [], query_window_blocks: 0, error: String(error) };
             }
@@ -701,6 +738,7 @@ jobs:
               Pons_V2_NBB_curve_resolution: ponsCurveResolution,
               Pons_V2_NBB_curve_abi: ponsCurveAbiInspection,
               Pons_V2_NBB_curve_trade_events: ponsCurveTradeEvidence,
+              Pons_V2_NBB_curve_trade_receipts: ponsCurveTradeReceipts,
               Pons_NBB_to_USDG: {
                 configured_curve_candidate: CONFIGURED_CURVE_CANDIDATE,
                 curve_address_used: CURVE,
