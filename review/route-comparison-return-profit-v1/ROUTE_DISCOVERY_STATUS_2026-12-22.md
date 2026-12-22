@@ -38,3 +38,13 @@ The route remains blocked. Market evidence fails the configured volume/confidenc
 The internal central-wallet conversion remains an indicative reference calculation only. Its 2%/4% fee assumptions are unverified, and the realized-P&L audit does not yet accept internal conversion settlement evidence. It cannot be counted as a completed route or profit.
 
 No production deployment, approval, swap, transfer, signing, broadcasting or fund movement occurred.
+
+## Supabase persistence check
+
+- `route_token_usd_valuations`: 44 rows, 0 current, 0 current verified; newest stored observation is 17 December 2026 13:51:03 UTC.
+- `inventory_ledger_accounts`: 0 rows.
+- `inventory_balance_snapshots`: 0 rows.
+- `inventory_ledger_journal`: 0 rows.
+- `round_trip_accounting`, `cycle_leg_accounting`, and `cross_chain_bridge_evidence`: 0 rows.
+
+The CI market/receipt run is fresh diagnostic evidence only; it did not persist new market valuations or settlement records. The candidate market collector has not been deployed or invoked against production.
