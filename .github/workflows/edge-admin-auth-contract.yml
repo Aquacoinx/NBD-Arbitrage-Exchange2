@@ -98,15 +98,22 @@ jobs:
             return { http_status: response.status, data };
           }
           async function postJson(url, body) {
-            const response = await fetch(url, {
-              method: "POST",
-              headers: { "content-type": "application/json", accept: "application/json" },
-              body: JSON.stringify(body),
-              signal: AbortSignal.timeout(timeout),
-            });
-            const data = await response.json().catch(() => null);
-            if (!response.ok || data?.error) throw new Error(data?.error?.message ?? "RPC HTTP " + response.status);
-            return data.result;
+            for (let attempt = 0; attempt < 4; attempt++) {
+              const response = await fetch(url, {
+                method: "POST",
+                headers: { "content-type": "application/json", accept: "application/json" },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(timeout),
+              });
+              const data = await response.json().catch(() => null);
+              if (response.status === 429 && attempt < 3) {
+                await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+                continue;
+              }
+              if (!response.ok || data?.error) throw new Error(data?.error?.message ?? "RPC HTTP " + response.status);
+              return data.result;
+            }
+            throw new Error("RPC rate limit retry budget exhausted");
           }
           const solRpc = (method, params) => postJson(SOL_RPC, { jsonrpc: "2.0", id: 1, method, params });
           const rhRpc = (method, params) => postJson(RH_RPC, { jsonrpc: "2.0", id: 1, method, params });
@@ -170,7 +177,8 @@ jobs:
           }));
 
           const rhLatestBlock = BigInt(await rhRpc("eth_blockNumber", []));
-          const rhFromBlock = "0x" + (rhLatestBlock > 10000000n ? rhLatestBlock - 10000000n : 0n).toString(16);
+          const rhLookbackBlocks = 5000000n;
+          const rhFromBlock = "0x" + (rhLatestBlock > rhLookbackBlocks ? rhLatestBlock - rhLookbackBlocks : 0n).toString(16);
           const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
           const walletTopic = "0x" + "0".repeat(24) + WALLET_RH.slice(2).toLowerCase();
           const rhLogFilters = [
@@ -179,10 +187,11 @@ jobs:
             { address: USDG, topics: [transferTopic, walletTopic] },
             { address: USDG, topics: [transferTopic, null, walletTopic] },
           ];
-          const rhLogResults = await Promise.all(rhLogFilters.map(async (filter) => {
-            try { return await rhRpc("eth_getLogs", [{ ...filter, fromBlock: rhFromBlock, toBlock: "latest" }]); }
-            catch (error) { return { error: String(error), logs: [] }; }
-          }));
+          const rhLogResults = [];
+          for (const filter of rhLogFilters) {
+            try { rhLogResults.push(await rhRpc("eth_getLogs", [{ ...filter, fromBlock: rhFromBlock, toBlock: "latest" }])); }
+            catch (error) { rhLogResults.push({ error: String(error), logs: [] }); }
+          }
           const rhLogs = rhLogResults.flatMap((item) => Array.isArray(item) ? item : (item.logs ?? []));
           const rhLogErrors = rhLogResults.filter((item) => !Array.isArray(item)).map((item) => item.error);
           const rhTxDeltas = new Map();
@@ -507,7 +516,7 @@ jobs:
             liquidation: {
               USDG_to_NBB_Uniswap_V3_pool_checks: v3PoolChecks,
               Relay_cross_chain_quote_smoke_tests: relaySmokeQuotes,
-              Robinhood_recent_receipt_fee_evidence: { lookback_blocks: 10000000, log_errors: rhLogErrors, receipts: rhReceiptFeeEvidence },
+              Robinhood_recent_receipt_fee_evidence: { lookback_blocks: Number(rhLookbackBlocks), log_errors: rhLogErrors, receipts: rhReceiptFeeEvidence },
               Solana_recent_receipt_fee_evidence: solReceiptFeeEvidence,
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
               Pons_NBB_to_USDG: {
