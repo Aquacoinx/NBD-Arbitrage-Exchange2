@@ -596,7 +596,7 @@ async function reconcileRelayPlatformFeeDebit(cycleId: string, legId: string) {
 
 
 async function auditNbdNbbRoundTripCosts(roundTripId:string){
- const q=await dbWrite("nbd_nbb_round_trips?select=id,status,settlement_evidence_verified,forward_source_tx_hash,forward_destination_tx_hash,return_source_tx_hash,return_destination_tx_hash,forward_quote_snapshot,return_quote_snapshot,forward_nbb_amount,return_nbd_amount& id=eq."+encodeURIComponent(roundTripId)+"&limit=1");
+ const q=await dbWrite("nbd_nbb_round_trips?select=id,status,settlement_evidence_verified,forward_source_tx_hash,forward_destination_tx_hash,return_source_tx_hash,return_destination_tx_hash,forward_quote_snapshot,return_quote_snapshot,forward_nbb_amount,return_nbd_amount&id=eq."+encodeURIComponent(roundTripId)+"&limit=1");
  const trip=q?.[0];
  if(!trip)throw new Error("NBD_NBB_ROUND_TRIP_NOT_FOUND");
  if(trip.status!=="return_settled"||trip.settlement_evidence_verified!==true)throw new Error("BOTH_TWO_CYCLE_LEGS_MUST_BE_SETTLED_BEFORE_COST_AUDIT");
@@ -644,7 +644,7 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
  const relayFeeState=(v:any)=>{
   if(v===null||v===undefined)return {metadata_present:false,included_in_output_confirmed:false,fees:[]};
   const arr=Array.isArray(v)?v:[v];
-  const included=arr.every((x:any)=>Number(x?.amount??x?.feeAmount??0)===0||x?.includedInOutput===true||x?.included_in_output===true||x?.isIncluded===true||x?.included===true);
+  const included=arr.every((x:any)=>{const amount=x?.amount??x?.feeAmount;const explicitZero=amount!==undefined&&amount!==null&&Number.isFinite(Number(amount))&&Number(amount)===0;return explicitZero||x?.includedInOutput===true||x?.included_in_output===true||x?.isIncluded===true||x?.included===true;});
   return {metadata_present:true,included_in_output_confirmed:included,fees:arr};
  };
  const forwardFees=relayFeeState(trip.forward_quote_snapshot?.fees),returnFees=relayFeeState(trip.return_quote_snapshot?.fees);
