@@ -1,13 +1,13 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const ADMIN_PASSWORD = Deno.env.get("NBD_ADMIN_PASSWORD") ?? "";
 const H = {
   "content-type": "application/json",
   "cache-control": "no-store",
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "authorization,apikey,content-type,x-admin-password",
+  "access-control-allow-headers": "authorization, apikey, content-type",
   "access-control-allow-methods": "POST,OPTIONS"
 };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: H });
@@ -32,7 +32,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: H });
   if (req.method !== "POST") return reply({ ok: false, error: "POST_ONLY" }, 405);
   if (!(req.headers.get("Authorization") ?? "").startsWith("Bearer ")) return reply({ ok: false, error: "AUTH_REQUIRED" }, 401);
-  if (!ADMIN_PASSWORD || req.headers.get("x-admin-password") !== ADMIN_PASSWORD) return reply({ ok: false, error: "ADMIN_AUTHENTICATION_FAILED" }, 401);
+  const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
   if (!SUPABASE_URL || !SERVICE_KEY) return reply({ ok: false, error: "SERVER_CONFIGURATION_UNAVAILABLE" }, 503);
 
   try {
