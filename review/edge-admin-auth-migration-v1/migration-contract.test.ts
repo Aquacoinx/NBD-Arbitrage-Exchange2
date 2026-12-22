@@ -249,3 +249,10 @@ Deno.test("new Pons V2 curve quote candidate is admin-gated, read-only and uses 
   assert(!quote.includes("eth_sendRawTransaction"), "quote candidate must not broadcast transactions");
   assert(config.includes("[functions.pons-v2-usdg-nbb-curve-quote]") && config.includes("verify_jwt = true"), "new function must require gateway JWT");
 });
+
+Deno.test("Pons V2 fee pipeline includes graduated-hook event fallback", () => {
+  const pipeline = source("pons-v2-fee-verification-pipeline");
+  assert(pipeline.includes("PONS_V2_HOOK_EVENT_ABI"), "fee pipeline must load the Pons V2 hook event ABI fallback");
+  assert(pipeline.includes("PoolRegistered") && pipeline.includes("HookFeeCollected") && pipeline.includes("PoolFeesSwept"), "fee pipeline must classify Pons V2 hook lifecycle and fee events");
+  assert(pipeline.includes("documented_hook_event_signature_fallback"), "hook fallback must remain explicitly unverified");
+});
