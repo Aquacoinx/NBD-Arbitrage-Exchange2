@@ -63,7 +63,7 @@ Deno.test("all known user-initiated child calls preserve the original administra
     for (const marker of markers) assert(text.includes(marker), `${slug}: missing JWT forwarding marker ${marker}`);
   }
   const writer = source("chain-settlement-reconciliation-writer");
-  assert(writer.includes('authorization: req.headers.get("Authorization")!'), "settlement writer must forward original Authorization header");
+  assert(writer.includes("forwardedAdminHeaders(req)"), "settlement writer must forward original user JWT and anon API key");
 });
 
 Deno.test("shared helper does not identify administrators using service-role credentials", () => {
