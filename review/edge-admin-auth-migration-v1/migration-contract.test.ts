@@ -163,5 +163,7 @@ Deno.test("Relay sequential quote writer requires allowlisted admin auth and the
   assert(relay.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "Relay sequential evaluator must use the canonical Solana USDC mint");
   assert(!relay.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v"), "Relay sequential evaluator still contains the invalid USDC mint");
   assert(relay.includes("quote_only: true"), "Relay sequential evaluator must remain quote-only");
+  assert(relay.includes("evidence_persistence: true"), "Relay quote snapshot persistence must be explicit");
+  assert(relay.includes("read_only: false"), "Relay quote snapshot writer must not claim to be read-only");
   assert(relay.includes("broadcasting_enabled: false"), "Relay sequential evaluator must not enable broadcasting");
 });
