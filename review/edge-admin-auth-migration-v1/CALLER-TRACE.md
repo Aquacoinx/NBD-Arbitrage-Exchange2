@@ -66,3 +66,6 @@ Latest successful review run: [51005267128](https://github.com/Aquacoinx/NBD-Arb
 - A valid allowlisted admin session and an authenticated-but-not-allowlisted user session have not been tested live; no user credential was requested or used.
 
 No production deployment, merge, secret change, or trading activation occurred.
+## Rollback rehearsal
+
+An isolated, non-production rollback rehearsal passed on branch `review/edge-admin-auth-rollback-rehearsal-v1`: [run 51006033900](https://github.com/Aquacoinx/NBD-Arbitrage-Exchange2/actions/runs/51006033900). It restored `central-wallet-capital-refresh` from the preserved deployed original, matched the manifest SHA-256, restored its original `verify_jwt=false` setting, type-checked the original source using an isolated Deno config, and confirmed only the rehearsal function/config/workflow files changed. No deployment or production config push was run. The main migration branch remains unchanged.
