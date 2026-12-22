@@ -74,7 +74,7 @@ jobs:
           const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
           const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
           const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
-          const V3_FACTORY = "0x1f7d7551B0B028f7571E69A784071F0205FD2EfA";
+          const V3_FACTORY = "0x1f7d7550b1b028f7571e69a784071f0205fd2efa";
           const NBD_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
           const NBB_AMOUNT = 100000n * 10n ** 18n;
           const timeout = 25000;
@@ -143,7 +143,9 @@ jobs:
           const v3PoolChecks = await Promise.all([100, 500, 3000, 10000].map(async (fee) => {
             const data = "0x1698ee82" + word(USDG) + word(NBB) + BigInt(fee).toString(16).padStart(64, "0");
             const pool = await ethCall(V3_FACTORY, data);
-            return { fee_bps: fee, pool_address: pool === "0x" ? null : "0x" + pool.slice(-40), exists: pool !== "0x" };
+            const address = pool === "0x" ? null : "0x" + pool.slice(-40);
+            const exists = !!address && address.toLowerCase() !== "0x0000000000000000000000000000000000000000";
+            return { fee_bps: fee, pool_address: exists ? address : null, exists };
           }));
 
           const [nbbBalanceHex, usdgBalanceHex, nbbAllowanceHex, usdgAllowanceHex, ethBalanceHex, gasPriceHex,
