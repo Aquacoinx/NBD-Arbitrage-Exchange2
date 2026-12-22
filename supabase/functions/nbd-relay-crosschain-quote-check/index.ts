@@ -63,7 +63,7 @@ Deno.serve(async(req:Request)=>{
    const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
    if(adminPassword){
     try{
-     const vr=await fetch(URL+"/functions/v1/central-wallet-nbd-valuation-pipeline",{method:"POST",headers:{"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id,stage:"initial"}),signal:AbortSignal.timeout(95000)});
+     const vr=await fetch(URL+"/functions/v1/central-wallet-nbd-valuation-pipeline",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id,stage:"initial"}),signal:AbortSignal.timeout(95000)});
      initialValuation=await vr.json().catch(()=>({ok:false,error:"VALUATION_RESPONSE_NOT_JSON"}));
      initialValuation.http_status=vr.status;
     }catch(e){initialValuation={ok:false,error:e instanceof Error?e.message:String(e)};}
