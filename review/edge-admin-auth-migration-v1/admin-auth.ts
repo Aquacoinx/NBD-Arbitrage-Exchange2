@@ -74,6 +74,6 @@ export async function authorizeAdminRequest(
     if (error instanceof AuthConfigurationError) {
       return { ok: false, status: 503, error: error.message };
     }
-    return { ok: false, status: 401, error: "USER_TOKEN_VERIFICATION_FAILED" };
+    return { ok: false, status: 503, error: "AUTH_VERIFICATION_UNAVAILABLE" };
   }
 }
