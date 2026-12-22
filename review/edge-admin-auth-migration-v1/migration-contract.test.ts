@@ -117,12 +117,9 @@ Deno.test("rollback rehearsal verifies all 28 preserved originals and restore de
 
     assert(original.length > 0, `${entry.slug}: rollback source is empty`);
     assert(candidate.length > 0, `${entry.slug}: candidate restore destination is missing`);
-    assert(/^[a-f0-9]{64}$/.test(entry.sha256), `${entry.slug}: deployed bundle SHA-256 is missing`);
-    if (entry.preserved_source_sha256) {
-      assertEquals(actualHash, entry.preserved_source_sha256, `${entry.slug}: preserved source integrity changed`);
-    } else {
-      console.log(`ROLLBACK_SOURCE_SHA256 ${entry.slug} ${actualHash}`);
-    }
+    assert(/^[a-f0-9]{64}$/.test(entry.deployed_bundle_sha256), `${entry.slug}: deployed bundle SHA-256 is missing`);
+    assert(/^[a-f0-9]{64}$/.test(entry.preserved_source_sha256), `${entry.slug}: preserved source SHA-256 is missing`);
+    assertEquals(actualHash, entry.preserved_source_sha256, `${entry.slug}: preserved source integrity changed`);
     // Dry-run only: source and destination are checked; no file is overwritten.
   }
 });
