@@ -53,6 +53,8 @@ async function robinhoodReceipt(hash:string,token:string,expectedRaw:string){
  if(!receipt||!tx||String(receipt.status).toLowerCase()!=="0x1")throw new Error("ROBINHOOD_SUCCESS_RECEIPT_REQUIRED");
  const confirmations=Number(BigInt(latest)-BigInt(receipt.blockNumber)+1n);
  if(confirmations<12)throw new Error("ROBINHOOD_12_CONFIRMATIONS_REQUIRED");
+ const block=await rpc(RH_RPC,"eth_getBlockByNumber",[receipt.blockNumber,false]);
+ if(!block?.timestamp)throw new Error("ROBINHOOD_BLOCK_TIMESTAMP_UNAVAILABLE");
  const decimals=Number(BigInt(await rpc(RH_RPC,"eth_call",[{to:token,data:"0x313ce567"}, "latest"])));
  if(!Number.isInteger(decimals)||decimals<0||decimals>36)throw new Error("ROBINHOOD_TOKEN_DECIMALS_UNAVAILABLE");
  let actual=0n;
@@ -62,7 +64,7 @@ async function robinhoodReceipt(hash:string,token:string,expectedRaw:string){
   if(to===RH_WALLET)actual+=BigInt(log.data??"0x0");
  }
  if(actual<=0n||actual.toString()!==expectedRaw)throw new Error("ROBINHOOD_CENTRAL_WALLET_TOKEN_TRANSFER_DOES_NOT_MATCH_CLAIM");
- return {verifier:"independent_chain_receipt_verifier",chain:"robinhood_chain",transaction_hash:hash,recipient:RH_WALLET,token_address:token.toLowerCase(),token_decimals:decimals,actual_amount_raw:actual.toString(),expected_amount_raw:expectedRaw,success:true,finalized:true,confirmations,block_number:String(BigInt(receipt.blockNumber)),sender:String(tx.from??"").toLowerCase()};
+ return {verifier:"independent_chain_receipt_verifier",chain:"robinhood_chain",transaction_hash:hash,recipient:RH_WALLET,token_address:token.toLowerCase(),token_decimals:decimals,actual_amount_raw:actual.toString(),expected_amount_raw:expectedRaw,success:true,finalized:true,confirmations,block_number:String(BigInt(receipt.blockNumber)),block_time:Number(BigInt(block.timestamp)),sender:String(tx.from??"").toLowerCase()};
 }
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
