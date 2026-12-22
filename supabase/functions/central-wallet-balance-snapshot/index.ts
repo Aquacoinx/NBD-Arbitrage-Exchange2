@@ -1,15 +1,15 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const ADMIN = Deno.env.get("NBD_ADMIN_PASSWORD");
 const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
 const SOL_RPC = "https://api.mainnet-beta.solana.com";
 const RH_WALLET = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_WALLET = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
 const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
-const H = {"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
+const H = {"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"GET,POST,OPTIONS"};
 
 async function rpc(url:string, method:string, params:unknown[]) {
   const r = await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});
@@ -44,7 +44,7 @@ async function rhToken(address:string,symbol:string,blockTag:string) {
 Deno.serve(async(req:Request)=>{
   if(req.method==="OPTIONS") return new Response("ok",{headers:H});
   if(req.method!=="POST"&&req.method!=="GET") return new Response(JSON.stringify({ok:false,error:"GET or POST required"}),{status:405,headers:H});
-  if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN) return new Response(JSON.stringify({ok:false,error:"Admin authentication failed or NBD_ADMIN_PASSWORD is not configured"}),{status:401,headers:H});
+  const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
   try {
     if(req.method==="GET") {
       const rows=await rest("inventory?select=chain,token_symbol,token_address,available_amount,reserved_amount,token_decimals,verification_status,observed_at,valuation_status,value_usd&order=chain,token_symbol");
