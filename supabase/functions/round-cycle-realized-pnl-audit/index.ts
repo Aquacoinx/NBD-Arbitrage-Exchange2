@@ -245,7 +245,7 @@ Deno.serve(async(req:Request)=>{
     working_capital_30_percent_share_usd:Number(feeTotals.working_capital_share_usd.toFixed(10)),
     actual_startup_recovery_posted_usd:Number(feeRecoveryLedgerTotal.toFixed(10)),
     actual_working_capital_posted_usd:Number(actualWorkingCapitalPosted.toFixed(10)),
-    allocation_policy_validation:{startup_capital_outstanding_usd:startupOutstanding,"70_30_required":startupOutstanding!==null&&startupOutstanding>0,mismatched_verified_deposit_ids:allocationMismatches},
+    allocation_policy_validation:{creator_fee_startup_recovery_outstanding_usd:startupOutstanding,"70_30_required":startupOutstanding!==null&&startupOutstanding>0,mismatched_verified_deposit_ids:allocationMismatches},
     unverified_or_claim_only_records_excluded:fees.length-verifiedFees.length,
     amount_verified_but_usd_valuation_pending:fees.filter((f:any)=>f.deposit_status==="verified"&&!!f.deposit_amount_verified_at&&f.deposit_valuation_status!=="verified").length,
     treasury_allocation_pending:unallocatedVerifiedFees.length,
