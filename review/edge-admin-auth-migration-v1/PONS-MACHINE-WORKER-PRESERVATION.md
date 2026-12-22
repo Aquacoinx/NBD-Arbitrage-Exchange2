@@ -12,3 +12,7 @@
 The candidate preserves the deployed v67 pipeline behavior and replaces the bearer-presence-only check with exact service-role bearer verification. The P&L audit calls this worker using the configured service-role bearer. Human administrator and ordinary authenticated-user JWTs are rejected. Gateway JWT verification remains enabled in `supabase/config.toml`.
 
 No production Edge Function was deployed or changed. The preserved original is immutable rollback evidence; the candidate is review-only pending CI and caller-graph verification.
+
+## Type-check qualification
+
+The deployed v67 source produces 29 existing TypeScript diagnostics under the current Deno 2 CI checker, including union inference, unknown collection element types, and ethers Fragment typing. These are not introduced by the machine-auth patch. The CI therefore type-checks the new shared helper and executes its unit/static contract tests, but does not claim that the legacy 162 KB Pons worker is Deno-2 type-clean. The deployed source remains preserved exactly for rollback comparison. A separate typed refactor is required before claiming full source type-check coverage.
