@@ -194,6 +194,7 @@ Deno.serve(async(req:Request)=>{
   const allocatedFees=verifiedFees.filter((f:any)=>f.treasury_allocation_status==="posted");
   const allocatedFeeIds=new Set(allocatedFees.map((f:any)=>String(f.id)));
   const unallocatedVerifiedFees=verifiedFees.filter((f:any)=>f.treasury_allocation_status!=="posted");
+  const actualWorkingCapitalPosted=allocatedFees.reduce((n:number,f:any)=>n+(num(f.treasury_allocation_snapshot?.working_capital_posted_usd)??0),0);
   const feeReserveCredits=posted.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&allocatedFeeIds.has(String(x.source_id)));
   const unverifiedFeeReserveCredits=posted.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&!allocatedFeeIds.has(String(x.source_id)));
   const payoutDebits=posted.filter((x:any)=>x.source_type==="payout"&&x.direction==="debit");
@@ -240,8 +241,10 @@ Deno.serve(async(req:Request)=>{
     separate_from_arbitrage_pnl:true,
     only_actual_verified_central_wallet_deposits_count:true,
     verified_deposit_value_usd:Number(feeTotals.verified_deposit_value_usd.toFixed(10)),
-    startup_recovery_70_percent_allocated_usd:Number(feeTotals.startup_recovery_share_usd.toFixed(10)),
-    working_capital_30_percent_allocated_usd:Number(feeTotals.working_capital_share_usd.toFixed(10)),
+    startup_recovery_70_percent_share_usd:Number(feeTotals.startup_recovery_share_usd.toFixed(10)),
+    working_capital_30_percent_share_usd:Number(feeTotals.working_capital_share_usd.toFixed(10)),
+    actual_startup_recovery_posted_usd:Number(feeRecoveryLedgerTotal.toFixed(10)),
+    actual_working_capital_posted_usd:Number(actualWorkingCapitalPosted.toFixed(10)),
     allocation_policy_validation:{startup_capital_outstanding_usd:startupOutstanding,"70_30_required":startupOutstanding!==null&&startupOutstanding>0,mismatched_verified_deposit_ids:allocationMismatches},
     unverified_or_claim_only_records_excluded:fees.length-verifiedFees.length,
     amount_verified_but_usd_valuation_pending:fees.filter((f:any)=>f.deposit_status==="verified"&&!!f.deposit_amount_verified_at&&f.deposit_valuation_status!=="verified").length,
