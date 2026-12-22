@@ -233,7 +233,7 @@ Deno.test("realized P&L audit never treats an internal central-wallet quote as a
 Deno.test("Pons V2 fee pipeline decodes documented curve trade events without claiming verified full ABI", () => {
   const pipeline = source("pons-v2-fee-verification-pipeline");
   assert(pipeline.includes("PONS_V2_CURVE_EVENT_ABI"), "documented event-only fallback import missing");
-  assert(pipeline.includes("documented_event_signature_fallback"), "fallback ABI source must be disclosed");
+  assert(pipeline.includes("documented_curve_event_signature_fallback"), "fallback ABI source must be disclosed");
   assert(pipeline.includes("verified:false"), "fallback ABI must not claim verified contract source");
   assert(pipeline.includes("CurveBuy|CurveSell|SnipeTaxCharged|SnipeTaxExempted"), "curve trade and tax events must be included in the scan pattern");
 });
