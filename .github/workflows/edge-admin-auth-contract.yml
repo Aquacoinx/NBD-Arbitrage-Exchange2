@@ -219,7 +219,7 @@ jobs:
                 rawLogs = result.flat();
                 ponsCurveTradeEvidence.range_fallback = String(wideRangeError);
               }
-              const uniqueLogs = [...new Map(rawLogs.map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()];
+              const uniqueLogs = [...new Map(rawLogs.map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()].sort((a, b) => BigInt(a.blockNumber) < BigInt(b.blockNumber) ? -1 : BigInt(a.blockNumber) > BigInt(b.blockNumber) ? 1 : Number(BigInt(a.logIndex) - BigInt(b.logIndex))).slice(-20);
               const topicAddress = (topic) => "0x" + String(topic ?? "").slice(-40).toLowerCase();
               const decodeCurveLog = (log) => {
                 const words = String(log.data ?? "").replace(/^0x/, "").match(/.{64}/g) ?? [];
