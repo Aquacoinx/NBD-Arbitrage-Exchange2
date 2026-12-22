@@ -803,6 +803,7 @@ jobs:
             liquidation: {
               USDG_to_NBB_Uniswap_V3_pool_checks: v3PoolChecks,
               USDG_to_NBB_Uniswap_V3_route_pool_available: v3RoutePoolAvailable,
+              Pons_V3_pool_check_role: "DIAGNOSTIC_ONLY_NOT_APPLICABLE_TO_UNGRADUATED_PONS_V2_NBB",
               Relay_cross_chain_quote_smoke_tests: relaySmokeQuotes,
               Robinhood_recent_receipt_fee_evidence: { lookback_blocks: Number(rhLookbackBlocks), log_errors: rhLogErrors, receipts: rhReceiptFeeEvidence },
               Solana_recent_receipt_fee_evidence: solReceiptFeeEvidence,
