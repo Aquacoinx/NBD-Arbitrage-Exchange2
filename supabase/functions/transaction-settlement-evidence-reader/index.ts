@@ -646,7 +646,8 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
   if(!v||typeof v!=="object"||Array.isArray(v))return {metadata_present:false,quote_api_version:"v3",fee_breakdown_complete:false,fees:null};
   const names=["swap","execution","platform","app","sponsored"];
   const components:any={};
-  let complete=typeof v.currency==="string"&&v.currency.length>0;
+  const currency=v.currency;
+  let complete=!!currency&&typeof currency==="object"&&Number.isInteger(Number(currency.chainId))&&typeof currency.address==="string"&&currency.address.length>0&&typeof currency.symbol==="string"&&currency.symbol.length>0&&Number.isInteger(Number(currency.decimals))&&Number(currency.decimals)>=0&&Number(currency.decimals)<=36;
   for(const name of names){
    const c=v[name];
    const usd=Number(c?.usd),amount=Number(c?.amount);
@@ -656,7 +657,7 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
   }
   const originGas=snapshot?.raw_provider_response?.originGas??null;
   return {
-   metadata_present:true,quote_api_version:"v3",currency:v.currency??null,
+   metadata_present:true,quote_api_version:"v3",currency:{chain_id:currency.chainId,address:currency.address,symbol:currency.symbol,decimals:currency.decimals},
    fee_breakdown_complete:complete,
    fees:components,
    origin_gas_quote:originGas,
