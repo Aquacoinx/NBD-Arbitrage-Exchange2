@@ -422,7 +422,7 @@ export default function Home() {
                 <LogOut size={16} /> Sign out
               </button>
             ) : (
-              <a className="wallet-btn" href="#account">
+              <a className="wallet-btn" href="/sign-in">
                 <LogIn size={16} /> Sign in
               </a>
             )}
