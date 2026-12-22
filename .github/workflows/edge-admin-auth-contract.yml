@@ -92,6 +92,11 @@ jobs:
             if (!response.ok) throw new Error("HTTP " + response.status + " from " + new URL(url).hostname);
             return data;
           }
+          async function getResponse(url) {
+            const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+            const data = await response.json().catch(() => null);
+            return { http_status: response.status, data };
+          }
           async function postJson(url, body) {
             const response = await fetch(url, {
               method: "POST",
@@ -146,6 +151,23 @@ jobs:
           const nbbPoolRows = nbbPoolsResponse?.data ?? [];
           const nbbPool = nbbPoolRows.find((pool) => pool.pool?.toLowerCase() === CURVE.toLowerCase()) ?? null;
           const geckoNbbAttrs = geckoNbbPoolResponse?.data?.attributes ?? {};
+
+          const relayRaw = await Promise.all([
+            getResponse("https://crcjqloicrucpygrzszb.supabase.co/functions/v1/nbd-relay-crosschain-quote-check"),
+            getResponse("https://crcjqloicrucpygrzszb.supabase.co/functions/v1/nbd-relay-reverse-quote-check"),
+          ]);
+          const relaySmokeQuotes = relayRaw.map((response) => ({
+            checker: response.data?.checker ?? null,
+            http_status: response.http_status,
+            relay_http_status: response.data?.http_status ?? null,
+            quote_found: response.data?.quote_found ?? false,
+            input: response.data?.input ?? response.data?.direction ?? null,
+            destination: response.data?.destination ?? null,
+            error_code: response.data?.error_code ?? null,
+            error: response.data?.error ?? null,
+            read_only: response.data?.read_only ?? null,
+            trading_enabled: response.data?.trading_enabled ?? null,
+          }));
 
           const v3PoolChecks = await Promise.all([
             ["USDG_WETH", USDG, WETH],
@@ -316,6 +338,7 @@ jobs:
             },
             liquidation: {
               USDG_to_NBB_Uniswap_V3_pool_checks: v3PoolChecks,
+              Relay_cross_chain_quote_smoke_tests: relaySmokeQuotes,
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
               Pons_NBB_to_USDG: {
                 amount_nbb: fmt(nbbSellRaw, 18),
@@ -339,6 +362,7 @@ jobs:
                 ...(Number(geckoNbbAttrs.volume_usd?.h24 ?? 0) < 100 ? ["NBB GeckoTerminal pool has insufficient 24h volume."] : []),
                 ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
                 ...(v3PoolChecks.some((item) => !item.exists) ? ["The configured 1% Pons V3 USDG→WETH→NBB route is missing at least one required pool."] : []),
+                ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
                 "Two-sided cross-chain settlement and all-in realized fees are not proven by these market and wallet diagnostics.",
                 "Jupiter reports priceImpactPct=-1 and guaranteedPrice=false on this route; unsigned simulation is diagnostic, not an execution guarantee.",
               ],
