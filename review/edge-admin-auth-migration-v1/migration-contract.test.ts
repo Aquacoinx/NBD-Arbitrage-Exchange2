@@ -164,3 +164,14 @@ Deno.test("Relay sequential quote writer requires allowlisted admin auth and the
   assert(relay.includes("read_only: false"), "Relay quote snapshot writer must not claim to be read-only");
   assert(relay.includes("broadcasting_enabled: false"), "Relay sequential evaluator must not enable broadcasting");
 });
+
+Deno.test("round-trip migration enforces exact USDG handoff and protects linked cycle updates", () => {
+  const migration = Deno.readTextFileSync(new URL("../route-comparison-return-profit-v1/migrations/20261222093000_enforce_usdg_round_trip_link_invariant.sql", import.meta.url));
+  assert(migration.includes("c1.cycle_type <> 'cycle_1_usdc_to_usdg'"), "Cycle 1 type invariant missing");
+  assert(migration.includes("c2.cycle_type <> 'cycle_2_usdg_to_usdc'"), "Cycle 2 type invariant missing");
+  assert(migration.includes("c1.end_amount <> c2.start_amount"), "Exact USDG handoff comparison missing");
+  assert(migration.includes("new.usdg_link_amount <> c1.end_amount"), "Persisted USDG link equality missing");
+  assert(migration.includes("new.start_usdc_amount <> c1.start_amount"), "Starting USDC linkage missing");
+  assert(migration.includes("before insert or update on arbitrage.round_trip_accounting"), "Round-trip insert/update trigger missing");
+  assert(migration.includes("before update on arbitrage.cycle_accounting"), "Linked cycle update guard missing");
+});
