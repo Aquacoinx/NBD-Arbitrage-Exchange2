@@ -28,3 +28,9 @@ export const PONS_V2_CURVE_EVENT_TOPICS = {
   BuybackLocked: "0x5feba9b0d52c92ada4b9c571c2bee52390c54f2947208ab250221e6ee32f12ff",
   Initialized: "0x908408e307fc569b417f6cbec5d5a06f44a0a505ac0479b47d421a4b2fd6a1e6",
 } as const;
+
+/** Minimal Pons V2 bonding-curve trade ABI used only for eth_call/estimateGas quotes. */
+export const PONS_V2_CURVE_TRADE_ABI = [
+  "function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns (uint256 tokensOut)",
+  "function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns (uint256 quoteOut)",
+] as const;
