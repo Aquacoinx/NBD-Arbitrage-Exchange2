@@ -1,5 +1,5 @@
 import { id, Interface } from "https://esm.sh/ethers@6.14.4";
-import { PONS_V2_CURVE_EVENT_ABI, PONS_V2_CURVE_EVENT_TOPICS } from "../../supabase/functions/_shared/pons-v2-curve-events.ts";
+import { PONS_V2_CURVE_EVENT_ABI, PONS_V2_CURVE_EVENT_TOPICS, PONS_V2_CURVE_TRADE_ABI } from "../../supabase/functions/_shared/pons-v2-curve-events.ts";
 
 Deno.test("Pons V2 CurveBuy and CurveSell event signatures match documented topic0 values", () => {
   const buy = "CurveBuy(address,address,uint256,uint256,uint256,uint256)";
@@ -44,4 +44,12 @@ Deno.test("event-only ABI preserves CurveBuy fee and tax as raw quote-asset amou
   if (decoded.args.recipient.toLowerCase() !== recipient) throw new Error("CurveBuy recipient mismatch");
   if (decoded.args.quoteIn !== 1000000n || decoded.args.tokensOut !== 250000000000000000n) throw new Error("CurveBuy token amounts mismatch");
   if (decoded.args.fee !== 10000n || decoded.args.tax !== 300n) throw new Error("CurveBuy fee/tax fields mismatch");
+});
+
+Deno.test("Pons V2 curve buy/sell selectors match the documented trade ABI", () => {
+  const buySelector = id("buy(uint256,uint256,address)").slice(0, 10).toLowerCase();
+  const sellSelector = id("sell(uint256,uint256,address)").slice(0, 10).toLowerCase();
+  if (buySelector !== "0x59a87bc1") throw new Error("Pons V2 buy selector mismatch");
+  if (sellSelector !== "0xd04c6983") throw new Error("Pons V2 sell selector mismatch");
+  if (PONS_V2_CURVE_TRADE_ABI.length !== 2) throw new Error("Expected read-only buy/sell ABI definitions");
 });
