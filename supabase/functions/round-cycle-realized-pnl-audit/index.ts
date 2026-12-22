@@ -17,7 +17,7 @@ Deno.serve(async(req:Request)=>{
   const [trips,events,fees,reserve,funding,startup]=await Promise.all([
    rows("nbd_nbb_round_trips?select=*&order=created_at.desc&limit=500"),
    rows("nbd_nbb_round_trip_events?select=id,round_trip_id,event_type,evidence,evidence_digest,observed_at&order=observed_at.desc&limit=2000"),
-   rows("creator_fee_revenue_ledger?select=id,fee_value_usd,reserve_allocation_usd,platform_retained_usd,deposit_status,central_wallet_deposit_tx_hash,deposit_verified_at,deposit_verification_source,launchpad_source,claim_tx_hash&order=created_at.desc&limit=2000"),
+   rows("creator_fee_revenue_ledger?select=id,fee_value_usd,allocation_bps,reserve_allocation_usd,platform_retained_usd,deposit_status,central_wallet_deposit_tx_hash,deposit_verified_at,deposit_verification_source,launchpad_source,claim_tx_hash&order=created_at.desc&limit=2000"),
    rows("creator_payout_reserve_ledger?select=id,source_type,source_id,direction,amount_usd,status,description,posted_at&order=created_at.desc&limit=2000"),
    rows("central_wallet_funding_deposits?select=id,chain,token_symbol,token_amount,value_usd,deposit_status,deposit_tx_hash,verification_source,verified_at,valuation_status,valuation_verified_at,valuation_expires_at&order=created_at.desc&limit=2000"),
    rows("startup_capital_status?select=verified_sellable_wallet_usd,allocated_usd,returned_usd,outstanding_startup_capital_usd,realized_loss_usd,available_startup_capital_usd,new_startup_cycle_allowed,startup_allocation_bps,protected_wallet_bps,require_full_principal_replenishment")
@@ -52,10 +52,16 @@ Deno.serve(async(req:Request)=>{
   const reserveTotals=posted.reduce((a:any,r:any)=>{const v=num(r.amount_usd)??0;if(r.direction==="credit")a.credits_usd+=v;else if(r.direction==="debit")a.debits_usd+=v;return a;},{credits_usd:0,debits_usd:0});
   const verifiedFunding=funding.filter((d:any)=>d.deposit_status==="verified"&&!!d.deposit_tx_hash&&!!d.verified_at);
   const startupRow=Array.isArray(startup)?startup[0]??null:null;
+  const startupOutstanding=num(startupRow?.outstanding_startup_capital_usd);
+  const allocationMismatches=startupOutstanding!==null&&startupOutstanding>0?verifiedFees.filter((f:any)=>{
+   const value=num(f.fee_value_usd),reserveShare=num(f.reserve_allocation_usd),workingShare=num(f.platform_retained_usd);
+   return Number(f.allocation_bps)!==7000||value===null||reserveShare===null||workingShare===null||!close(reserveShare,value*0.7)||!close(workingShare,value*0.3);
+  }).map((f:any)=>f.id):[];
   const blockers:string[]=[];
   if(!trips.length)blockers.push("NO_NBD_NBB_TWO_CYCLE_RECORDS");
   if(audited.some((t:any)=>!t.realized_round_trip_verified))blockers.push("ONE_OR_MORE_ROUND_TRIPS_NOT_FULLY_VERIFIED");
   if(fees.some((f:any)=>f.deposit_status==="verified"&&(!f.central_wallet_deposit_tx_hash||!f.deposit_verified_at)))blockers.push("CREATOR_FEE_MARKED_VERIFIED_WITHOUT_CENTRAL_DEPOSIT_EVIDENCE");
+  if(allocationMismatches.length)blockers.push("VERIFIED_CREATOR_FEE_DEPOSITS_DO_NOT_MATCH_70_30_STARTUP_RECOVERY_WORKING_CAPITAL_SPLIT");
   return reply({
    ok:true,audit:"nbd_nbb_two_cycle_realized_pnl_and_treasury_audit",version:1,read_only:true,
    strategy:"NBD_TO_NBB_WAIT_NBB_TO_NBD",
@@ -68,6 +74,7 @@ Deno.serve(async(req:Request)=>{
     verified_deposit_value_usd:Number(feeTotals.verified_deposit_value_usd.toFixed(10)),
     startup_recovery_70_percent_allocated_usd:Number(feeTotals.startup_recovery_share_usd.toFixed(10)),
     working_capital_30_percent_allocated_usd:Number(feeTotals.working_capital_share_usd.toFixed(10)),
+    allocation_policy_validation:{startup_capital_outstanding_usd:startupOutstanding,70_30_required:startupOutstanding!==null&&startupOutstanding>0,mismatched_verified_deposit_ids:allocationMismatches},
     unverified_or_claim_only_records_excluded:fees.length-verifiedFees.length,
     verified_records:verifiedFees.map((f:any)=>({id:f.id,launchpad_source:f.launchpad_source,claim_tx_hash:f.claim_tx_hash,central_wallet_deposit_tx_hash:f.central_wallet_deposit_tx_hash,deposit_verified_at:f.deposit_verified_at,fee_value_usd:f.fee_value_usd,reserve_allocation_usd:f.reserve_allocation_usd,platform_retained_usd:f.platform_retained_usd}))
    },
