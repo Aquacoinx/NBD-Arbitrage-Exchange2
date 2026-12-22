@@ -55,19 +55,41 @@ Before any deployment, 19 of these 28 deployed functions had
 `supabase/config.toml` sets `verify_jwt=true` for all 28. This file is
 review-only and has not been applied to Supabase.
 
+## Candidate caller verification
+
+A second source scan of the candidate files confirms all 15 identified
+protected parent-to-child edges use `forwardedAdminHeaders` with the original
+user JWT. The request-chain contract test was expanded to assert the previously
+missing central-wallet and realized-P&L child edges.
+
+External child contracts were checked against live Supabase metadata:
+- `round-cycle-independent-market-reference-collector`: deployed version 14,
+  `verify_jwt=true`; preflight calls it with the service-role bearer for its
+  internal read-only collector path.
+- `pons-v3-usdg-nbb-route-quote`: deployed version 3, `verify_jwt=true`; callers
+  use the service-role bearer for read-only quote diagnostics.
+- `pons-v2-fee-verification-pipeline`: deployed version 67,
+  `verify_jwt=true`; realized-P&L audit invokes its read-only diagnostic route.
+- `nbd-independent-inventory-evaluator`: deployed version 20,
+  `verify_jwt=false`; it remains outside the 28-function admin migration scope.
+
+The service-role calls above are machine/backend calls to functions that do not
+use the shared human-admin allowlist. They are not accepted by the shared
+helper as administrator identities. The user-facing parent still verifies the
+allowlisted user JWT.
+
 ## Remaining review risks
 
-1. Confirm the call edges above against the complete candidate source and
-   add assertions for every protected child call, not only representative
-   edges.
-2. Check each function's CORS allowlist and method behavior after the JWT
-   migration.
-3. Add isolated HTTP integration tests for missing, invalid, non-allowlisted,
-   and allowlisted user JWTs, including child-to-child propagation.
-4. Test that machine-only scheduled callers remain on their separate HMAC
-   contract and cannot authenticate as either human administrator.
-5. Re-run the complete Deno type-check and contract tests to green before
-   requesting any deployment approval.
+1. Inspect SQL scheduler function bodies and any generic dispatcher for
+   indirect or dynamically constructed calls. The six cron command targets
+   themselves do not directly invoke any of the 28 functions.
+2. Dynamic URLs and external callers (including Vercel-side callers) are not
+   proven absent by literal source scans.
+3. Per-function HTTP/CORS and side-effect integration tests remain outstanding.
+4. Live Supabase Auth verification for both allowlisted users and a denied user
+   remains outstanding; the current tests use injected/mock verifiers.
+5. Re-run the complete Deno type-check and contract suite after the latest
+   identifier fixes before requesting any deployment approval.
 
 No Supabase function, secret, gateway setting, database record, or trading
 control was changed during this audit.
