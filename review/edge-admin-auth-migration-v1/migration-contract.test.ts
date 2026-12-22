@@ -72,3 +72,11 @@ Deno.test("shared helper does not identify administrators using service-role cre
   assert(!helper.includes("SUPABASE_SERVICE_ROLE_KEY"), "service-role key must not be used to authenticate human administrators");
   assert(!helper.includes("NBD_ADMIN_PASSWORD"), "legacy password fallback must not exist");
 });
+
+Deno.test("all 28 protected admin functions require platform JWT verification", () => {
+  const config = Deno.readTextFileSync(new URL("../../supabase/config.toml", import.meta.url));
+  for (const slug of FUNCTIONS) {
+    const section = config.split(`[functions.${slug}]`)[1]?.split("\n\n")[0] ?? "";
+    assert(section.includes("verify_jwt = true"), `${slug}: gateway JWT verification is not enabled in candidate config`);
+  }
+});
