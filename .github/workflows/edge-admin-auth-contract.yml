@@ -58,7 +58,7 @@ jobs:
           deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/migration-contract.test.ts
       - name: Run authorization and migration contract tests
         run: |
-          deno test --node-modules-dir=auto --no-lock --allow-net=esm.sh --allow-env=PREBUILDS_ONLY --allow-read=supabase/functions,supabase/config.toml,review/route-comparison-return-profit-v1/migrations review/edge-admin-auth-migration-v1/pons-curve-events.test.ts review/edge-admin-auth-migration-v1/pons-machine-auth.test.ts review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
+          deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions,supabase/config.toml,review/route-comparison-return-profit-v1/migrations review/edge-admin-auth-migration-v1/pons-curve-events.test.ts review/edge-admin-auth-migration-v1/pons-machine-auth.test.ts review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
       - name: Probe live Supabase Auth getUser rejection path
         env:
           SUPABASE_URL: https://crcjqloicrucpygrzszb.supabase.co
