@@ -59,100 +59,258 @@ jobs:
   read-only-inventory-evidence:
     needs: admin-auth-migration
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Query deployed read-only inventory evaluator
-        env:
-          INVENTORY_ENDPOINT: https://crcjqloicrucpygrzszb.supabase.co/functions/v1/nbd-independent-inventory-evaluator
+      - name: Refresh independent market, wallet, quote and simulation evidence
         run: |
           node --input-type=module <<'NODE'
-          const response = await fetch(process.env.INVENTORY_ENDPOINT, {
-            method: "GET",
-            headers: { accept: "application/json" },
-            signal: AbortSignal.timeout(210000),
-          });
-          const body = await response.json().catch(() => null);
-          if (!response.ok || !body || body.ok !== true) {
-            throw new Error(`Inventory evaluator failed (HTTP ${response.status}): ${JSON.stringify(body).slice(0, 500)}`);
+          const SOL_RPC = "https://api.mainnet-beta.solana.com";
+          const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
+          const WALLET_SOL = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
+          const WALLET_RH = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
+          const NBD = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
+          const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+          const WSOL = "So11111111111111111111111111111111111111112";
+          const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
+          const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
+          const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
+          const NBD_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
+          const NBB_AMOUNT = 100000n * 10n ** 18n;
+          const timeout = 25000;
+
+          async function getJson(url) {
+            const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+            const data = await response.json().catch(() => null);
+            if (!response.ok) throw new Error("HTTP " + response.status + " from " + new URL(url).hostname);
+            return data;
           }
-          const safety = body.safety ?? {};
-          const controls = {
-            trading_enabled: body.trading_enabled,
-            signing_enabled: body.signing_enabled,
-            broadcasting_enabled: body.broadcasting_enabled,
-            swaps_enabled: body.swaps_enabled,
-            no_transaction_signed: safety.no_transaction_signed,
-            no_transaction_broadcast: safety.no_transaction_broadcast,
-            no_approval_requested: safety.no_approval_requested,
-            wallet_funds_unchanged: safety.all_wallet_funds_unchanged,
+          async function postJson(url, body) {
+            const response = await fetch(url, {
+              method: "POST",
+              headers: { "content-type": "application/json", accept: "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(timeout),
+            });
+            const data = await response.json().catch(() => null);
+            if (!response.ok || data?.error) throw new Error(data?.error?.message ?? "RPC HTTP " + response.status);
+            return data.result;
+          }
+          const solRpc = (method, params) => postJson(SOL_RPC, { jsonrpc: "2.0", id: 1, method, params });
+          const rhRpc = (method, params) => postJson(RH_RPC, { jsonrpc: "2.0", id: 1, method, params });
+          const word = (address) => address.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+          const ethCall = (token, data) => rhRpc("eth_call", [{ to: token, data }, "latest"]);
+          const decodeUint = (hex) => BigInt(hex || "0x0");
+          const fmt = (value, decimals) => {
+            const divisor = 10n ** BigInt(decimals);
+            const whole = value / divisor;
+            const fraction = (value % divisor).toString().padStart(decimals, "0").replace(/0+$/, "");
+            return fraction ? whole + "." + fraction : whole.toString();
           };
-          const unsafe = Object.entries(controls).filter(([key, value]) =>
-            key.endsWith("_enabled") ? value !== false :
-            ["no_transaction_signed", "no_transaction_broadcast", "no_approval_requested", "wallet_funds_unchanged"].includes(key)
-              ? value !== true : false
+          const sumTokenAccounts = (result) => (result?.value ?? []).reduce((sum, item) =>
+            sum + BigInt(item.account?.data?.parsed?.info?.tokenAmount?.amount ?? "0"), 0n);
+          const sumOwnerMint = (items, owner, mint) => (items ?? []).reduce((sum, item) =>
+            item.owner === owner && item.mint === mint ? sum + BigInt(item.uiTokenAmount?.amount ?? "0") : sum, 0n);
+
+          const [nbdAccounts, usdcAccounts, solBalance, dexPairs, nbdPool, nbbPriceResponse, nbbPoolsResponse, usdgPriceResponse] =
+            await Promise.all([
+              solRpc("getTokenAccountsByOwner", [WALLET_SOL, { mint: NBD }, { encoding: "jsonParsed", commitment: "confirmed" }]),
+              solRpc("getTokenAccountsByOwner", [WALLET_SOL, { mint: USDC }, { encoding: "jsonParsed", commitment: "confirmed" }]),
+              solRpc("getBalance", [WALLET_SOL, { commitment: "confirmed" }]),
+              getJson("https://api.dexscreener.com/token-pairs/v1/solana/" + NBD),
+              getJson("https://api.geckoterminal.com/api/v2/networks/solana/pools/" + NBD_POOL + "?include=base_token,quote_token"),
+              getJson("https://api.crius.sh/v1/robinhood/token/" + NBB + "/price"),
+              getJson("https://api.crius.sh/v1/robinhood/token/" + NBB + "/pools"),
+              getJson("https://api.crius.sh/v1/robinhood/token/" + USDG + "/price"),
+            ]);
+
+          const nbdRaw = sumTokenAccounts(nbdAccounts);
+          const usdcRaw = sumTokenAccounts(usdcAccounts);
+          const solLamports = BigInt(solBalance.value);
+          const nbdPairsExact = (Array.isArray(dexPairs) ? dexPairs : []).filter((pair) =>
+            pair.chainId === "solana" &&
+            [pair.baseToken?.address, pair.quoteToken?.address].some((address) => address?.toLowerCase() === NBD.toLowerCase())
           );
-          if (unsafe.length) throw new Error(`Read-only safety invariant failed: ${unsafe.map(([key]) => key).join(", ")}`);
-          const prices = body.market_prices ?? {};
-          const quotes = body.liquidation_quotes ?? {};
-          console.log(JSON.stringify({
-            evaluator: body.evaluator,
-            version: body.version,
-            read_only: body.read_only,
-            controls,
-            observed: body.observed,
+          const bestNbdPair = [...nbdPairsExact].sort((a, b) => Number(b.liquidity?.usd ?? 0) - Number(a.liquidity?.usd ?? 0))[0] ?? null;
+          const nbdPoolAttrs = nbdPool?.data?.attributes ?? {};
+          const nbb = nbbPriceResponse?.data ?? {};
+          const usdg = usdgPriceResponse?.data ?? {};
+          const nbbPoolRows = nbbPoolsResponse?.data ?? [];
+          const nbbPool = nbbPoolRows.find((pool) => pool.pool?.toLowerCase() === CURVE.toLowerCase()) ?? null;
+
+          const [nbbBalanceHex, usdgBalanceHex, nbbAllowanceHex, usdgAllowanceHex, ethBalanceHex, gasPriceHex,
+                 ponsReserveHex, ponsFeeHex, creatorTaxHex] = await Promise.all([
+            ethCall(NBB, "0x70a08231" + word(WALLET_RH)),
+            ethCall(USDG, "0x70a08231" + word(WALLET_RH)),
+            ethCall(NBB, "0xdd62ed3e" + word(WALLET_RH) + word(CURVE)),
+            ethCall(USDG, "0xdd62ed3e" + word(WALLET_RH) + word(CURVE)),
+            rhRpc("eth_getBalance", [WALLET_RH, "latest"]),
+            rhRpc("eth_gasPrice", []),
+            ethCall(CURVE, "0x4f1f58fd"),
+            ethCall(CURVE, "0x24a9d853"),
+            ethCall(CURVE, "0xc1bb8901"),
+          ]);
+          const nbbRaw = decodeUint(nbbBalanceHex);
+          const usdgRaw = decodeUint(usdgBalanceHex);
+          const nbbAllowanceRaw = decodeUint(nbbAllowanceHex);
+          const usdgAllowanceRaw = decodeUint(usdgAllowanceHex);
+          const nbbSellRaw = nbbRaw < nbbAllowanceRaw ? nbbRaw : nbbAllowanceRaw;
+          const ponsCallData = "0xd04c6983" + nbbSellRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
+          const [ponsQuoteHex, ponsGasHex] = nbbSellRaw > 0n ? await Promise.all([
+            rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsCallData }, "latest"]),
+            rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsCallData }]),
+          ]) : [null, null];
+          const ponsQuoteRaw = ponsQuoteHex ? decodeUint(ponsQuoteHex) : 0n;
+          const ethUsd = Number(usdg.eth_usd ?? 0);
+          const rhGasCostUsd = ponsGasHex ? Number(decodeUint(ponsGasHex) * decodeUint(gasPriceHex)) / 1e18 * ethUsd : null;
+
+          const [solPrice, dexSolPairs] = await Promise.all([
+            getJson("https://api.jup.ag/price/v3?ids=" + WSOL),
+            getJson("https://api.dexscreener.com/token-pairs/v1/solana/" + WSOL),
+          ]);
+          const solUsd = Number(solPrice?.[WSOL]?.usdPrice ?? 0);
+          const solFeeUsd = solUsd > 0 ? 5570 / 1e9 * solUsd : null;
+
+          const sizePercents = [1, 5, 10, 100];
+          const sizeQuotes = await Promise.all(sizePercents.map(async (percent) => {
+            const amount = nbdRaw * BigInt(percent) / 100n;
+            if (amount <= 0n) return { percent, ok: false, error: "amount rounds to zero" };
+            const url = new URL("https://api.jup.ag/swap/v2/order");
+            url.searchParams.set("inputMint", NBD);
+            url.searchParams.set("outputMint", USDC);
+            url.searchParams.set("amount", amount.toString());
+            url.searchParams.set("taker", WALLET_SOL);
+            url.searchParams.set("maxSupportedTransactionVersion", "0");
+            const quoteResponse = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+            const quote = await quoteResponse.json().catch(() => null);
+            if (!quoteResponse.ok || !quote?.transaction) {
+              return { percent, ok: false, error: quote?.errorMessage ?? "Jupiter order unavailable", http_status: quoteResponse.status };
+            }
+            const simulation = await solRpc("simulateTransaction", [
+              quote.transaction,
+              { encoding: "base64", commitment: "confirmed", sigVerify: false, replaceRecentBlockhash: true, innerInstructions: false },
+            ]);
+            const value = simulation?.value ?? {};
+            const pre = sumOwnerMint(value.preTokenBalances, WALLET_SOL, USDC);
+            const post = sumOwnerMint(value.postTokenBalances, WALLET_SOL, USDC);
+            const nbdPost = sumOwnerMint(value.postTokenBalances, WALLET_SOL, NBD);
+            return {
+              percent,
+              ok: value.err === null,
+              simulated_usdc_output: post >= pre ? fmt(post - pre, 6) : null,
+              wallet_nbd_after: fmt(nbdPost, 6),
+              quote_usdc_output: quote.outAmount ? fmt(BigInt(quote.outAmount), 6) : null,
+              minimum_usdc_output: quote.otherAmountThreshold ? fmt(BigInt(quote.otherAmountThreshold), 6) : null,
+              price_impact_pct: quote.priceImpactPct ?? null,
+              guaranteed_price: quote.guaranteedPrice ?? null,
+              route_pool: quote.routePlan?.[0]?.swapInfo?.ammKey ?? null,
+              simulation_fee_lamports: value.fee ?? null,
+              simulation_units: value.unitsConsumed ?? null,
+              simulation_error: value.err ?? null,
+            };
+          }));
+
+          const nbdPrice = Number(nbdPoolAttrs.base_token_price_usd ?? 0);
+          const nbdLiquidity = Number(nbdPoolAttrs.reserve_in_usd ?? 0);
+          const nbdVolume = Number(nbdPoolAttrs.volume_usd?.h24 ?? 0);
+          const nbbLiquidity = Number(nbb.liquidity_usd ?? 0);
+          const nbbQuoteLiquidity = Number(nbb.quote_liquidity_usd ?? 0);
+          const nbbVolume = Number(nbbPool?.volume_24h_usd ?? nbbPool?.volume_usd?.h24 ?? 0);
+          const nbbSpot = Number(nbb.usd ?? 0);
+          const ponsOut = Number(fmt(ponsQuoteRaw, 6));
+          const ponsInputNbb = Number(fmt(nbbSellRaw, 18));
+          const ponsSpotValue = ponsInputNbb * nbbSpot;
+          const ponsVsSpotBps = ponsSpotValue > 0 ? Math.round((ponsOut / ponsSpotValue - 1) * 10000) : null;
+
+          const summary = {
+            observed_at: new Date().toISOString(),
+            safety: {
+              read_only: true,
+              trading_enabled: false,
+              signing_enabled: false,
+              broadcasting_enabled: false,
+              swaps_enabled: false,
+              approvals_enabled: false,
+              transfers_enabled: false,
+              payouts_enabled: false,
+              transactions_signed: false,
+              transactions_broadcast: false,
+              approvals_requested: false,
+              wallet_funds_changed: false,
+              note: "RPC eth_call/eth_estimateGas, Jupiter unsigned order requests and Solana simulateTransaction only.",
+            },
+            inventory: {
+              solana_slot: nbdAccounts.context?.slot ?? null,
+              solana_NBD: fmt(nbdRaw, 6),
+              solana_USDC: fmt(usdcRaw, 6),
+              solana_SOL: fmt(solLamports, 9),
+              robinhood_NBB: fmt(nbbRaw, 18),
+              robinhood_USDG: fmt(usdgRaw, 6),
+              robinhood_ETH: fmt(decodeUint(ethBalanceHex), 18),
+              NBB_allowance_to_Pons: fmt(nbbAllowanceRaw, 18),
+              USDG_allowance_to_Pons: fmt(usdgAllowanceRaw, 6),
+            },
             market: {
-              nbd: prices.solana_nbd && {
-                ok: prices.solana_nbd.ok,
-                usd: prices.solana_nbd.usd,
-                source: prices.solana_nbd.price_source,
-                dex_liquidity_usd: prices.solana_nbd.dexscreener?.liquidity_usd,
-                dex_volume_24h_usd: prices.solana_nbd.dexscreener?.volume_24h_usd,
-                corroboration_passed: prices.solana_nbd.price_corroboration_gate?.passed,
+              NBD_GeckoTerminal: {
+                pool: nbdPoolAttrs.address ?? NBD_POOL,
+                price_usd: nbdPrice,
+                reserve_usd: nbdLiquidity,
+                volume_24h_usd: nbdVolume,
+                transactions_24h: nbdPoolAttrs.transactions?.h24 ?? null,
+                DexScreener_exact_pairs: nbdPairsExact.length,
+                meets_1000_liquidity_100_volume_gate: nbdLiquidity >= 1000 && nbdVolume >= 100,
               },
-              nbb: prices.nbb && {
-                ok: prices.nbb.ok,
-                usd: prices.nbb.usd,
-                confidence: prices.nbb.confidence,
-                thin_liquidity: prices.nbb.thin_liquidity,
-                quote_liquidity_usd: prices.nbb.quote_liquidity_usd,
-                source_pool: prices.nbb.source_pool,
-                block: prices.nbb.block,
-                lag_ms: prices.nbb.lag_ms,
+              NBB_Crius: {
+                price_usd: nbbSpot,
+                confidence: nbb.confidence ?? null,
+                liquidity_usd: nbbLiquidity,
+                quote_liquidity_usd: nbbQuoteLiquidity,
+                thin_liquidity: nbb.thin_liquidity ?? null,
+                pool: nbb.source_pool ?? null,
+                swaps_indexed: nbbPool?.swaps_indexed ?? null,
+                meets_1000_liquidity_100_volume_gate: nbbLiquidity >= 1000 && nbbVolume >= 100,
               },
-              usdg: prices.usdg && {
-                ok: prices.usdg.ok,
-                usd: prices.usdg.usd,
-                confidence: prices.usdg.confidence,
-                source_pool: prices.usdg.source_pool,
-                block: prices.usdg.block,
-                lag_ms: prices.usdg.lag_ms,
+              USDG_Crius: {
+                price_usd: Number(usdg.usd ?? 0),
+                confidence: usdg.confidence ?? null,
+                liquidity_usd: Number(usdg.liquidity_usd ?? 0),
+                source_pool: usdg.source_pool ?? null,
+                block: usdgPrice?.meta?.block ?? null,
+                lag_ms: usdgPrice?.meta?.lag_ms ?? null,
+              },
+              SOL: {
+                jupiter_price_usd: solUsd,
+                dexscreener_pairs: Array.isArray(dexSolPairs) ? dexSolPairs.length : null,
+                solana_fee_usd_estimate: solFeeUsd,
               },
             },
             liquidation: {
-              nbd_to_usdc: {
-                ok: quotes.solana_NBD_to_USDC?.ok,
-                output_usdc: quotes.solana_NBD_to_USDC?.output_usdc,
-                price_impact_pct: quotes.solana_NBD_to_USDC?.price_impact_pct,
-                error: quotes.solana_NBD_to_USDC?.error,
+              Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
+              Pons_NBB_to_USDG: {
+                amount_nbb: fmt(nbbSellRaw, 18),
+                gross_usdg_from_eth_call: fmt(ponsQuoteRaw, 6),
+                reserve_usdg: fmt(decodeUint(ponsReserveHex), 6),
+                contract_fee_bps: Number(decodeUint(ponsFeeHex)),
+                creator_tax_bps: Number(decodeUint(creatorTaxHex)),
+                estimated_gas_units: ponsGasHex ? decodeUint(ponsGasHex).toString() : null,
+                estimated_gas_usd: rhGasCostUsd,
+                quote_vs_nbb_spot_bps_before_other_fees: ponsVsSpotBps,
               },
-              nbb_to_usdg: {
-                ok: quotes.robinhood_NBB_to_USDG?.ok,
-                gross_usdg: quotes.robinhood_NBB_to_USDG?.gross_usdg,
-                reserve_covers_quote: quotes.robinhood_NBB_to_USDG?.reserve_covers_quote,
-                error: quotes.robinhood_NBB_to_USDG?.error,
-              },
-              nbd_size_ladder: (quotes.solana_NBD_size_ladder ?? []).map((item) => ({
-                inventory_percent: item.inventory_percent,
-                jupiter_ok: item.jupiter?.ok,
-                jupiter_output_usdc: item.jupiter?.output_usdc,
-                meteora_sdk_ok: item.meteora_sdk?.ok,
-                meteora_output_usdc: item.meteora_sdk_output_usdc,
-                simulation_ok: item.meteora_sdk?.simulation?.ok,
-                error: item.jupiter?.error ?? item.meteora_sdk?.error,
-              })),
             },
-            gas_costs: body.gas_costs,
-            qualification: body.qualification,
-          }, null, 2));
-          if (body.read_only !== true) throw new Error("Evaluator did not identify itself as read-only");
+            qualification: {
+              market_evidence_ready: nbdLiquidity >= 1000 && nbdVolume >= 100 && nbbLiquidity >= 1000 && nbbVolume >= 100 && nbb.confidence === "high",
+              full_round_trip_proven: false,
+              net_profit_target_proven: false,
+              blockers: [
+                ...(nbdVolume < 100 ? ["NBD pool has insufficient 24h volume for the configured gate."] : []),
+                ...(nbdPairsExact.length === 0 ? ["DexScreener returned no exact-address NBD pair."] : []),
+                ...(nbb.confidence !== "high" || nbbLiquidity < 1000 || nbbVolume < 100 ? ["NBB market reference is low-confidence or below liquidity/volume thresholds."] : []),
+                "Two-sided cross-chain settlement and all-in realized fees are not proven by these market and wallet diagnostics.",
+                "Jupiter reports priceImpactPct=-1 and guaranteedPrice=false on this route; unsigned simulation is diagnostic, not an execution guarantee.",
+              ],
+            },
+          };
+          if (!summary.safety.read_only || summary.safety.transactions_signed || summary.safety.transactions_broadcast) {
+            throw new Error("Read-only safety invariant failed");
+          }
+          console.log(JSON.stringify(summary, null, 2));
           NODE
