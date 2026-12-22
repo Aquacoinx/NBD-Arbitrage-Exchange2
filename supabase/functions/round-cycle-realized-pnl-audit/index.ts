@@ -196,7 +196,14 @@ Deno.serve(async(req:Request)=>{
   const unverifiedFeeReserveCredits=posted.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&!allocatedFeeIds.has(String(x.source_id)));
   const payoutDebits=posted.filter((x:any)=>x.source_type==="payout"&&x.direction==="debit");
   const sumAmount=(xs:any[])=>xs.reduce((n:number,x:any)=>n+(num(x.amount_usd)??0),0);
-  const verifiedCreatorFeeReserveAvailable=Math.max(0,sumAmount(feeReserveCredits)-sumAmount(payoutDebits));
+  const reserveMismatches=allocatedFees.filter((f:any)=>{
+   const actual=sumAmount(feeReserveCredits.filter((x:any)=>String(x.source_id)===String(f.id)));
+   const expected=num(f.treasury_allocation_snapshot?.working_capital_posted_usd);
+   return expected===null||!close(actual,expected);
+  }).map((f:any)=>f.id);
+  const validReserveFeeIds=new Set(allocatedFees.filter((f:any)=>!reserveMismatches.includes(f.id)).map((f:any)=>String(f.id)));
+  const validFeeReserveCredits=feeReserveCredits.filter((x:any)=>validReserveFeeIds.has(String(x.source_id)));
+  const verifiedCreatorFeeReserveAvailable=Math.max(0,sumAmount(validFeeReserveCredits)-sumAmount(payoutDebits));
   const pendingPayoutRequirement=audited.filter((t:any)=>["eligible_pending_wallet_check","wallet_funds_verified"].includes(t.payout_status)).reduce((n:number,t:any)=>n+(num(t.participant_payout_usdc)??0),0);
   const startupRow=Array.isArray(startup)?startup[0]??null:null;
   const startupOutstanding=num(startupRow?.outstanding_startup_capital_usd);
@@ -210,6 +217,7 @@ Deno.serve(async(req:Request)=>{
   if(fees.some((f:any)=>f.deposit_status==="verified"&&(!f.central_wallet_deposit_tx_hash||!f.deposit_verified_at)))blockers.push("CREATOR_FEE_MARKED_VERIFIED_WITHOUT_CENTRAL_DEPOSIT_EVIDENCE");
   if(allocationMismatches.length)blockers.push("VERIFIED_CREATOR_FEE_DEPOSITS_DO_NOT_MATCH_70_30_STARTUP_RECOVERY_WORKING_CAPITAL_SPLIT");
   if(unallocatedVerifiedFees.length)blockers.push("VERIFIED_CREATOR_FEE_DEPOSITS_NOT_ALLOCATED_TO_70_30_TREASURY");
+  if(reserveMismatches.length)blockers.push("CREATOR_FEE_WORKING_CAPITAL_LEDGER_CREDIT_DOES_NOT_MATCH_VERIFIED_TREASURY_ALLOCATION");
   if(unverifiedFeeReserveCredits.length)blockers.push("PAYOUT_RESERVE_CREDIT_NOT_BACKED_BY_FULLY_VERIFIED_AND_ALLOCATED_CREATOR_FEE_DEPOSIT");
   if(verifiedCreatorFeeReserveAvailable+0.00000001<pendingPayoutRequirement)blockers.push("VERIFIED_CREATOR_FEE_WORKING_CAPITAL_RESERVE_INSUFFICIENT_FOR_PENDING_PARTICIPANT_PAYOUTS");
   return reply({
@@ -230,7 +238,7 @@ Deno.serve(async(req:Request)=>{
     treasury_allocation_pending:unallocatedVerifiedFees.length,
     verified_records:verifiedFees.map((f:any)=>({id:f.id,launchpad_source:f.launchpad_source,claim_tx_hash:f.claim_tx_hash,central_wallet_deposit_tx_hash:f.central_wallet_deposit_tx_hash,deposit_verified_at:f.deposit_verified_at,deposit_amount_verified_raw:f.deposit_amount_verified_raw,deposit_value_verified_at:f.deposit_value_verified_at,fee_value_usd:f.fee_value_usd,reserve_allocation_usd:f.reserve_allocation_usd,platform_retained_usd:f.platform_retained_usd,treasury_allocation_status:f.treasury_allocation_status,treasury_allocation_snapshot:f.treasury_allocation_snapshot}))
    },
-   payout_reserve_ledger:{posted_credits_usd:Number(reserveTotals.credits_usd.toFixed(10)),posted_debits_usd:Number(reserveTotals.debits_usd.toFixed(10)),net_posted_reserve_usd:Number((reserveTotals.credits_usd-reserveTotals.debits_usd).toFixed(10)),verified_creator_fee_working_capital_available_usd:Number(verifiedCreatorFeeReserveAvailable.toFixed(10)),pending_participant_payout_requirement_usd:Number(pendingPayoutRequirement.toFixed(10)),unverified_creator_fee_credit_count:unverifiedFeeReserveCredits.length,entries:posted},
+   payout_reserve_ledger:{posted_credits_usd:Number(reserveTotals.credits_usd.toFixed(10)),posted_debits_usd:Number(reserveTotals.debits_usd.toFixed(10)),net_posted_reserve_usd:Number((reserveTotals.credits_usd-reserveTotals.debits_usd).toFixed(10)),verified_creator_fee_working_capital_available_usd:Number(verifiedCreatorFeeReserveAvailable.toFixed(10)),pending_participant_payout_requirement_usd:Number(pendingPayoutRequirement.toFixed(10)),unverified_creator_fee_credit_count:unverifiedFeeReserveCredits.length,reserve_allocation_mismatch_fee_ids:reserveMismatches,entries:posted},
    other_verified_central_wallet_funding:verifiedFunding.map((d:any)=>({id:d.id,chain:d.chain,token_symbol:d.token_symbol,token_amount:d.token_amount,value_usd:d.value_usd,deposit_tx_hash:d.deposit_tx_hash,verified_at:d.verified_at})),
    startup_capital:startupRow,
    blockers,
