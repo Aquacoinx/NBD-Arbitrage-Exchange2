@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
-          const base = process.env.SUPABASE_URL.replace(/\\/$/, "");
+          const base = process.env.SUPABASE_URL.replace(/\/+$/, "");
           const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
           if (!key) throw new Error("SERVICE_ROLE_SECRET_MISSING");
           const headers = {
