@@ -76,47 +76,6 @@ export function assessInternal(q: InternalQuote): RouteAssessment {
   };
 }
 
-export interface ReturnReward {
-  principalNbd: number;
-  targetBps: number;
-  rewardNbd: number;
-  participantReturnNbd: number;
-  rewardValueUsd: number | null;
-  funded: boolean;
-  systemNetAfterRewardUsd: number | null;
-  blockers: string[];
-}
-
-export function calculateReturnReward(input: {
-  principalNbd: number;
-  targetBps: number;
-  nbdPriceUsd: number;
-  nbdPriceFreshAndIndependent: boolean;
-  verifiedRealizedNetProfitUsd: number | null;
-  realizedProfitIndependentlyVerified: boolean;
-}): ReturnReward {
-  const blockers: string[] = [];
-  if (!finitePositive(input.principalNbd)) blockers.push("return_principal_unverified");
-  if (!Number.isInteger(input.targetBps) || input.targetBps < 200 || input.targetBps > 500) blockers.push("target_must_be_between_200_and_500_bps");
-  if (!finitePositive(input.nbdPriceUsd) || !input.nbdPriceFreshAndIndependent) blockers.push("fresh_independent_nbd_usd_price_missing");
-  if (!input.realizedProfitIndependentlyVerified || input.verifiedRealizedNetProfitUsd == null || !Number.isFinite(input.verifiedRealizedNetProfitUsd)) blockers.push("verified_realized_profit_missing");
-  const rewardNbd = input.principalNbd * input.targetBps / 10_000;
-  const rewardValueUsd = finitePositive(input.nbdPriceUsd) ? rewardNbd * input.nbdPriceUsd : null;
-  const netAfter = input.verifiedRealizedNetProfitUsd != null && rewardValueUsd != null
-    ? input.verifiedRealizedNetProfitUsd - rewardValueUsd : null;
-  if (netAfter == null || netAfter <= 0) blockers.push("system_net_not_positive_after_participant_reward");
-  return {
-    principalNbd: input.principalNbd,
-    targetBps: input.targetBps,
-    rewardNbd,
-    participantReturnNbd: input.principalNbd + rewardNbd,
-    rewardValueUsd,
-    funded: blockers.length === 0,
-    systemNetAfterRewardUsd: netAfter,
-    blockers,
-  };
-}
-
 export function compareRoutes(relay: RouteAssessment, internal: RouteAssessment) {
   const relayNetUsd = relay.eligible && relay.outputValueUsd != null && relay.separatelyPayableCostsUsd != null
     ? relay.outputValueUsd - relay.separatelyPayableCostsUsd : null;
