@@ -28,7 +28,7 @@ jobs:
           deno-version: v2.x
       - name: Type-check shared authorization helper and tests
         run: |
-          deno check --no-lock review/edge-admin-auth-migration-v1/admin-auth.ts
-          deno check --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
+          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/admin-auth.ts
+          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
       - name: Run administrator authorization contract tests
-        run: deno test --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
+        run: deno test --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
