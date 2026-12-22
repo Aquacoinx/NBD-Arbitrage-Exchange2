@@ -202,3 +202,12 @@ Deno.test("internal NBD/NBB reference conversion checks both inventories and ref
   assert(quote.includes("quote_available:false"), "unverified internal conversion must never be marked executable");
   assert(quote.includes("ledger_write:false") && quote.includes("inventory_reservation_created:false"), "reference conversion must remain read-only");
 });
+
+Deno.test("market reference collector authorizes admins before external requests and valuation writes", () => {
+  const collector = source("round-cycle-independent-market-reference-collector");
+  const handler = collector.slice(collector.indexOf("Deno.serve"));
+  const auth = handler.indexOf("adminAuthFailure(req)");
+  const fetch = handler.indexOf("inspectDex(");
+  assert(auth >= 0 && fetch >= 0 && auth < fetch, "market fetch must not start before verified-admin authorization");
+  assert(handler.includes("record_route_token_usd_valuation"), "valuation persistence RPC must remain explicit");
+});
