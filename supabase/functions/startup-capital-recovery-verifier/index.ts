@@ -1,13 +1,14 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
 import { encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
-const URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD"), JUP=Deno.env.get("JUPITER_API_KEY")??"";
+const URL=Deno.env.get("SUPABASE_URL")!, KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const RH="https://rpc.mainnet.chain.robinhood.com", SOL="https://api.mainnet-beta.solana.com";
 const RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa", SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx", USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v", WSOL="So11111111111111111111111111111111111111112";
 const NBB="0xfc786a3d29753aea901020c628e57354a1361690", USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168", CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
 const TOPIC="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const abi=parseAbi(["function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function realQuoteReserve() view returns(uint256)"]);
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"GET,POST,OPTIONS"};
 async function rpc(url:string,method:string,params:unknown[]){const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(20000)});const j:any=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message??method+" failed");return j.result;}
 async function db(path:string,method="GET",body?:unknown){const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};if(body!==undefined){h["content-type"]="application/json";h["content-profile"]="arbitrage";h.prefer="return=representation";}const r=await fetch(new URL("/rest/v1/"+path,URL),{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});const t=await r.text();if(!r.ok)throw new Error("Database error: "+t.slice(0,300));return t?JSON.parse(t):null;}
 function raw(s:string,d:number){if(!/^\d+(\.\d+)?$/.test(s))throw new Error("Invalid token amount");const [w,f=""]=s.split(".");if(f.length>d)throw new Error("Too many token decimals");return BigInt(w)*10n**BigInt(d)+BigInt((f+"0".repeat(d)).slice(0,d)||"0");}
@@ -53,7 +54,7 @@ async function nbbVal(amount:bigint){
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="GET"&&req.method!=="POST")return new Response(JSON.stringify({ok:false,error:"GET or POST required"}),{status:405,headers:H});
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return new Response(JSON.stringify({ok:false,error:"Admin authentication failed or NBD_ADMIN_PASSWORD is not configured"}),{status:401,headers:H});
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  try{
   if(req.method==="GET"){const rows=await db("startup_capital_recovery_proofs?select=id,cycle_key,chain,token_symbol,token_address,token_amount,tx_hash,verification_status,created_at&order=created_at.desc&limit=100");return new Response(JSON.stringify({ok:true,pending_and_recent_proofs:rows,trading_enabled:false,transfers_enabled:false}),{headers:H});}
   const b=await req.json();
