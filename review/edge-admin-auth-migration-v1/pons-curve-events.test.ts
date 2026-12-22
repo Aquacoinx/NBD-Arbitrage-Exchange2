@@ -31,7 +31,7 @@ Deno.test("documented curve event fallback remains event-only and explicitly non
   if (!PONS_V2_CURVE_EVENT_ABI.some((item) => item.startsWith("event CurveSell("))) throw new Error("CurveSell ABI missing");
 });
 
-Deno.test("event-only ABI decodes a CurveBuy receipt log without guessing fee units", () => {
+Deno.test("event-only ABI preserves CurveBuy fee and tax as raw quote-asset amounts", () => {
   const iface = new Interface(PONS_V2_CURVE_EVENT_ABI);
   const fragment = iface.getEvent("CurveBuy");
   if (!fragment) throw new Error("CurveBuy event fragment missing");
