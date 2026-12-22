@@ -190,3 +190,9 @@ The latest read-only quote uses 100,000 NBB because the current Pons allowance i
 ## Administrator activation gate
 
 The two recovery-admin registry rows match the two shared JWT allowlist identities, but neither is active: 0/2 confirmations and 0/2 active admins. The database function requires both registered administrators to confirm from separate authenticated sessions. This cannot be completed with a service-role token or by the assistant; no activation or confirmation writes were made.
+
+## Jupiter Cycle 1 entry quote — read-only
+
+CI run 51007537315 added an unsigned Jupiter USDC→NBD order and `simulateTransaction` for the historical 0.30 USDC test size. The quote returned 28,007.672 NBD (minimum threshold 27,727.59 NBD); simulation succeeded, with a 5,112-lamport simulated network fee and 41,828 compute units. The route used the configured NBD pool, but Jupiter returned `priceImpactPct=-1` and `guaranteedPrice=false`, so this is not an independently guaranteed executable price.
+
+The corresponding Relay smoke test remains fixed at 5,200 NBD and returned no route. The exact 28,007.672-NBD Jupiter output has not been tested against Relay because the deployed smoke endpoint does not accept a dynamic amount and the Relay API credential is not available through the read-only workflow. Therefore Cycle 1 leg 2 is still unproven; no amount continuity or profit estimate is asserted.
