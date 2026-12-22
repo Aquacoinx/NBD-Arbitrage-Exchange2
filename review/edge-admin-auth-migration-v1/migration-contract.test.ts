@@ -118,7 +118,7 @@ Deno.test("rollback rehearsal verifies all 28 pristine originals against the dep
     assertEquals(actualHash, entry.sha256, `${entry.slug}: preserved original differs from deployed manifest`);
     assert(original.length > 0, `${entry.slug}: rollback source is empty`);
     assert(candidate.length > 0, `${entry.slug}: candidate restore destination is missing`);
-    // Dry run only: the verified original is mapped to its candidate destination.
+    // Dry-run rollback rehearsal only: verified original mapped to candidate destination.
     // No file is overwritten and no production deployment is performed.
   }
 });
