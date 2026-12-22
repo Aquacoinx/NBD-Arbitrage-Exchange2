@@ -443,7 +443,7 @@ async function historicalTransactionReplayV48(credits:any[]) {
 }
 
 async function historicalPonsSettlementTrace(args:any) {
-  const {curve,tradeBlock,latestBlock,quoteAsset,tokenAddress,semanticEvidence,blockscoutBase,blockscoutHeaders,tradeTxHash}=args;
+  const {curve,tradeBlock,latestBlock,quoteAsset,tokenAddress,semanticEvidence,blockscoutBase,blockscoutHeaders,tradeTxHash,scanOnly=false}=args;
   const scanWindowSize=1000n;
   const scanWindowStart:bigint|null=null;
   const roleTargets=[
@@ -1949,7 +1949,7 @@ Deno.serve(async (req: Request) => {
         semanticEvidence,blockscoutBase,blockscoutHeaders,tradeTxHash:txHash,
         tradeTxIndex:transaction.transactionIndex?BigInt(transaction.transactionIndex).toString():null,
         launchBlock,curveAbi:abiMeta.abi,curveAbiVerified:abiMeta.is_verified===true,scanFromBlock,scanToBlock
-      });
+      scanOnly,});
     } catch(e) {
       historicalSettlementTrace={status:"HISTORICAL_TRACE_FAILED",error:String(e),pnl_eligible:false,profitability_eligible:false,read_only:true,funds_moved:false};
     }
