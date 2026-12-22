@@ -78,7 +78,7 @@ const balanceResponse=await fetch(url+"/functions/v1/central-wallet-nbd-balance-
   const opportunity=best.amount>0n?await jup(NBD,USDC,best.amount.toString(),key,"central_wallet_topup_opportunity_cost"):null;
   if(!cap.valuation_expiry_at||Date.parse(cap.valuation_expiry_at)<=Date.now()+2000)throw new Error("Fresh NBD sellability valuation expired during top-up sizing; rerun preflight");
   return {topup:best.amount,finalQuote:best.quote,opportunity:opportunity?.quote_verified?opportunity:null,diagnostics:{status:"topup_sized_for_participant_target",capacity:cap,central_wallet_topup_raw:best.amount.toString(),central_wallet_topup_nbd:formatUnitsRaw(best.amount.toString(),6),participant_target_min_usdc:formatUnitsRaw(min.toString(),6),participant_target_max_usdc:formatUnitsRaw(max.toString(),6),participant_target_profit_bps:targetProfitBps,participant_final_quote_includes_topup:true,quote_probes:probes,topup_is_platform_subsidy:true,profit_not_guaranteed:true}};
- }catch(e){return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"capacity_or_sizing_check_failed",reason:e instanceof Error?e.message:String(e),central_wallet_topup_nbd:"0"}};}
+ }catch(e){return {topup:0n,finalQuote:null,opportunity:null,diagnostics:{status:"capacity_or_sizing_check_failed",reason:String(e),central_wallet_topup_nbd:"0"}};}
 }
 
 
