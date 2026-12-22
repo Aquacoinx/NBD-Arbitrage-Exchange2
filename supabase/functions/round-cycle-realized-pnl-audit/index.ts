@@ -29,6 +29,43 @@ async function digestEvidence(t:any,events:any[]){
  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(payload)));
  return Array.from(new Uint8Array(bytes)).map(x=>x.toString(16).padStart(2,"0")).join("");
 }
+async function authenticatedUser(req:Request){
+ const auth=req.headers.get("authorization")??"";
+ if(!auth.startsWith("Bearer "))return {error:"REVIEWER_SESSION_REQUIRED",status:401};
+ const r=await fetch(URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});
+ if(!r.ok)return {error:"REVIEWER_SESSION_INVALID",status:401};
+ const user=await r.json().catch(()=>null);
+ return user?.id?{user}:{error:"REVIEWER_ID_UNAVAILABLE",status:401};
+}
+async function registerReviewer(req:Request,body:any){
+ const identity=await authenticatedUser(req);
+ if(identity.error)return reply({ok:false,error:identity.error},identity.status);
+ const caller=identity.user,userId=String(caller.id);
+ const action=String(body?.action??"");
+ if(action==="bootstrap_project_admin"){
+  if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"BOOTSTRAP_ADMIN_SECRET_REQUIRED"},401);
+  const active=await rows("nbd_nbb_round_trip_admin_registry?reviewer_role=eq.project_admin&is_active=eq.true&select=user_id&limit=1");
+  if(Array.isArray(active)&&active.length)return reply({ok:false,error:"PROJECT_ADMIN_ALREADY_BOOTSTRAPPED"},409);
+  const result=await write("nbd_nbb_round_trip_admin_registry","POST",{user_id:userId,reviewer_role:"project_admin",is_active:true,activated_at:new Date().toISOString(),activated_by:userId});
+  if(!result.ok)return reply({ok:false,error:"PROJECT_ADMIN_REGISTRATION_FAILED",detail:result.data},502);
+  return reply({ok:true,decision:"PROJECT_ADMIN_BOOTSTRAPPED",reviewer_user_id:userId,reviewer_role:"project_admin"});
+ }
+ if(action==="register_independent_reviewer"){
+  const callerRole=await rows("nbd_nbb_round_trip_admin_registry?user_id=eq."+encodeURIComponent(userId)+"&is_active=eq.true&select=reviewer_role&limit=1");
+  if(!Array.isArray(callerRole)||callerRole[0]?.reviewer_role!=="project_admin")return reply({ok:false,error:"ACTIVE_PROJECT_ADMIN_REQUIRED"},403);
+  const target=String(body?.reviewer_user_id??"");
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)||target===userId)return reply({ok:false,error:"DISTINCT_VALID_REVIEWER_USER_ID_REQUIRED"},400);
+  const targetResponse=await fetch(URL+"/auth/v1/admin/users/"+encodeURIComponent(target),{headers:{apikey:KEY,authorization:"Bearer "+KEY},signal:AbortSignal.timeout(12000)});
+  const targetData=await targetResponse.json().catch(()=>null);
+  const targetUser=targetData?.user??targetData;
+  if(!targetResponse.ok||String(targetUser?.id??"")!==target)return reply({ok:false,error:"TARGET_SUPABASE_AUTH_USER_NOT_FOUND"},404);
+  if(!targetUser.email_confirmed_at||targetUser.banned_until&&Date.parse(targetUser.banned_until)>Date.now())return reply({ok:false,error:"TARGET_REVIEWER_MUST_HAVE_CONFIRMED_ACTIVE_AUTH_ACCOUNT"},409);
+  const result=await write("nbd_nbb_round_trip_admin_registry","POST",{user_id:target,reviewer_role:"independent_reviewer",is_active:true,activated_at:new Date().toISOString(),activated_by:userId});
+  if(!result.ok)return reply({ok:false,error:"INDEPENDENT_REVIEWER_REGISTRATION_FAILED",detail:result.data},502);
+  return reply({ok:true,decision:"INDEPENDENT_REVIEWER_REGISTERED",reviewer_user_id:target,reviewer_role:"independent_reviewer",activated_by:userId});
+ }
+ return reply({ok:false,error:"UNSUPPORTED_REGISTRATION_ACTION"},400);
+}
 async function submitTwoPersonReview(req:Request,body:any){
  const auth=req.headers.get("authorization")??"";
  if(!auth.startsWith("Bearer "))return reply({ok:false,error:"REVIEWER_SESSION_REQUIRED"},401);
@@ -84,14 +121,15 @@ async function submitTwoPersonReview(req:Request,body:any){
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="GET"&&req.method!=="POST")return reply({ok:false,error:"GET_OR_POST_ONLY",read_only:true},405);
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",read_only:true},401);
  if(req.method==="POST"){
   try{
    const body=await req.json().catch(()=>({}));
-   if(body?.action!=="submit_two_person_review")return reply({ok:false,error:"UNSUPPORTED_REVIEW_ACTION"},400);
-   return await submitTwoPersonReview(req,body);
+   if(body?.action==="submit_two_person_review")return await submitTwoPersonReview(req,body);
+   if(body?.action==="bootstrap_project_admin"||body?.action==="register_independent_reviewer")return await registerReviewer(req,body);
+   return reply({ok:false,error:"UNSUPPORTED_POST_ACTION"},400);
   }catch(e){return reply({ok:false,error:e instanceof Error?e.message:String(e),review_submitted:false,funds_moved:false},500);}
  }
+ if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",read_only:true},401);
  if(!URL||!KEY)return reply({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE",read_only:true},503);
  try{
   const [trips,events,fees,reserve,funding,startup]=await Promise.all([
