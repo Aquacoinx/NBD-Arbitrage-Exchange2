@@ -430,6 +430,52 @@ jobs:
             };
           }));
 
+          const usdcEntryAmount = usdcRaw >= 300000n ? 300000n : usdcRaw;
+          let usdcToNbdEntryQuote = { ok: false, error: "No USDC balance available", pnl_eligible: false };
+          if (usdcEntryAmount > 0n) {
+            try {
+              const url = new URL("https://api.jup.ag/swap/v2/order");
+              url.searchParams.set("inputMint", USDC);
+              url.searchParams.set("outputMint", NBD);
+              url.searchParams.set("amount", usdcEntryAmount.toString());
+              url.searchParams.set("taker", WALLET_SOL);
+              url.searchParams.set("maxSupportedTransactionVersion", "0");
+              const quoteResponse = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+              const quote = await quoteResponse.json().catch(() => null);
+              if (!quoteResponse.ok || !quote?.transaction) {
+                usdcToNbdEntryQuote = { ok: false, http_status: quoteResponse.status, error: quote?.errorMessage ?? "Jupiter USDC→NBD order unavailable", pnl_eligible: false };
+              } else {
+                const simulation = await solRpc("simulateTransaction", [
+                  quote.transaction,
+                  { encoding: "base64", commitment: "confirmed", sigVerify: false, replaceRecentBlockhash: true, innerInstructions: false },
+                ]);
+                const value = simulation?.value ?? {};
+                const preNbd = sumOwnerMint(value.preTokenBalances, WALLET_SOL, NBD);
+                const postNbd = sumOwnerMint(value.postTokenBalances, WALLET_SOL, NBD);
+                const preUsdc = sumOwnerMint(value.preTokenBalances, WALLET_SOL, USDC);
+                const postUsdc = sumOwnerMint(value.postTokenBalances, WALLET_SOL, USDC);
+                usdcToNbdEntryQuote = {
+                  ok: value.err === null,
+                  input_usdc: fmt(usdcEntryAmount, 6),
+                  full_wallet_usdc_balance: fmt(usdcRaw, 6),
+                  simulated_nbd_output: postNbd >= preNbd ? fmt(postNbd - preNbd, 6) : null,
+                  simulated_usdc_spent: preUsdc >= postUsdc ? fmt(preUsdc - postUsdc, 6) : null,
+                  quote_nbd_output: quote.outAmount ? fmt(BigInt(quote.outAmount), 6) : null,
+                  minimum_nbd_output: quote.otherAmountThreshold ? fmt(BigInt(quote.otherAmountThreshold), 6) : null,
+                  price_impact_pct: quote.priceImpactPct ?? null,
+                  guaranteed_price: quote.guaranteedPrice ?? null,
+                  route_pool: quote.routePlan?.[0]?.swapInfo?.ammKey ?? null,
+                  simulation_fee_lamports: value.fee ?? null,
+                  simulation_units: value.unitsConsumed ?? null,
+                  simulation_error: value.err ?? null,
+                  pnl_eligible: false,
+                };
+              }
+            } catch (error) {
+              usdcToNbdEntryQuote = { ok: false, error: String(error), pnl_eligible: false };
+            }
+          }
+
           const fullSimulationFee = Number(sizeQuotes.find((item) => item.percent === 100)?.simulation_fee_lamports ?? 0);
           solFeeUsd = solUsd > 0 && fullSimulationFee > 0 ? fullSimulationFee / 1e9 * solUsd : null;
 
@@ -518,6 +564,7 @@ jobs:
               Relay_cross_chain_quote_smoke_tests: relaySmokeQuotes,
               Robinhood_recent_receipt_fee_evidence: { lookback_blocks: Number(rhLookbackBlocks), log_errors: rhLogErrors, receipts: rhReceiptFeeEvidence },
               Solana_recent_receipt_fee_evidence: solReceiptFeeEvidence,
+              Jupiter_USDC_to_NBD_entry_quote: usdcToNbdEntryQuote,
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
               Pons_NBB_to_USDG: {
                 amount_nbb: fmt(nbbSellRaw, 18),
@@ -547,6 +594,7 @@ jobs:
                 ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
                 ...(v3PoolChecks.some((item) => !item.exists) ? ["The configured 1% Pons V3 USDG→WETH→NBB route is missing at least one required pool."] : []),
                 ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
+                ...(!usdcToNbdEntryQuote.ok ? ["Jupiter USDC→NBD entry quote/simulation failed for the available test amount."] : []),
                 ...(nbbAllowanceRaw < nbbRaw ? ["Pons NBB→USDG quote covers only the current allowance, not the full NBB wallet inventory; no approval was changed."] : []),
                 ...(rhReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Robinhood ETH gas valuation is unavailable for one or more receipt rows; retain native ETH fees only."] : []),
                 ...(solReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Solana SOL gas valuation is unavailable for one or more recent receipt rows; retain native SOL fees only."] : []),
