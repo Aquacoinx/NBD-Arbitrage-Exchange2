@@ -21,7 +21,7 @@ Deno.serve(async(req:Request)=>{
    db("trade_queue?id=eq."+encodeURIComponent(queueId)+"&select=id,user_id,cycle_direction,original_usdc,refund_due_usdc,return_wait_window_number&limit=1"),
    db("rpc/return_cycle_wait_terms","POST",{p_queue_id:queueId}),
    db("rpc/get_return_cycle_eta","POST",{p_queue_id:queueId}),
-   db("nbd_nbb_round_trips?queue_id=eq."+encodeURIComponent(queueId)+"&select=id,round_trip_key,status,initial_nbd_amount,initial_value_usdc,initial_valuation_verified,forward_nbb_amount,forward_settled_at,return_nbd_amount,return_settled_at,final_nbd_value_usdc,final_valuation_verified,settlement_evidence_verified,verified_costs_complete,net_pnl_usdc,net_return_bps,net_pnl_verified,target_return_bps,participant_payout_usdc,payout_status,central_wallet_available_usdc,central_wallet_verified_at,payout_tx_hash,payout_verified_at,treasury_reconciliation_status&limit=1")
+   db("nbd_nbb_round_trips?queue_id=eq."+encodeURIComponent(queueId)+"&select=id,round_trip_key,status,initial_nbd_amount,initial_value_usdc,initial_valuation_verified,forward_nbb_amount,forward_settled_at,return_nbd_amount,return_settled_at,return_quote_snapshot,return_quote_expires_at,return_quote_reference,return_quoted_nbd_amount,final_nbd_value_usdc,final_valuation_verified,settlement_evidence_verified,verified_costs_complete,net_pnl_usdc,net_return_bps,net_pnl_verified,target_return_bps,participant_payout_usdc,payout_status,central_wallet_available_usdc,central_wallet_verified_at,payout_tx_hash,payout_verified_at,treasury_reconciliation_status&limit=1")
   ]);
   const q=Array.isArray(qR.data)?qR.data[0]:null;
   if(!qR.ok)return out({ok:false,error:"QUEUE_LOOKUP_FAILED",read_only:true},502);
