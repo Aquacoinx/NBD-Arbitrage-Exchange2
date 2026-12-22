@@ -156,7 +156,7 @@ function pickField(fields:any, pattern:RegExp) {
 }
 
 type CheckpointRow = { scan_key:string; next_block:string|number; target_to_block:string|number; windows_completed:number; last_completed_block:string|number|null };
-function checkpointAuthHeaders() {
+function checkpointAuthHeaders(): Record<string,string> {
   const legacy=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if(legacy) return {apikey:legacy,Authorization:"Bearer "+legacy,"Content-Type":"application/json"};
   const raw=Deno.env.get("SUPABASE_SECRET_KEYS");
@@ -168,7 +168,9 @@ function checkpointUrl() {
   return (base.endsWith("/")?base.slice(0,-1):base)+"/rest/v1/pons_fee_scan_checkpoints";
 }
 async function checkpointRequest(url:string,init:RequestInit={}) {
-  const r=await fetch(url,{...init,headers:new Headers({...checkpointAuthHeaders(),...(init.headers instanceof Headers?Object.fromEntries(init.headers.entries()):init.headers??{})}),signal:AbortSignal.timeout(10000)});
+  const headers=new Headers(checkpointAuthHeaders());
+  if(init.headers) new Headers(init.headers).forEach((value,key)=>headers.set(key,value));
+  const r=await fetch(url,{...init,headers,signal:AbortSignal.timeout(10000)});
   const body=await r.text(); if(!r.ok) throw new Error("CHECKPOINT_DB_HTTP_"+r.status+":"+body.slice(0,500));
   return body?JSON.parse(body):[];
 }
@@ -179,7 +181,11 @@ const feeCreditTableUrl = () => {
   return (base.endsWith("/")?base.slice(0,-1):base)+"/rest/v1/pons_fee_credit_events";
 };
 async function feeCreditDbRequest(url:string,init:RequestInit={}) {
-  const r=await fetch(url,{...init,headers:{...checkpointAuthHeaders(),...(init.headers??{}),"Accept-Profile":"public","Content-Profile":"public"},signal:AbortSignal.timeout(10000)});
+  const headers=new Headers(checkpointAuthHeaders());
+  if(init.headers) new Headers(init.headers).forEach((value,key)=>headers.set(key,value));
+  headers.set("Accept-Profile","public");
+  headers.set("Content-Profile","public");
+  const r=await fetch(url,{...init,headers,signal:AbortSignal.timeout(10000)});
   const body=await r.text();
   if(!r.ok) throw new Error("FEE_CREDIT_DB_HTTP_"+r.status+":"+body.slice(0,500));
   return body?JSON.parse(body):[];
@@ -582,7 +588,7 @@ async function historicalPonsSettlementTrace(args:any) {
   // Continue the beneficiary leg for each event-identified token: scan outgoing
   // FeeEscrow transfers over the existing durable checkpoint model. This does
   // not by itself establish fee semantics or authorization.
-  const eventTokenReceiptScans:any[]=await Promise.all(eventTokenAddresses.map(async(token:string)=>{
+  const eventTokenReceiptScans:any[]=await Promise.all((eventTokenAddresses as string[]).map(async(token:string)=>{
     // The checkpoint table intentionally restricts target_role to its established
     // vocabulary. Keep the token-specific scan key and semantics in the result,
     // while mapping its storage role to the allowed asset category.
@@ -603,7 +609,7 @@ async function historicalPonsSettlementTrace(args:any) {
     }
   }));
   transferScanResults.push(...eventTokenReceiptScans);
-  const eventTokenIdentity:any[] = await Promise.all(eventTokenAddresses.map((token:string)=>inspectErc20Identity(token,quoteAsset??null)));
+  const eventTokenIdentity:any[] = await Promise.all((eventTokenAddresses as string[]).map((token:string)=>inspectErc20Identity(token,quoteAsset??null)));
   const exactReceiptEvidence=await inspectExactFeeCreditReceipt(escrowCredits,blockscoutBase,blockscoutHeaders);
   const receiptTransfers=(exactReceiptEvidence.receipts??[]).flatMap((x:any)=>x.transfer_logs??[]);
   const allTransfers=[...transfers,...receiptTransfers];
