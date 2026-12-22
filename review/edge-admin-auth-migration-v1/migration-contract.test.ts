@@ -183,6 +183,7 @@ Deno.test("quoted round-trip writer enforces six-leg continuity without claiming
   assert(migration.includes("auth.jwt()->>'role'"), "service-role authorization missing");
   assert(migration.includes("jsonb_array_length(p_legs) <> 6"), "exact six-leg payload check missing");
   assert(migration.includes("x.observed_at < now() - interval '60 seconds'"), "stale quote rejection missing");
+  assert(migration.includes("scale(x.input_amount)>6") && migration.includes("scale(x.output_amount)>18"), "canonical token decimal precision checks missing");
   assert(migration.includes("cycle_1_usdg_output_must_equal_cycle_2_usdg_input"), "USDG cross-cycle equality check missing");
   assert(migration.includes("quote_provider_does_not_match_six_leg_route"), "provider-to-leg route validation missing");
   assert(migration.includes("internal_central_wallet"), "internal central-wallet quote option missing for cross-chain conversion legs");
