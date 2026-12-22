@@ -126,3 +126,16 @@ Deno.test("rollback rehearsal verifies all 28 preserved originals and restore de
     // Dry-run only: source and destination are checked; no file is overwritten.
   }
 });
+
+
+Deno.test("read-only inventory evaluator uses the canonical Solana USDC mint and cannot broadcast", async () => {
+  const evaluator = await Deno.readTextFile(
+    new URL("../../supabase/functions/nbd-independent-inventory-evaluator/index.ts", import.meta.url),
+  );
+  assert(evaluator.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkGZwyTDt1v"), "canonical Solana USDC mint missing");
+  assert(!evaluator.includes("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGZwyTDt1v"), "incorrect Solana USDC mint remains");
+  assert(evaluator.includes('req.method!=="GET"'), "inventory evaluator must remain GET-only");
+  assert(evaluator.includes("simulateTransaction"), "unsigned transaction simulation must remain available");
+  assert(!evaluator.includes("sendRawTransaction"), "inventory evaluator must not broadcast transactions");
+  assert(!evaluator.includes("eth_sendRawTransaction"), "inventory evaluator must not broadcast EVM transactions");
+});
