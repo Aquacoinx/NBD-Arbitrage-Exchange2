@@ -89,7 +89,7 @@ export function forwardedAdminHeaders(
   anonKey: string = Deno.env.get("SUPABASE_ANON_KEY") ?? "",
 ): Record<string, string> {
   const authorization = request.headers.get("authorization") ?? "";
-  if (!/^Bearer\\s+[^\\s]+$/i.test(authorization)) {
+  if (!/^Bearer\s+[^\s]+$/i.test(authorization)) {
     throw new Error("AUTH_REQUIRED");
   }
   if (!anonKey) {
