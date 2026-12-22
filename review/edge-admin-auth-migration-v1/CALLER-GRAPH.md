@@ -26,7 +26,7 @@ The preflight also invokes `round-cycle-independent-market-reference-collector`
 and `pons-v3-usdg-nbb-route-quote`; the feasibility engine invokes
 `nbd-independent-inventory-evaluator` and `pons-v3-usdg-nbb-route-quote`;
 the realized-P&L audit invokes `pons-v2-fee-verification-pipeline`. These
-are outside the 28-function migration scope and must be separately reviewed
+are outside the 29-function migration scope and must be separately reviewed
 if they later become protected by the same admin policy. Do not change their
 authentication as part of this patch.
 
@@ -45,14 +45,14 @@ Live `cron.job` inspection found six active jobs:
 
 The scheduler worker is deployed separately (version 3), has
 `verify_jwt=false`, validates the scheduler HMAC contract, and calls
-`return-cycle-participant-profit-gate`. Neither is in the 28-function admin
-migration set. No active cron command directly invokes one of the 28 functions.
+`return-cycle-participant-profit-gate`. Neither is in the 29-function admin
+migration set. No active cron command directly invokes one of the 29 functions.
 
 ## Gateway verification baseline
 
-Before any deployment, 19 of these 28 deployed functions had
+Before any deployment, 20 of these 29 deployed functions had
 `verify_jwt=false`; only 9 already had it enabled. The review candidate
-`supabase/config.toml` sets `verify_jwt=true` for all 28. This file is
+`supabase/config.toml` sets `verify_jwt=true` for all 29. This file is
 review-only and has not been applied to Supabase.
 
 ## Candidate caller verification
@@ -91,5 +91,5 @@ allowlisted user JWT.
 5. Re-run the complete Deno type-check and contract suite after the latest
    identifier fixes before requesting any deployment approval.
 
-No Supabase function, secret, gateway setting, database record, or trading
+No production function, secret, gateway setting, application/business database record, or trading
 control was changed during this audit.
