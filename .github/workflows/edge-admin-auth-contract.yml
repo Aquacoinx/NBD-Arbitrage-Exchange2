@@ -190,6 +190,74 @@ jobs:
           const sumOwnerMint = (items, owner, mint) => (items ?? []).reduce((sum, item) =>
             item.owner === owner && item.mint === mint ? sum + BigInt(item.uiTokenAmount?.amount ?? "0") : sum, 0n);
 
+          const PONS_CURVE_BUY_TOPIC = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455";
+          const PONS_CURVE_SELL_TOPIC = "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df";
+          let ponsCurveTradeEvidence = { query_status: "CURVE_NOT_RESOLVED", events: [], query_window_blocks: 0, error: null };
+          if (ponsCurveAddressVerifiedForNbb) {
+            try {
+              const latestBlock = BigInt(await rhRpc("eth_blockNumber", []));
+              const walletTopic = "0x" + word(WALLET_RH);
+              const filters = [
+                [[PONS_CURVE_BUY_TOPIC, PONS_CURVE_SELL_TOPIC], walletTopic],
+                [[PONS_CURVE_BUY_TOPIC, PONS_CURVE_SELL_TOPIC], null, walletTopic],
+              ];
+              let fromBlock = latestBlock > 5000000n ? latestBlock - 5000000n : 0n;
+              let rawLogs = [];
+              try {
+                const result = await Promise.all(filters.map((topics) => rhRpc("eth_getLogs", [{
+                  address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
+                  toBlock: "latest", topics,
+                }])));
+                rawLogs = result.flat();
+              } catch (wideRangeError) {
+                fromBlock = latestBlock > 500000n ? latestBlock - 500000n : 0n;
+                const result = await Promise.all(filters.map((topics) => rhRpc("eth_getLogs", [{
+                  address: CURVE, fromBlock: "0x" + fromBlock.toString(16),
+                  toBlock: "latest", topics,
+                }])));
+                rawLogs = result.flat();
+                ponsCurveTradeEvidence.range_fallback = String(wideRangeError);
+              }
+              const uniqueLogs = [...new Map(rawLogs.map((log) => [String(log.transactionHash) + ":" + String(log.logIndex), log])).values()];
+              const topicAddress = (topic) => "0x" + String(topic ?? "").slice(-40).toLowerCase();
+              const decodeCurveLog = (log) => {
+                const words = String(log.data ?? "").replace(/^0x/, "").match(/.{64}/g) ?? [];
+                if (words.length < 4) return { transaction_hash: log.transactionHash, decode_status: "INVALID_EVENT_DATA" };
+                const values = words.slice(0, 4).map((wordHex) => BigInt("0x" + wordHex));
+                const isBuy = String(log.topics?.[0] ?? "").toLowerCase() === PONS_CURVE_BUY_TOPIC;
+                return {
+                  event: isBuy ? "CurveBuy" : "CurveSell",
+                  transaction_hash: log.transactionHash,
+                  block_number: log.blockNumber,
+                  log_index: log.logIndex,
+                  actor: topicAddress(log.topics?.[1]),
+                  recipient: topicAddress(log.topics?.[2]),
+                  ...(isBuy ? {
+                    quote_in_usdg: fmt(values[0], 6),
+                    tokens_out_nbb: fmt(values[1], 18),
+                  } : {
+                    tokens_in_nbb: fmt(values[0], 18),
+                    quote_out_usdg: fmt(values[1], 6),
+                  }),
+                  fee_rate_units: values[2].toString(),
+                  tax_rate_bps: values[3].toString(),
+                  fee_and_tax_amounts_independently_reconciled: false,
+                };
+              };
+              ponsCurveTradeEvidence = {
+                query_status: "READ_ONLY_CURVE_LOG_SCAN_COMPLETE",
+                curve_address: CURVE,
+                wallet_address: WALLET_RH,
+                from_block: "0x" + fromBlock.toString(16),
+                to_block: "0x" + latestBlock.toString(16),
+                query_window_blocks: Number(latestBlock - fromBlock),
+                events: uniqueLogs.map(decodeCurveLog),
+                error: null,
+              };
+            } catch (error) {
+              ponsCurveTradeEvidence = { query_status: "READ_ONLY_CURVE_LOG_SCAN_FAILED", events: [], query_window_blocks: 0, error: String(error) };
+            }
+          }
           const [nbdAccounts, usdcAccounts, solBalance, dexPairs, nbdPool, nbbPriceResponse, nbbPoolsResponse, usdgPriceResponse, geckoNbbPoolResponse] =
             await Promise.all([
               solRpc("getTokenAccountsByOwner", [WALLET_SOL, { mint: NBD }, { encoding: "jsonParsed", commitment: "confirmed" }]),
@@ -632,6 +700,7 @@ jobs:
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
               Pons_V2_NBB_curve_resolution: ponsCurveResolution,
               Pons_V2_NBB_curve_abi: ponsCurveAbiInspection,
+              Pons_V2_NBB_curve_trade_events: ponsCurveTradeEvidence,
               Pons_NBB_to_USDG: {
                 configured_curve_candidate: CONFIGURED_CURVE_CANDIDATE,
                 curve_address_used: CURVE,
