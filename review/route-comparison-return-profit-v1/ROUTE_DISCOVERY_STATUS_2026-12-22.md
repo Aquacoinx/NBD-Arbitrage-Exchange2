@@ -4,7 +4,7 @@ Source: GitHub Actions read-only inventory/market evidence job, run `51020443564
 
 ## Pons V3 pool discovery
 
-Factory `0x1f7d7550b1b028f7571e69a784071f0205fd2efa` was queried for USDG/WETH and WETH/NBB across fee tiers 100, 500, 3000 and 10000 bps.
+Factory `0x1f7d7550b1b028f7571e69a784071f0205fd2efa` was queried for USDG/WETH and WETH/NBB across fee-tier units 100, 500, 3000 and 10000 (0.01%, 0.05%, 0.30% and 1.00%).
 
 - USDG/WETH pool exists at all four checked fee tiers.
 - WETH/NBB pool is absent at all four checked fee tiers.
