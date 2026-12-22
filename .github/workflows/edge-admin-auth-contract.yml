@@ -190,6 +190,8 @@ jobs:
           const sumOwnerMint = (items, owner, mint) => (items ?? []).reduce((sum, item) =>
             item.owner === owner && item.mint === mint ? sum + BigInt(item.uiTokenAmount?.amount ?? "0") : sum, 0n);
 
+          const PONS_V2_CURVE_BUY_SELECTOR = "0x59a87bc1";
+          const PONS_V2_CURVE_SELL_SELECTOR = "0xd04c6983";
           const PONS_CURVE_BUY_TOPIC = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455";
           const PONS_CURVE_SELL_TOPIC = "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df";
           const PONS_SNIPE_TAX_CHARGED_TOPIC = "0x3bc39a5562b28f5fe8f36cecabfbaa12bb969acf05717994709225fc412a9934";
@@ -593,15 +595,35 @@ jobs:
           const usdgRaw = decodeUint(usdgBalanceHex);
           const nbbAllowanceRaw = decodeUint(nbbAllowanceHex);
           const usdgAllowanceRaw = decodeUint(usdgAllowanceHex);
+          const ponsReserveRaw = decodeUint(ponsReserveHex);
+          const launchEvent = (ponsCurveResolution.data?.decoded_factory_events ?? []).find((event) => event.event_name === "TokenLaunched");
+          const graduationThresholdRaw = BigInt(launchEvent?.fields?.find((field) => field.name === "graduationThreshold")?.value ?? "0");
+          const ponsCurveGraduated = graduationThresholdRaw > 0n && ponsReserveRaw >= graduationThresholdRaw;
+          const ponsCurveActive = ponsCurveAddressVerifiedForNbb && graduationThresholdRaw > 0n && !ponsCurveGraduated;
           const nbbSellRaw = nbbRaw < nbbAllowanceRaw ? nbbRaw : nbbAllowanceRaw;
-          const ponsCallData = "0xd04c6983" + nbbSellRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
-          const [ponsQuoteHex, ponsGasHex] = nbbSellRaw > 0n ? await Promise.all([
-            rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsCallData }, "latest"]),
-            rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsCallData }]),
-          ]) : [null, null];
+          const usdgBuyRaw = usdgRaw < usdgAllowanceRaw ? usdgRaw : usdgAllowanceRaw;
+          const ponsSellCallData = PONS_V2_CURVE_SELL_SELECTOR + nbbSellRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
+          const ponsBuyCallData = PONS_V2_CURVE_BUY_SELECTOR + usdgBuyRaw.toString(16).padStart(64, "0") + "0".repeat(64) + word(WALLET_RH);
+          const [ponsSellCall, ponsSellGas, ponsBuyCall, ponsBuyGas] = ponsCurveActive ? await Promise.all([
+            nbbSellRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsSellCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "NBB balance/allowance is zero" }),
+            nbbSellRaw > 0n ? rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsSellCallData }]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "NBB balance/allowance is zero" }),
+            usdgBuyRaw > 0n ? rhRpc("eth_call", [{ from: WALLET_RH, to: CURVE, data: ponsBuyCallData }, "latest"]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "USDG balance/allowance is zero" }),
+            usdgBuyRaw > 0n ? rhRpc("eth_estimateGas", [{ from: WALLET_RH, to: CURVE, data: ponsBuyCallData }]).then((value) => ({ ok: true, value })).catch((error) => ({ ok: false, error: String(error) })) : Promise.resolve({ ok: false, error: "USDG balance/allowance is zero" }),
+          ]) : [
+            { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
+            { ok: false, error: "Curve is not active" },
+            { ok: false, error: ponsCurveGraduated ? "Pons V2 curve has graduated" : "NBB Pons V2 curve is not verified active" },
+            { ok: false, error: "Curve is not active" },
+          ];
+          const ponsQuoteHex = ponsSellCall.ok ? ponsSellCall.value : null;
+          const ponsBuyQuoteHex = ponsBuyCall.ok ? ponsBuyCall.value : null;
+          const ponsGasHex = ponsSellGas.ok ? ponsSellGas.value : null;
+          const ponsBuyGasHex = ponsBuyGas.ok ? ponsBuyGas.value : null;
           const ponsQuoteRaw = ponsQuoteHex ? decodeUint(ponsQuoteHex) : 0n;
+          const ponsBuyQuoteRaw = ponsBuyQuoteHex ? decodeUint(ponsBuyQuoteHex) : 0n;
           const ethUsd = Number(usdg.eth_usd ?? 0);
           const rhGasCostUsd = ponsGasHex ? Number(decodeUint(ponsGasHex) * decodeUint(gasPriceHex)) / 1e18 * ethUsd : null;
+          const ponsBuyGasCostUsd = ponsBuyGasHex ? Number(decodeUint(ponsBuyGasHex) * decodeUint(gasPriceHex)) / 1e18 * ethUsd : null;
 
           const [solPrice, dexSolPairs] = await Promise.all([
             getJson("https://api.jup.ag/price/v3?ids=" + WSOL),
