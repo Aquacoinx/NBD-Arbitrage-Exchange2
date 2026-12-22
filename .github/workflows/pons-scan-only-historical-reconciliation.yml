@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   scan-only:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.scan_confirmation == 'RUN_SCAN_ONLY' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.scan_confirmation == 'RUN_SCAN_ONLY' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: pons-historical-scan
@@ -38,6 +38,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
           test "$SCAN_CONFIRMATION" = "RUN_SCAN_ONLY"
           [[ "$TRADE_TX_HASH" =~ ^0x[0-9a-fA-F]{64}$ ]]
           [[ "$CURVE_ADDRESS" =~ ^0x[0-9a-fA-F]{40}$ ]]
