@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!,KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD");
-const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"GET,OPTIONS"};
+import { adminAuthFailure, forwardedAdminHeaders } from "../_shared/admin-auth.ts";
+const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!,KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type","access-control-allow-methods":"GET,OPTIONS"};
 const out=(x:unknown,s=200)=>new Response(JSON.stringify(x),{status:s,headers:H});
 async function get(path:string){
  const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"},signal:AbortSignal.timeout(15000)});
@@ -22,7 +23,7 @@ function recoveryPathValid(e:any){
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
  if(req.method!=="GET")return out({ok:false,error:"GET_required",read_only:true},405);
- if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return out({ok:false,error:"Admin_authentication_failed"},401);
+ const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
  try{
   const [reservations,settlements]=await Promise.all([
    get("platform_operating_capital_reservations?select=id,operating_capital_id,cycle_key,amount_usd,status,wallet_balance_evidence,authorization_ref,reserved_at,released_at,settlement_tx_hash,settled_at&order=created_at.desc&limit=100"),
