@@ -169,6 +169,87 @@ jobs:
             trading_enabled: response.data?.trading_enabled ?? null,
           }));
 
+          const rhLatestBlock = BigInt(await rhRpc("eth_blockNumber", []));
+          const rhFromBlock = "0x" + (rhLatestBlock > 10000000n ? rhLatestBlock - 10000000n : 0n).toString(16);
+          const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+          const walletTopic = "0x" + "0".repeat(24) + WALLET_RH.slice(2).toLowerCase();
+          const rhLogFilters = [
+            { address: NBB, topics: [transferTopic, walletTopic] },
+            { address: NBB, topics: [transferTopic, null, walletTopic] },
+            { address: USDG, topics: [transferTopic, walletTopic] },
+            { address: USDG, topics: [transferTopic, null, walletTopic] },
+          ];
+          const rhLogResults = await Promise.all(rhLogFilters.map(async (filter) => {
+            try { return await rhRpc("eth_getLogs", [{ ...filter, fromBlock: rhFromBlock, toBlock: "latest" }]); }
+            catch (error) { return { error: String(error), logs: [] }; }
+          }));
+          const rhLogs = rhLogResults.flatMap((item) => Array.isArray(item) ? item : (item.logs ?? []));
+          const rhLogErrors = rhLogResults.filter((item) => !Array.isArray(item)).map((item) => item.error);
+          const rhTxDeltas = new Map();
+          const seenRhLogs = new Set();
+          for (const log of rhLogs) {
+            const key = String(log.transactionHash).toLowerCase() + ":" + String(log.logIndex).toLowerCase();
+            if (seenRhLogs.has(key)) continue;
+            seenRhLogs.add(key);
+            const token = String(log.address).toLowerCase();
+            const tokenName = token === NBB.toLowerCase() ? "NBB" : "USDG";
+            const fromWallet = String(log.topics?.[1] ?? "").toLowerCase() === walletTopic;
+            const toWallet = String(log.topics?.[2] ?? "").toLowerCase() === walletTopic;
+            const signedAmount = BigInt(log.data) * (toWallet ? 1n : fromWallet ? -1n : 0n);
+            const hash = String(log.transactionHash).toLowerCase();
+            if (!rhTxDeltas.has(hash)) rhTxDeltas.set(hash, { NBB: 0n, USDG: 0n, log_count: 0 });
+            const item = rhTxDeltas.get(hash);
+            item[tokenName] += signedAmount;
+            item.log_count += 1;
+          }
+          const rhReceiptRows = await Promise.all([...rhTxDeltas.entries()].map(async ([hash, delta]) => {
+            try {
+              const receipt = await rhRpc("eth_getTransactionReceipt", [hash]);
+              if (!receipt || String(receipt.from).toLowerCase() !== WALLET_RH.toLowerCase()) return null;
+              const block = await rhRpc("eth_getBlockByNumber", [receipt.blockNumber, false]);
+              const feeWei = BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice);
+              return {
+                transaction_hash: hash,
+                block_number: BigInt(receipt.blockNumber).toString(),
+                block_time: Number(BigInt(block.timestamp)),
+                transaction_status: receipt.status === "0x1" ? "SUCCESS" : "FAILED",
+                gas_used: BigInt(receipt.gasUsed).toString(),
+                effective_gas_price_wei: BigInt(receipt.effectiveGasPrice).toString(),
+                fee_wei: feeWei.toString(),
+                fee_eth: Number(feeWei) / 1e18,
+                token_deltas: {
+                  NBB: fmt(delta.NBB < 0n ? -delta.NBB : delta.NBB, 18) * (delta.NBB < 0n ? -1 : 1),
+                  USDG: fmt(delta.USDG < 0n ? -delta.USDG : delta.USDG, 6) * (delta.USDG < 0n ? -1 : 1),
+                },
+                transfer_log_count: delta.log_count,
+                cycle_leg_linkage: "NONE",
+                pnl_eligible: false,
+              };
+            } catch (error) { return { transaction_hash: hash, receipt_error: String(error), cycle_leg_linkage: "NONE", pnl_eligible: false }; }
+          }));
+          const rhReceipts = rhReceiptRows.filter(Boolean);
+          let rhHistoricalPrice = { http_status: null, samples: [] };
+          if (rhReceipts.length) {
+            const times = rhReceipts.map((item) => item.block_time).filter(Number.isFinite);
+            const from = Math.min(...times) - 3600, to = Math.max(...times) + 3600;
+            const response = await getResponse("https://api.coingecko.com/api/v3/coins/robinhood-wrapped-eth-robinhood-chain/market_chart/range?vs_currency=usd&from=" + from + "&to=" + to);
+            rhHistoricalPrice = { http_status: response.http_status, samples: response.data?.prices ?? [] };
+          }
+          const rhReceiptFeeEvidence = rhReceipts.map((item) => {
+            const nearest = rhHistoricalPrice.samples.reduce((best, sample) => {
+              const delta = Math.abs(Number(sample[0]) / 1000 - item.block_time);
+              return !best || delta < best.delta ? { time: Number(sample[0]) / 1000, price: Number(sample[1]), delta } : best;
+            }, null);
+            return {
+              ...item,
+              historical_eth_usd: nearest?.price ?? null,
+              historical_price_sample_time: nearest ? new Date(nearest.time * 1000).toISOString() : null,
+              historical_price_delta_seconds: nearest?.delta ?? null,
+              fee_usd_at_nearest_historical_sample: nearest ? item.fee_eth * nearest.price : null,
+              historical_price_source: nearest ? "CoinGecko Robinhood WETH/USD hourly sample; WETH proxy for native ETH" : "UNAVAILABLE",
+            };
+          });
+
           const v3PoolChecks = await Promise.all([
             ["USDG_WETH", USDG, WETH],
             ["WETH_NBB", WETH, NBB],
@@ -339,6 +420,7 @@ jobs:
             liquidation: {
               USDG_to_NBB_Uniswap_V3_pool_checks: v3PoolChecks,
               Relay_cross_chain_quote_smoke_tests: relaySmokeQuotes,
+              Robinhood_recent_receipt_fee_evidence: { lookback_blocks: 10000000, log_errors: rhLogErrors, receipts: rhReceiptFeeEvidence },
               Jupiter_NBD_to_USDC_unsigned_simulations: sizeQuotes,
               Pons_NBB_to_USDG: {
                 amount_nbb: fmt(nbbSellRaw, 18),
@@ -363,6 +445,7 @@ jobs:
                 ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
                 ...(v3PoolChecks.some((item) => !item.exists) ? ["The configured 1% Pons V3 USDG→WETH→NBB route is missing at least one required pool."] : []),
                 ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
+                ...(rhReceiptFeeEvidence.some((item) => item.fee_usd_at_nearest_historical_sample === null) ? ["Historical Robinhood ETH gas valuation is unavailable for one or more receipt rows; retain native ETH fees only."] : []),
                 "Two-sided cross-chain settlement and all-in realized fees are not proven by these market and wallet diagnostics.",
                 "Jupiter reports priceImpactPct=-1 and guaranteedPrice=false on this route; unsigned simulation is diagnostic, not an execution guarantee.",
               ],
