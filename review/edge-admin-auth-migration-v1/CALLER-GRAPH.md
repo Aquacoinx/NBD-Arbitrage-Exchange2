@@ -97,3 +97,7 @@ allowlisted user JWT.
 
 No production function, secret, gateway setting, application/business database record, or trading
 control was changed during this audit.
+
+## Production baseline re-check
+
+A fresh read-only comparison against the deployed Edge Function list matched all 29 manifest versions and original `verify_jwt` values (29/29). The review candidate has not been deployed; the live production configuration remains unchanged.
