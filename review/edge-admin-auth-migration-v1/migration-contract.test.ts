@@ -30,14 +30,15 @@ const FUNCTIONS = [
   "transaction-settlement-evidence-reader",
   "cross-chain-two-sided-settlement-reconciler",
   "round-cycle-realized-pnl-audit",
+  "nbd-nbb-internal-conversion-quote",
 ];
 
 function source(slug: string): string {
   return Deno.readTextFileSync(new URL(`../../supabase/functions/${slug}/index.ts`, import.meta.url));
 }
 
-Deno.test("all 29 protected Edge Functions use the shared verified-admin gate", () => {
-  assertEquals(FUNCTIONS.length, 29);
+Deno.test("all 30 protected Edge Functions use the shared verified-admin gate", () => {
+  assertEquals(FUNCTIONS.length, 30);
   for (const slug of FUNCTIONS) {
     const text = source(slug);
     assert(text.includes('../_shared/admin-auth.ts'), `${slug}: shared helper import missing`);
@@ -74,7 +75,7 @@ Deno.test("shared helper does not identify administrators using service-role cre
   assert(!helper.includes("NBD_ADMIN_PASSWORD"), "legacy password fallback must not exist");
 });
 
-Deno.test("all 28 protected admin functions require platform JWT verification", () => {
+Deno.test("all 30 protected admin functions require platform JWT verification", () => {
   const config = Deno.readTextFileSync(new URL("../../supabase/config.toml", import.meta.url));
   for (const slug of FUNCTIONS) {
     const section = config.split(`[functions.${slug}]`)[1]?.split("\n\n")[0] ?? "";
