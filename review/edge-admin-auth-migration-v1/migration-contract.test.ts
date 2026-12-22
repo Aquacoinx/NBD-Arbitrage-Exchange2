@@ -90,3 +90,35 @@ Deno.test("Solana USDC and ERC-20 Transfer identifiers use canonical values", ()
     assert(source(slug).includes(transferTopic), `${slug}: canonical ERC-20 Transfer topic missing`);
   }
 });
+
+
+Deno.test("rollback rehearsal verifies all 28 pristine originals against the deployed SHA-256 manifest", async () => {
+  const manifestText = await Deno.readTextFile(
+    new URL("../../supabase/functions/deployed-source-manifest.json", import.meta.url),
+  );
+  const manifest = JSON.parse(manifestText);
+  assertEquals(manifest.functions.length, 28);
+
+  for (const entry of manifest.functions) {
+    const originalPath = new URL(
+      `../../supabase/functions/_deployed_originals/${entry.slug}/index.ts`,
+      import.meta.url,
+    );
+    const candidatePath = new URL(
+      `../../supabase/functions/${entry.slug}/index.ts`,
+      import.meta.url,
+    );
+    const original = await Deno.readTextFile(originalPath);
+    const candidate = await Deno.readTextFile(candidatePath);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(original));
+    const actualHash = [...new Uint8Array(digest)]
+      .map((value) => value.toString(16).padStart(2, "0"))
+      .join("");
+
+    assertEquals(actualHash, entry.sha256, `${entry.slug}: preserved original differs from deployed manifest`);
+    assert(original.length > 0, `${entry.slug}: rollback source is empty`);
+    assert(candidate.length > 0, `${entry.slug}: candidate restore destination is missing`);
+    // Dry run only: the verified original is mapped to its candidate destination.
+    // No file is overwritten and no production deployment is performed.
+  }
+});
