@@ -149,32 +149,38 @@ function buildCostAudit(legs:any[],startUsdcRaw:string,finalUsdcRaw:string,relay
 }
 
 
-async function ponsV3RouteQuote(direction:"NBB_TO_USDG"|"USDG_TO_NBB",inputRaw:string,slippageBps:number,id:string){
- const base=Deno.env.get("SUPABASE_URL")??"",service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
- if(!base||!service)throw new Error("Supabase service configuration missing for internal Pons V3 quote call.");
- const amount=direction==="NBB_TO_USDG"?formatUnitsRaw(inputRaw,18):formatUnitsRaw(inputRaw,6);
- const param=direction==="NBB_TO_USDG"?"nbb_amount":"usdg_amount";
- const endpoint=base+"/functions/v1/pons-v3-usdg-nbb-route-quote?"+param+"="+encodeURIComponent(amount);
- const r=await fetch(endpoint,{method:"GET",headers:{apikey:service,Authorization:"Bearer "+service,Accept:"application/json"},signal:AbortSignal.timeout(35000)});
+async function ponsV2CurveQuote(req:Request,direction:"NBB_TO_USDG"|"USDG_TO_NBB",inputRaw:string,slippageBps:number,id:string){
+ const base=Deno.env.get("SUPABASE_URL")??"";
+ if(!base)throw new Error("Supabase URL missing for internal Pons V2 curve quote call.");
+ const usdgAmount=direction==="USDG_TO_NBB"?formatUnitsRaw(inputRaw,6):"0.3";
+ const nbbAmount=direction==="NBB_TO_USDG"?formatUnitsRaw(inputRaw,18):"100000";
+ const endpoint=base+"/functions/v1/pons-v2-usdg-nbb-curve-quote?usdg_amount="+encodeURIComponent(usdgAmount)+"&nbb_amount="+encodeURIComponent(nbbAmount);
+ const r=await fetch(endpoint,{method:"GET",headers:forwardedAdminHeaders(req),signal:AbortSignal.timeout(35000)});
  const raw=await r.text();let body:any=null;try{body=JSON.parse(raw);}catch{}
- if(!r.ok||body?.ok!==true)throw new Error("Pons V3 quote service failed ("+r.status+"): "+String(raw).slice(0,500));
- if(Number(body.chain_id)!==RH||body.pool_identity_verified!==true)throw new Error("Pons V3 chain or pool identity verification failed.");
+ if(!r.ok||body?.ok!==true)throw new Error("Pons V2 curve quote service failed ("+r.status+"): "+String(raw).slice(0,500));
+ if(Number(body.chain_id)!==RH||body.curve_resolution?.verified_from_factory_receipt!==true||body.curve_state?.is_active!==true)
+   throw new Error("Pons V2 NBB curve is not verified active for this quote.");
  const selected=direction==="NBB_TO_USDG"?body.quotes?.nbb_to_usdg:body.quotes?.usdg_to_nbb;
- if(selected?.ok!==true)throw new Error("Pons V3 "+direction+" route unavailable: "+String(selected?.error??"No verified quote."));
- const outputRaw=String(direction==="NBB_TO_USDG"?selected.output_usdg_raw:selected.output_nbb_raw);
- if(!/^[1-9]\d*$/.test(inputRaw)||!/^[1-9]\d*$/.test(outputRaw))throw new Error("Pons V3 returned invalid raw input/output amounts.");
+ if(selected?.ok!==true)throw new Error("Pons V2 "+direction+" curve quote unavailable: "+String(selected?.error??"No quote."));
+ const outputRaw=String(selected.output_raw);
+ if(!/^[1-9]\\d*$/.test(inputRaw)||!/^[1-9]\\d*$/.test(outputRaw))throw new Error("Pons V2 returned invalid raw input/output amounts.");
  const block=String(body.observed_block??"");
- if(!/^\d+$/.test(block))throw new Error("Pons V3 quote is missing its observed Robinhood block.");
+ if(!/^\\d+$/.test(block))throw new Error("Pons V2 quote is missing its observed Robinhood block.");
  const minOutput=(BigInt(outputRaw)*BigInt(10000-slippageBps))/10000n;
- if(minOutput<=0n)throw new Error("Pons V3 slippage-protected minimum output rounded to zero.");
+ if(minOutput<=0n)throw new Error("Pons V2 slippage-protected minimum output rounded to zero.");
  const inputAsset=direction==="NBB_TO_USDG"?NBB:USDG,outputAsset=direction==="NBB_TO_USDG"?USDG:NBB;
- const route=direction==="NBB_TO_USDG"?["NBB","WETH","USDG"]:["USDG","WETH","NBB"];
- const first=selected.first_hop??{},second=selected.second_hop??{};
- const q=normalize(id,"Pons V3 Quoter",RH,RH,inputAsset,outputAsset,inputRaw,outputRaw,
-   "pons-v3:"+block+":"+direction,[],{
+ const route=direction==="NBB_TO_USDG"?["NBB","USDG"]:["USDG","NBB"];
+ const q=normalize(id,"Pons V2 Bonding Curve",RH,RH,inputAsset,outputAsset,inputRaw,outputRaw,
+   "pons-v2-curve:"+block+":"+direction,[],{
     quote_found:true,observed_block:block,route_path:route,
-    pool_factory:body.factory,pool_fee_tier_units:body.fee_tier_units,pool_fee_tier_percent:body.fee_tier_percent,
-    pool_identity_verified:true,hop_quotes:[first,second],
+    curve_address:body.curve_address,curve_identity_verified:true,curve_active:true,
+    curve_quote_reserve_raw:body.curve_state.quote_reserve_raw,
+    graduation_threshold_raw:body.curve_state.graduation_threshold_raw,
+    curve_fee_bps:body.contract_fee_bps,creator_tax_bps:body.creator_tax_bps,
+    quote_output_includes_curve_fees_and_creator_tax:true,
+    estimated_gas_units:selected.gas_estimate??null,
+    estimated_gas_fee_wei:selected.estimated_gas_fee_wei??null,
+    gas_usd_valuation_status:"NOT_VALUED_NO_HISTORICAL_ETH_PRICE",
     min_output_raw:minOutput.toString(),quoted_output_raw:outputRaw,
     pons_slippage_bps:slippageBps,minimum_output_calculated:true,
     minimum_output_enforced_on_chain:false,diagnostic_only:true
@@ -199,8 +205,8 @@ Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("o
  const raw=BigInt(Math.round(usd*1e6)).toString(),jk=Deno.env.get("JUPITER_API_KEY")??"",rk=Deno.env.get("RELAY_API_KEY")??"";
  stage="entry_usdc_to_nbd";const a=await jup(USDC,NBD,raw,jk,stage);legs.push(a);if(!a.quote_verified)throw new Error("Jupiter entry quote missing output or traceable route identifier.");
  stage="entry_nbd_to_nbb";const b=await relay(SOL,RH,SW,RW,NBD,NBB,a.output_raw,rk,stage);legs.push(b);if(!b.quote_verified)throw new Error("Relay entry quote missing output or traceable request ID.");if(Number(b.reported_output_currency?.chainId)!==RH||String(b.reported_output_currency?.address??"").toLowerCase()!==NBB.toLowerCase())throw new Error("Relay entry output token identity mismatch.");
- stage="pons_v3_entry_quote";const c=await ponsV3RouteQuote("NBB_TO_USDG",b.output_raw,ponsSlippageBps,"entry_nbb_to_usdg");legs.push(c);
- stage="pons_v3_return_quote";const d=await ponsV3RouteQuote("USDG_TO_NBB",c.output_raw,ponsSlippageBps,"return_usdg_to_nbb");legs.push(d);
+ stage="pons_v2_entry_quote";const c=await ponsV2CurveQuote(req,"NBB_TO_USDG",b.output_raw,ponsSlippageBps,"entry_nbb_to_usdg");legs.push(c);
+ stage="pons_v2_return_quote";const d=await ponsV2CurveQuote(req,"USDG_TO_NBB",c.output_raw,ponsSlippageBps,"return_usdg_to_nbb");legs.push(d);
  stage="return_nbb_to_nbd";const e=await relay(RH,SOL,RW,SW,NBB,NBD,d.output_raw,rk,stage);legs.push(e);if(!e.quote_verified)throw new Error("Relay return quote missing output or traceable request ID.");if(Number(e.reported_output_currency?.chainId)!==SOL||String(e.reported_output_currency?.address??"").toLowerCase()!==NBD.toLowerCase())throw new Error("Relay return output token identity mismatch.");
  stage="return_nbd_to_usdc";const baselineFinal=await jup(NBD,USDC,e.output_raw,jk,"return_nbd_to_usdc_baseline");if(!baselineFinal.quote_verified)throw new Error("Jupiter baseline final quote missing output or traceable route identifier.");const topupResult=await centralWalletTopup(e.output_raw,raw,jk,req,targetProfitBps);const topupRaw=topupResult.topup;const f=topupRaw>0n&&topupResult.finalQuote?{...topupResult.finalQuote,id:"return_nbd_to_usdc",sizing_quote_id:"central_wallet_topup_sizing"}:{...baselineFinal,id:"return_nbd_to_usdc",baseline_quote_id:"return_nbd_to_usdc_baseline"};const topupOpportunity=topupResult.opportunity;const topupDiagnostics=topupResult.diagnostics;legs.push(f);if(!f.quote_verified)throw new Error("Jupiter final quote missing output or traceable route identifier.");
  const expected=[["entry_usdc_to_nbd",USDC,NBD,SOL,SOL],["entry_nbd_to_nbb",NBD,NBB,SOL,RH],["entry_nbb_to_usdg",NBB,USDG,RH,RH],["return_usdg_to_nbb",USDG,NBB,RH,RH],["return_nbb_to_nbd",NBB,NBD,RH,SOL],["return_nbd_to_usdc",NBD,USDC,SOL,SOL]],m=new Map(legs.map(x=>[x.id,x]));const identity=expected.every(([id,ia,oa,ic,oc])=>{const q:any=m.get(id);return q&&q.input_asset===ia&&q.output_asset===oa&&q.input_chain_id===ic&&q.output_chain_id===oc&&q.quote_verified;});
