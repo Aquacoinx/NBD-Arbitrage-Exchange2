@@ -30,7 +30,7 @@ Jupiter USDC ↔ NBD and Pons NBB ↔ USDG remain independent trading routes. Th
 
 - `arbitrage.nbd_nbb_round_trips`: one record per participant round trip; two legs only.
 - `arbitrage.nbd_nbb_round_trip_events`: append-only evidence history.
-- Existing creator-fee revenue and payout-reserve ledgers remain separate. Only central-wallet deposits with an independently verified exact token delta and independent USD valuation count as available treasury funds. The allocation RPC applies 70% to outstanding startup recovery and 30% to working capital until startup capital is recovered; after recovery, 100% is working capital. The payout reserve is credited only after deposit amount and USD value are both verified.
+- Existing creator-fee revenue and payout-reserve ledgers remain separate. Only central-wallet deposits with an independently verified exact token delta and independent USD valuation count as available treasury funds. A separate immutable creator-fee recovery ledger tracks the $30 startup-recovery target. The allocation RPC applies 70% to the remaining target and 30% to working capital; any 70% share above the remaining target also moves to working capital. After the $30 target is recovered, 100% is working capital. The payout reserve is credited only after deposit amount and USD value are both verified.
 
 ## Safety
 
