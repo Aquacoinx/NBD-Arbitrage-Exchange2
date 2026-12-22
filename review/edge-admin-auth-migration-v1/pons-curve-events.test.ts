@@ -185,6 +185,11 @@ Deno.test("Pons scan-only reconciliation advances checkpoints without persisting
   const source = Deno.readTextFileSync(new URL("../../supabase/functions/pons-v2-fee-verification-pipeline/index.ts", import.meta.url));
   const requiredGuards = [
     'const scanOnly = u.searchParams.get("scan_only") === "true";',
+    'if (requestedAction === "scan_only_capability")',
+    'scan_only_guard_version:1',
+    'fee_credit_events:"SKIP_INSERT_UPSERT"',
+    'withdrawal_reconciliation_reports:"SKIP_INSERT_UPSERT"',
+    'scan_checkpoints:"ALLOW_CREATE_UPDATE"',
     'if(scanOnly) return {stored:0,error:null,status:"SKIPPED_SCAN_ONLY"};',
     'persistFeeCreditEvents(tradeTxHash,escrowCreditsDetailed,scanOnly)',
     'if(!persistReport) return {...report,persistence:{status:"SKIPPED_SCAN_ONLY"}};',
@@ -195,5 +200,15 @@ Deno.test("Pons scan-only reconciliation advances checkpoints without persisting
   }
   if (!source.includes('checkpointRequest(base+"?on_conflict=scan_key"')) {
     throw new Error("Scan-only mode must retain durable checkpoint writes");
+  }
+  const runner = Deno.readTextFileSync(new URL("../../.github/workflows/pons-scan-only-historical-reconciliation.yml", import.meta.url));
+  if (!runner.includes("workflow_dispatch:")) throw new Error("Pons scan runner must be manually triggered");
+  if (runner.includes("\\n  pull_request:") || runner.includes("\\n  push:")) throw new Error("Pons scan runner must not accept PR or push triggers");
+  if (!runner.includes("environment: pons-historical-scan") ||
+      !runner.includes("secrets.SUPABASE_SERVICE_ROLE_KEY") ||
+      !runner.includes("RUN_SCAN_ONLY") ||
+      !runner.includes("FEE_CREDIT_ROWS_CHANGED_DURING_SCAN_ONLY") ||
+      !runner.includes("WITHDRAWAL_REPORT_ROWS_CHANGED_DURING_SCAN_ONLY")) {
+    throw new Error("Restricted runner is missing a required guard");
   }
 });
