@@ -97,12 +97,12 @@ Deno.test("Solana USDC and ERC-20 Transfer identifiers use canonical values", ()
 });
 
 
-Deno.test("rollback rehearsal verifies all 29 preserved originals and restore destinations", async () => {
+Deno.test("rollback rehearsal verifies all 30 preserved originals and restore destinations", async () => {
   const manifestText = await Deno.readTextFile(
     new URL("../../supabase/functions/deployed-source-manifest.json", import.meta.url),
   );
   const manifest = JSON.parse(manifestText);
-  assertEquals(manifest.functions.length, 29);
+  assertEquals(manifest.functions.length, 30);
 
   for (const entry of manifest.functions) {
     const originalPath = new URL(
