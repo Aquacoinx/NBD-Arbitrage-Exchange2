@@ -2,6 +2,8 @@
 
 Captured read-only from Supabase project `crcjqloicrucpygrzszb` on 2026-12-22. Each pristine file is stored under `supabase/functions/_deployed_originals/<function>/index.ts`. Hashes below are the Supabase Edge Function bundle SHA-256 returned by the source export API; they are recorded for provenance and are not represented as per-file SHA-256 values.
 
+The machine-readable `supabase/functions/deployed-source-manifest.json` also stores `preserved_source_sha256` for every original file. CI recomputes each raw source hash and checks it against that field; `deployed_bundle_sha256` is checked separately against the live Supabase bundle metadata. All 28 live function sources were compared byte-for-byte with their preserved originals during this review.
+
 | Function | Deployed version | Bundle SHA-256 |
 |---|---:|---|
 | `central-wallet-capital-refresh` | 2 | `8e406b443fa29ec71e775ae66acae60e7ee60041a2bea9c696b38cf938f70115` |
