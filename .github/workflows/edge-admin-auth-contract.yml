@@ -348,17 +348,21 @@ jobs:
             };
           });
 
-          const v3PoolChecks = await Promise.all([
-            ["USDG_WETH", USDG, WETH],
-            ["WETH_NBB", WETH, NBB],
-          ].map(async ([pair, tokenA, tokenB]) => {
-            const fee = 10000;
-            const data = "0x1698ee82" + word(tokenA) + word(tokenB) + BigInt(fee).toString(16).padStart(64, "0");
-            const pool = await ethCall(V3_FACTORY, data);
-            const address = pool === "0x" ? null : "0x" + pool.slice(-40);
-            const exists = !!address && address.toLowerCase() !== "0x0000000000000000000000000000000000000000";
-            return { pair, fee_bps: fee, pool_address: exists ? address : null, exists };
-          }));
+          const V3_FEE_TIERS = [100, 500, 3000, 10000];
+          const v3PoolChecks = await Promise.all(
+            [["USDG_WETH", USDG, WETH], ["WETH_NBB", WETH, NBB]].flatMap(([pair, tokenA, tokenB]) =>
+              V3_FEE_TIERS.map(async (fee) => {
+                const data = "0x1698ee82" + word(tokenA) + word(tokenB) + BigInt(fee).toString(16).padStart(64, "0");
+                const pool = await ethCall(V3_FACTORY, data);
+                const address = pool === "0x" ? null : "0x" + pool.slice(-40);
+                const exists = !!address && address.toLowerCase() !== "0x0000000000000000000000000000000000000000";
+                return { pair, fee_bps: fee, pool_address: exists ? address : null, exists };
+              })
+            )
+          );
+          const v3UsdWethPools = v3PoolChecks.filter((item) => item.pair === "USDG_WETH" && item.exists);
+          const v3WethNbbPools = v3PoolChecks.filter((item) => item.pair === "WETH_NBB" && item.exists);
+          const v3RoutePoolAvailable = v3UsdWethPools.length > 0 && v3WethNbbPools.length > 0;
 
           const [nbbBalanceHex, usdgBalanceHex, nbbAllowanceHex, usdgAllowanceHex, ethBalanceHex, gasPriceHex,
                  ponsReserveHex, ponsFeeHex, creatorTaxHex] = await Promise.all([
@@ -563,6 +567,7 @@ jobs:
             },
             liquidation: {
               USDG_to_NBB_Uniswap_V3_pool_checks: v3PoolChecks,
+              USDG_to_NBB_Uniswap_V3_route_pool_available: v3RoutePoolAvailable,
               Relay_cross_chain_quote_smoke_tests: relaySmokeQuotes,
               Robinhood_recent_receipt_fee_evidence: { lookback_blocks: Number(rhLookbackBlocks), log_errors: rhLogErrors, receipts: rhReceiptFeeEvidence },
               Solana_recent_receipt_fee_evidence: solReceiptFeeEvidence,
@@ -594,7 +599,7 @@ jobs:
                 ...(nbb.confidence !== "high" || nbbLiquidity < 1000 || nbbVolume < 100 ? ["NBB Crius reference is low-confidence or below liquidity/volume thresholds."] : []),
                 ...(Number(geckoNbbAttrs.volume_usd?.h24 ?? 0) < 100 ? ["NBB GeckoTerminal pool has insufficient 24h volume."] : []),
                 ...(Number(geckoNbbAttrs.base_token_price_usd ?? 0) > 0 && nbbSpot > 0 && Math.abs(Number(geckoNbbAttrs.base_token_price_usd) / nbbSpot - 1) > 0.02 ? ["Crius and GeckoTerminal NBB prices differ by more than 2%; price reference is disputed."] : []),
-                ...(v3PoolChecks.some((item) => !item.exists) ? ["The configured 1% Pons V3 USDG→WETH→NBB route is missing at least one required pool."] : []),
+                ...(!v3RoutePoolAvailable ? ["No USDG/WETH plus WETH/NBB Pons V3 pool combination was found across 0.01%, 0.05%, 0.30% and 1.00% fee tiers."] : []),
                 ...(relaySmokeQuotes.some((item) => !item.quote_found) ? ["Relay returned no route for one or both configured NBB↔NBD smoke-test sizes."] : []),
                 ...(!usdcToNbdEntryQuote.ok ? ["Jupiter USDC→NBD entry quote/simulation failed for the available test amount."] : []),
                 ...(nbbAllowanceRaw < nbbRaw ? ["Pons NBB→USDG quote covers only the current allowance, not the full NBB wallet inventory; no approval was changed."] : []),
