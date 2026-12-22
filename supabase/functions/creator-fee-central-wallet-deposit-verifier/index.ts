@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { adminAuthFailure } from "../_shared/admin-auth.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -85,8 +86,7 @@ async function verifySolana(row:any,signature:string) {
 Deno.serve(async(req:Request)=>{
   if(req.method==="OPTIONS") return new Response("ok",{headers:H});
   if(req.method!=="POST") return new Response(JSON.stringify({ok:false,error:"POST required",read_only:true}),{status:405,headers:H});
-  const adminSecret=Deno.env.get("NBD_ADMIN_PASSWORD");
-  if(!adminSecret || req.headers.get("x-admin-password")!==adminSecret) return new Response(JSON.stringify({ok:false,error:"Admin authentication failed or NBD_ADMIN_PASSWORD is not configured"}),{status:401,headers:H});
+  const authFailure=await adminAuthFailure(req);if(authFailure)return authFailure;
   if(!SUPABASE_URL || !SERVICE_KEY) return new Response(JSON.stringify({ok:false,error:"Supabase service configuration missing"}),{status:500,headers:H});
   try {
     const body=await req.json();
