@@ -1,0 +1,48 @@
+# Deployed Edge Function caller trace
+
+Project: `crcjqloicrucpygrzszb`
+Review branch: `review/edge-admin-auth-migration-v1`
+Scope: all 28 affected deployed Edge Functions plus the other 72 active Edge Functions and active `cron.job` entries, read-only.
+
+## Direct references found inside the 28 affected functions
+
+| Caller | Callee(s) referenced in source |
+|---|---|
+| `central-wallet-capital-refresh` | `central-wallet-balance-snapshot`, `central-wallet-sell-valuation`, `central-wallet-capital-allocator` |
+| `central-wallet-capital-plan` | `central-wallet-balance-snapshot` |
+| `central-wallet-nbd-valuation-pipeline` | `central-wallet-sell-valuation`, `central-wallet-nbd-balance-refresh` |
+| `capital-readiness-smoke-test` | `central-wallet-capital-allocator`, `queue-capital-coverage-gate`, `outgoing-funds-recovery-gate` |
+| `queue-capital-coverage-gate` | `central-wallet-capital-allocator` |
+| `round-cycle-route-readiness-gate` | `round-cycle-live-six-leg-preflight` |
+| `admin-creator-fee-funding-dashboard` | `creator-fee-central-wallet-deposit-verifier` |
+| `creator-fee-admin-workflow` | `creator-fee-central-wallet-deposit-verifier` |
+| `round-cycle-live-six-leg-preflight` | `central-wallet-sell-valuation`, `central-wallet-nbd-balance-refresh` |
+| `chain-settlement-reconciliation-writer` | `transaction-settlement-evidence-reader` |
+| `round-cycle-realized-pnl-audit` | `relay-message-correlation-verifier` |
+
+These source references are candidate call edges; the exact request method, payload, and authentication headers must be preserved and tested when the candidate patch is applied.
+
+## Other active Edge Functions
+
+All 72 other active Edge Function sources were fetched and checked for literal references to any of the 28 affected function slugs. No literal caller references were found. This does not prove the absence of dynamically constructed URLs, external callers, or calls made through a generic dispatcher.
+
+## Active scheduled jobs
+
+Read-only inspection of `cron.job` found six active jobs:
+
+- Jobs 1–4 run SQL functions for round-cycle batch closure, scheduler dispatch, confirmation expiry, and pending confirmation refresh. None directly invokes one of the 28 affected Edge Function endpoints.
+- Jobs 5–6 invoke `recovery-audit-external-anchor` and `recovery-audit-bitcoin-proof-verifier`, respectively. Neither endpoint is in the 28-function migration scope.
+
+No active cron job directly targets any of the 28 affected functions. The scheduler SQL functions still require separate source review to determine whether they dispatch work indirectly through a queue or another service.
+
+## Authentication migration constraints
+
+- The first-party parent-to-child call chain in `central-wallet-capital-refresh` currently forwards the legacy `x-admin-password` header. Candidate migration must forward the original user Bearer JWT and have every child independently verify it.
+- Other identified parent-child edges must be reviewed for the same pattern before patching.
+- Do not treat a service-role JWT as an administrator.
+- No scheduler or machine caller may be silently granted the human-admin allowlist. If a legitimate machine caller is discovered, give it a separately scoped service-to-service credential and explicit tests.
+- No deployment, secret changes, database writes, or production behavior changes were performed as part of this trace.
+
+## Completeness boundary
+
+The scan detects literal function-slug references in deployed Edge Function source and direct HTTP cron targets. It cannot prove the absence of dynamically assembled URLs, calls from Vercel or other external systems, or indirect dispatch hidden behind SQL functions. These require separate caller evidence before deployment approval.
