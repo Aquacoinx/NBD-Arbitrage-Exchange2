@@ -182,3 +182,7 @@ The `CurveBuy` event topic matches the event signature documented publicly by Po
 - `47XaYGZj9SyPkmuReCBF7gjjwvan5PMTuSUMMFsbPGtpvMTbqbWcYoH5FhbQA7JKh826hT9SCDkK3beS5eaTvdPm`: SUCCESS; no NBD/USDC token delta; fee 5,000 lamports (0.000005 SOL); nearest hourly SOL/USD $56.9873 was 336 seconds from the block timestamp; estimated fee $0.000285.
 
 All USD gas values above use the nearest hourly price sample, not a tick-level oracle observation. Native receipt fees are authoritative in ETH/lamports; the USD conversions are approximate. None of these transactions has a cycle-leg or two-sided settlement link, so none is eligible for realized arbitrage P&L.
+
+### Full-inventory Pons allowance boundary
+
+The latest read-only quote uses 100,000 NBB because the current Pons allowance is 100,000 NBB while the wallet holds approximately 14,653,938.677722 NBB. Allowance coverage is about 0.6824% of the wallet balance. The 100,000-NBB quote is therefore a small diagnostic only; a full-inventory NBB→USDG quote was not run. No approval was requested or changed. The full-inventory route remains blocked until allowance coverage and the contract's output protection are independently validated.
