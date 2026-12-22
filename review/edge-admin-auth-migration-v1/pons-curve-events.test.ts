@@ -3,6 +3,8 @@ import {
   PONS_V2_CURVE_EVENT_TOPICS,
   PONS_V2_CURVE_TRADE_ABI,
   PONS_V2_FACTORY_LIFECYCLE_TOPICS,
+  PONS_V2_HOOK_EVENT_ABI,
+  PONS_V2_HOOK_EVENT_TOPICS,
 } from "../../supabase/functions/_shared/pons-v2-curve-events.ts";
 
 const MASK64 = (1n << 64n) - 1n;
@@ -162,4 +164,18 @@ Deno.test("read-only CI workflow uses the same Pons V2 event topic constants", (
   for (const [name, topic] of Object.entries(PONS_V2_FACTORY_LIFECYCLE_TOPICS)) {
     if (!workflow.includes(topic)) throw new Error("Workflow topic drift: " + name);
   }
+});
+
+Deno.test("Pons V2 graduated-hook event topics match documented signatures", () => {
+  const signatures = {
+    PoolRegistered: "PoolRegistered(bytes32,address,address,address)",
+    HookFeeCollected: "HookFeeCollected(bytes32,address,uint256,uint256)",
+    PoolFeesSwept: "PoolFeesSwept(bytes32,uint256,uint256,uint256,uint256)",
+  };
+  for (const [name, signature] of Object.entries(signatures)) {
+    if (keccak256(signature) !== PONS_V2_HOOK_EVENT_TOPICS[name as keyof typeof PONS_V2_HOOK_EVENT_TOPICS]) {
+      throw new Error(name + " topic0 mismatch");
+    }
+  }
+  if (PONS_V2_HOOK_EVENT_ABI.length !== 3) throw new Error("Expected three graduated-hook event definitions");
 });
