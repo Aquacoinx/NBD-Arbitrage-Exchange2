@@ -31,6 +31,8 @@ jobs:
       - name: Type-check shared authorization helper, all 29 protected functions and two diagnostic candidates
         run: |
           deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/admin-auth.ts
+          deno check --node-modules-dir=auto --no-lock supabase/functions/_shared/service-role-auth.ts
+          deno check --node-modules-dir=auto --no-lock supabase/functions/pons-v2-fee-verification-pipeline/index.ts
           failures=0
           for function in \
             central-wallet-capital-refresh central-wallet-balance-snapshot central-wallet-sell-valuation central-wallet-capital-allocator central-wallet-capital-plan central-wallet-funding-admin central-wallet-nbd-balance-refresh central-wallet-nbd-valuation-pipeline capital-readiness-smoke-test startup-capital-dashboard startup-capital-recovery-verifier queue-capital-coverage-gate outgoing-funds-recovery-gate round-cycle-route-readiness-gate admin-creator-fee-funding-dashboard creator-fee-admin-workflow creator-fee-central-wallet-deposit-verifier creator-fee-deposit-valuation nbd-admin nbd-verify nbd-relay-sequential-cycle-evaluator nbd-independent-inventory-evaluator pons-v3-usdg-nbb-route-quote cross-chain-recovery-qualification-gate internal-cross-chain-route-feasibility-engine round-cycle-live-six-leg-preflight relay-message-correlation-verifier chain-settlement-reconciliation-writer transaction-settlement-evidence-reader cross-chain-two-sided-settlement-reconciler round-cycle-realized-pnl-audit; do
@@ -50,11 +52,12 @@ jobs:
           fi
       - name: Type-check migration contract tests
         run: |
+          deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/pons-machine-auth.test.ts
           deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
           deno check --node-modules-dir=auto --no-lock review/edge-admin-auth-migration-v1/migration-contract.test.ts
       - name: Run authorization and migration contract tests
         run: |
-          deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions,supabase/config.toml review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
+          deno test --node-modules-dir=auto --no-lock --allow-read=supabase/functions,supabase/config.toml review/edge-admin-auth-migration-v1/pons-machine-auth.test.ts review/edge-admin-auth-migration-v1/admin-auth.test.ts review/edge-admin-auth-migration-v1/migration-contract.test.ts
       - name: Probe live Supabase Auth getUser rejection path
         env:
           SUPABASE_URL: https://crcjqloicrucpygrzszb.supabase.co
