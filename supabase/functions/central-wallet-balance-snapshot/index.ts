@@ -60,7 +60,7 @@ Deno.serve(async(req:Request)=>{
       rpc(SOL_RPC,"getTokenAccountsByOwner",[SOL_WALLET,{programId:"TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"},{encoding:"jsonParsed",commitment:"finalized"}]),
       rest("inventory?select=chain,token_address,token_symbol,reserved_amount,token_decimals"),
       rest("central_wallet_funding_deposits?select=chain,token_address,token_symbol"),
-      rest("creator_fee_revenue_ledger?select=id,deposit_status,deposit_amount_verified_raw,deposit_amount_verified_at,deposit_valuation_status,deposit_valuation_snapshot,deposit_value_verified_at,central_wallet_deposit_tx_hash,deposit_verified_at,deposit_verification_source"),
+      rest("creator_fee_revenue_ledger?select=id,deposit_status,deposit_amount_verified_raw,deposit_amount_verified_at,deposit_valuation_status,deposit_valuation_snapshot,deposit_value_verified_at,treasury_allocation_status,treasury_allocation_snapshot,central_wallet_deposit_tx_hash,deposit_verified_at,deposit_verification_source"),
       rest("creator_payout_reserve_ledger?select=source_type,source_id,direction,amount_usd,status")
     ]);
     if(BigInt(String(chainId))!==4663n) throw new Error("Robinhood RPC chain ID mismatch");
@@ -109,12 +109,16 @@ Deno.serve(async(req:Request)=>{
       const eligible=trip.status==="valued"&&trip.net_pnl_verified===true&&trip.initial_valuation_verified===true&&trip.final_valuation_verified===true&&trip.settlement_evidence_verified===true&&trip.verified_costs_complete===true&&Number(trip.net_return_bps)>=200&&Number(trip.net_return_bps)<=500;
       const amount=Number(trip.participant_payout_nbd_amount??0);
       const payoutUsd=Number(trip.participant_payout_usdc??0);
-      const fullyVerifiedFeeIds=new Set((creatorFees??[]).filter((f:any)=>f.deposit_status==="verified"&&!!f.deposit_amount_verified_raw&&!!f.deposit_amount_verified_at&&f.deposit_valuation_status==="verified"&&!!f.deposit_value_verified_at&&!!f.central_wallet_deposit_tx_hash&&!!f.deposit_verified_at&&f.deposit_verification_source==="independent_chain_receipt_verifier"&&f.deposit_valuation_snapshot?.independent_sources_passed===true&&String(f.deposit_valuation_snapshot?.input_amount_raw??"")===String(f.deposit_amount_verified_raw)).map((f:any)=>String(f.id)));
+      const fullyVerifiedFees=(creatorFees??[]).filter((f:any)=>f.deposit_status==="verified"&&!!f.deposit_amount_verified_raw&&!!f.deposit_amount_verified_at&&f.deposit_valuation_status==="verified"&&!!f.deposit_value_verified_at&&!!f.central_wallet_deposit_tx_hash&&!!f.deposit_verified_at&&f.deposit_verification_source==="independent_chain_receipt_verifier"&&f.deposit_valuation_snapshot?.independent_sources_passed===true&&String(f.deposit_valuation_snapshot?.input_amount_raw??"")===String(f.deposit_amount_verified_raw));
+      const allocatedFees=fullyVerifiedFees.filter((f:any)=>f.treasury_allocation_status==="posted");
       const postedReserve=(creatorReserve??[]).filter((x:any)=>x.status==="posted");
-      const feeCredits=postedReserve.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&fullyVerifiedFeeIds.has(String(x.source_id))).reduce((n:number,x:any)=>n+Number(x.amount_usd??0),0);
-      const payoutDebits=postedReserve.filter((x:any)=>x.source_type==="payout"&&x.direction==="debit").reduce((n:number,x:any)=>n+Number(x.amount_usd??0),0);
+      const sumUsd=(xs:any[])=>xs.reduce((n:number,x:any)=>n+Number(x.amount_usd??0),0);
+      const reserveMismatches=allocatedFees.filter((f:any)=>!Number.isFinite(Number(f.treasury_allocation_snapshot?.working_capital_posted_usd))||Math.abs(sumUsd(postedReserve.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&String(x.source_id)===String(f.id)))-Number(f.treasury_allocation_snapshot.working_capital_posted_usd))>0.00000001);
+      const validFeeIds=new Set(allocatedFees.filter((f:any)=>!reserveMismatches.includes(f)).map((f:any)=>String(f.id)));
+      const feeCredits=sumUsd(postedReserve.filter((x:any)=>x.source_type==="creator_fee_allocation"&&x.direction==="credit"&&validFeeIds.has(String(x.source_id))));
+      const payoutDebits=sumUsd(postedReserve.filter((x:any)=>x.source_type==="payout"&&x.direction==="debit"));
       const creatorFeeReserveAvailable=Math.max(0,feeCredits-payoutDebits);
-      const creatorFeeReserveSufficient=Number.isFinite(payoutUsd)&&payoutUsd>0&&creatorFeeReserveAvailable>=payoutUsd;
+      const creatorFeeReserveSufficient=fullyVerifiedFees.length>0&&allocatedFees.length===fullyVerifiedFees.length&&reserveMismatches.length===0&&Number.isFinite(payoutUsd)&&payoutUsd>0&&creatorFeeReserveAvailable>=payoutUsd;
       const queueRows=await rest("trade_queue?id=eq."+encodeURIComponent(String(trip.queue_id))+"&select=id,user_id,wallet_id");
       const queue=Array.isArray(queueRows)?queueRows[0]:null;
       let destination:any=null;
@@ -129,7 +133,7 @@ Deno.serve(async(req:Request)=>{
       const destinationValid=!!queue&&queue.user_id===trip.participant_user_id&&destination?.chain==="solana"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(destination.wallet_address??""));
       const fundsSufficient=eligible&&destinationValid&&Number.isFinite(amount)&&amount>0&&Number.isFinite(availableNbd)&&availableNbd>=amount&&creatorFeeReserveSufficient;
       const payoutStatus=fundsSufficient?"wallet_funds_verified":eligible?"blocked":"not_eligible";
-      const snapshot={asset:"NBD",chain:"solana",token_address:NBD,central_wallet_address:SOL_WALLET,live_balance_nbd:liveNbd,reserved_balance_nbd:reservedNbd,available_balance_nbd:availableNbd,participant_payout_nbd:amount,participant_payout_usdc:payoutUsd,creator_fee_working_capital_reserve_available_usd:creatorFeeReserveAvailable,creator_fee_reserve_sufficient:creatorFeeReserveSufficient,verified_creator_fee_deposit_count:fullyVerifiedFeeIds.size,destination_wallet:destination?.wallet_address??null,observed_at:observedAt,solana_finalized_slot:String(solTokens.context.slot),balance_source:"solana_finalized_rpc_plus_verified_creator_fee_ledger"};
+      const snapshot={asset:"NBD",chain:"solana",token_address:NBD,central_wallet_address:SOL_WALLET,live_balance_nbd:liveNbd,reserved_balance_nbd:reservedNbd,available_balance_nbd:availableNbd,participant_payout_nbd:amount,participant_payout_usdc:payoutUsd,creator_fee_working_capital_reserve_available_usd:creatorFeeReserveAvailable,creator_fee_reserve_sufficient:creatorFeeReserveSufficient,verified_creator_fee_deposit_count:fullyVerifiedFees.length,treasury_allocated_fee_count:allocatedFees.length,treasury_reserve_mismatch_count:reserveMismatches.length,destination_wallet:destination?.wallet_address??null,observed_at:observedAt,solana_finalized_slot:String(solTokens.context.slot),balance_source:"solana_finalized_rpc_plus_verified_creator_fee_ledger"};
       const update=await rest("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId),"PATCH",{central_wallet_available_nbd:availableNbd,central_wallet_snapshot:snapshot,central_wallet_verified_at:observedAt,participant_payout_destination:destination?.wallet_address??null,payout_status:payoutStatus});
       if(!Array.isArray(update)||update.length!==1) throw new Error("Failed to persist central-wallet payout readiness snapshot");
       const event=await rest("nbd_nbb_round_trip_events","POST",{round_trip_id:roundTripId,event_type:"central_wallet_balance_verified",evidence:{eligible,participant_payout_nbd:amount,participant_payout_usdc:payoutUsd,available_balance_nbd:availableNbd,reserved_balance_nbd:reservedNbd,creator_fee_working_capital_reserve_available_usd:creatorFeeReserveAvailable,creator_fee_reserve_sufficient:creatorFeeReserveSufficient,destination_wallet:destination?.wallet_address??null,payout_status:payoutStatus,snapshot}});
