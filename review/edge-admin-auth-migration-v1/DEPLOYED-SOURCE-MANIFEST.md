@@ -2,7 +2,7 @@
 
 Captured read-only from Supabase project `crcjqloicrucpygrzszb` on 2026-12-22. Each pristine file is stored under `supabase/functions/_deployed_originals/<function>/index.ts`. Hashes below are the Supabase Edge Function bundle SHA-256 returned by the source export API; they are recorded for provenance and are not represented as per-file SHA-256 values.
 
-The machine-readable `supabase/functions/deployed-source-manifest.json` also stores `preserved_source_sha256` for every original file. CI recomputes each raw source hash and checks it against that field; `deployed_bundle_sha256` is checked separately against the live Supabase bundle metadata. The 28 original migration sources were compared byte-for-byte with their preserved originals. The additional Relay quote writer original has been exported and is undergoing the same hash verification.
+The machine-readable `supabase/functions/deployed-source-manifest.json` also stores `preserved_source_sha256` for every original file. CI recomputes each raw source hash and checks it against that field; `deployed_bundle_sha256` is checked separately against the live Supabase bundle metadata. All 29 live function sources have been compared byte-for-byte with their preserved originals; CI recomputes every raw source hash and enforces an exact match.
 
 | Function | Deployed version | Bundle SHA-256 |
 |---|---:|---|
@@ -36,7 +36,7 @@ The machine-readable `supabase/functions/deployed-source-manifest.json` also sto
 | `cross-chain-two-sided-settlement-reconciler` | 2 | `b939901af2bf58de1c286398e403d1bf6390402506c9f209ba2ee17eff7b9102` |
 | `round-cycle-realized-pnl-audit` | 21 | `98c9511c4ab8e2332be5ada1381487868c4006725f0efa96cc5c6831f1764ccc` |
 
-Total: 29 functions; the 29th raw source hash is being added after the current rollback-integrity CI run. These are immutable review baselines; do not edit them. Candidate patches belong in `supabase/functions/<function>/index.ts`. No function was deployed or changed in Supabase by this export.
+Total: 29/29 functions, with deployed bundle hashes and preserved raw-source hashes recorded separately. These are immutable review baselines; do not edit them. Candidate patches belong in `supabase/functions/<function>/index.ts`. No function was deployed or changed in Supabase by this export.
 
 ## Rollback procedure (documented, not executed)
 
