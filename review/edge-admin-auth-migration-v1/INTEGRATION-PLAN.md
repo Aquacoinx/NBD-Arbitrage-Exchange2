@@ -1,7 +1,6 @@
 # Supabase Edge Function administrator JWT migration
 
-Status: review-only candidate. This package is not deployed and does not modify
-Supabase functions, secrets, database rows, or production configuration.
+Status: review-only candidate. Candidate code and documentation are being repaired on this branch only. Nothing has been merged or deployed; no secrets, database rows, or production configuration have been changed.
 
 ## Shared authorization contract
 
