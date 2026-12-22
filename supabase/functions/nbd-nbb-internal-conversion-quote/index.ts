@@ -125,31 +125,40 @@ Deno.serve(async (req: Request) => {
     const outputSymbol=direction==="NBD_TO_NBB"?"NBB":"NBD";
     const sourcePrice=inputSymbol==="NBD"?nbdPrice.reference_price_usd:nbbPrice.reference_price_usd;
     const targetPrice=outputSymbol==="NBD"?nbdPrice.reference_price_usd:nbbPrice.reference_price_usd;
+    const sourceStock=inputSymbol==="NBD"?nbdStock:nbbStock;
+    const targetStock=outputSymbol==="NBD"?nbdStock:nbbStock;
+    const sourceInventorySufficient=sourceStock.verified && sourceStock.free>=amount;
+    if(!sourceInventorySufficient) blockers.push("Insufficient verified free source platform inventory for requested input");
     const outputFeePct=outputSymbol==="NBD"?2:4;
+    const feeAssumptionsVerified=false;
+    blockers.push("Output fee assumptions are modelling placeholders and are not independently verified; this reference calculation is not executable.");
     let indicative:any=null;
     if(sourcePrice && targetPrice && sourcePrice>0 && targetPrice>0) {
       const grossUsd=amount*sourcePrice;
       const grossOutput=grossUsd/targetPrice;
       const fee=grossOutput*(outputFeePct/100);
       const netOutput=grossOutput-fee;
-      const targetStock=outputSymbol==="NBD"?nbdStock:nbbStock;
+      const targetInventorySufficient=targetStock.verified && targetStock.free>=netOutput;
       indicative={input_symbol:inputSymbol,input_amount:amount,input_reference_price_usd:sourcePrice,
         input_reference_value_usd:grossUsd,output_symbol:outputSymbol,output_reference_price_usd:targetPrice,
         gross_output: grossOutput, output_fee_assumption_percent:outputFeePct,
+        output_fee_assumption_verified:feeAssumptionsVerified,
         output_fee_amount:fee, net_output:netOutput,
-        target_inventory_free:targetStock.free,
-        inventory_sufficient:targetStock.verified && targetStock.free>=netOutput,
+        source_inventory_free:sourceStock.free,source_inventory_sufficient:sourceInventorySufficient,
+        target_inventory_free:targetStock.free,target_inventory_sufficient:targetInventorySufficient,
+        inventory_sufficient:sourceInventorySufficient&&targetInventorySufficient,
         quote_type:"indicative_reference_only_not_executable"};
-      if(!indicative.inventory_sufficient) blockers.push("Insufficient verified free platform inventory for requested output");
+      if(!targetInventorySufficient) blockers.push("Insufficient verified free target platform inventory for requested output");
     } else {
       blockers.push("Cannot calculate indicative conversion without both token reference prices");
     }
     return new Response(JSON.stringify({
-      ok:true,engine:"nbd_nbb_internal_conversion_quote",version:1,
-      direction,read_only:true,quote_available:blockers.length===0,
+      ok:true,engine:"nbd_nbb_internal_conversion_quote",version:2,
+      direction,read_only:true,reference_calculation_available:!!indicative,
+      quote_available:false,fee_assumptions_verified:feeAssumptionsVerified,
       execution_enabled:false,signing_enabled:false,broadcasting_enabled:false,
       participant_deposits_used:false,ledger_write:false,inventory_reservation_created:false,
-      fee_assumptions:{NBD_output_fee_percent:2,NBB_output_fee_percent:4,
+      fee_assumptions:{NBD_output_fee_percent:2,NBB_output_fee_percent:4,verified:false,
         note:"User-supplied modelling assumptions only; not independently verified token transfer taxes."},
       inventory:{NBD:nbdStock,NBB:nbbStock},
       market_references:{NBD:nbdPrice,NBB:nbbPrice},
