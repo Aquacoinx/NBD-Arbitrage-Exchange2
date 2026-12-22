@@ -151,6 +151,7 @@ Deno.test("Pons V3 route quote uses the deployed Quoter's actual factory and rem
   assert(ponsV3.includes("0x1f7d7550b1b028f7571e69a784071f0205fd2efa"), "Pons V3 factory address does not match the Quoter's embedded factory");
   assert(!ponsV3.includes("0x1f7d7551B0B028f7571E69A784071F0205FD2EfA"), "incorrect Pons V3 factory address remains");
   assert(ponsV3.includes("quoteExactInputSingle"), "Pons V3 quote method is missing");
+  assert(ponsV3.includes("fee_tier_units:FEE") && !ponsV3.includes("fee_bps:FEE"), "V3 fee tier units must not be mislabeled as basis points");
   assert(ponsV3.includes('req.method!=="GET"'), "Pons V3 diagnostic must remain GET-only");
   assert(!ponsV3.includes("eth_sendRawTransaction"), "Pons V3 diagnostic must not broadcast EVM transactions");
 });
