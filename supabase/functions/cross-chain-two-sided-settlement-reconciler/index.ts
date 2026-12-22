@@ -111,7 +111,7 @@ Deno.serve(async(req:Request)=>{
    forward_source_tx_hash:sourceHash,forward_destination_tx_hash:destHash,
    forward_settlement_evidence:evidence,forward_settled_at:new Date().toISOString(),forward_linkage_verified:true
   }:{
-   status:"return_settled",return_nbd_amount:destinationEvidence.amount,
+   status:"return_settled",return_nbd_amount:destinationEvidence.amount,participant_payout_nbd_amount:destinationEvidence.amount,
    return_source_tx_hash:sourceHash,return_destination_tx_hash:destHash,
    return_settlement_evidence:evidence,return_settled_at:new Date().toISOString(),return_linkage_verified:true,
    settlement_evidence_verified:t.forward_linkage_verified===true&&!!t.forward_settled_at
