@@ -1,0 +1,28 @@
+name: Edge admin JWT contract tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "review/edge-admin-auth-migration-v1/**"
+      - ".github/workflows/edge-admin-auth-contract.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  admin-auth-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out review candidate
+        uses: actions/checkout@v4
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check shared authorization helper and tests
+        run: |
+          deno check --no-lock review/edge-admin-auth-migration-v1/admin-auth.ts
+          deno check --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
+      - name: Run administrator authorization contract tests
+        run: deno test --no-lock review/edge-admin-auth-migration-v1/admin-auth.test.ts
