@@ -162,8 +162,8 @@ Deno.serve(async (req: Request) => {
     const isSwept = graduationEvents.some((event) => event.event === "LaunchSwept" || event.event === "LaunchForceSwept");
     const isRescued = graduationEvents.some((event) => event.event === "LaunchGraduationRescued");
     const graduationStatus = isGraduated ? "GRADUATED"
-      : isSwept ? "SWEPT_AWAITING_POOL"
-      : isRescued ? "RESCUED_NEEDS_REVIEW" : "ACTIVE_PRE_GRADUATION";
+      : isRescued ? "RESCUED_NEEDS_REVIEW"
+      : isSwept ? "SWEPT_AWAITING_POOL" : "ACTIVE_PRE_GRADUATION";
 
     const [nbbBalance, usdgBalance, nbbAllowance, usdgAllowance, reserve, feeBps, creatorTaxBps, gasPrice] = await Promise.all([
       readUint(NBB, encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [WALLET] })),
