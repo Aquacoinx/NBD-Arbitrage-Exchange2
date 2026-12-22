@@ -1,0 +1,78 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
+const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type,x-admin-password","access-control-allow-methods":"GET,OPTIONS"};
+const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
+async function rows(path:string){
+ const r=await fetch(URL+"/rest/v1/"+path,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"},signal:AbortSignal.timeout(20000)});
+ const body=await r.text();if(!r.ok)throw new Error("DB_READ_"+r.status+":"+body.slice(0,300));return body?JSON.parse(body):[];
+}
+const num=(v:any)=>{if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)?n:null;};
+const close=(a:number,b:number)=>Math.abs(a-b)<=0.0000001;
+Deno.serve(async(req:Request)=>{
+ if(req.method==="OPTIONS")return new Response("ok",{headers:H});
+ if(req.method!=="GET")return reply({ok:false,error:"GET_ONLY",read_only:true},405);
+ if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",read_only:true},401);
+ if(!URL||!KEY)return reply({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE",read_only:true},503);
+ try{
+  const [trips,events,fees,reserve,funding,startup]=await Promise.all([
+   rows("nbd_nbb_round_trips?select=*&order=created_at.desc&limit=500"),
+   rows("nbd_nbb_round_trip_events?select=id,round_trip_id,event_type,evidence,evidence_digest,observed_at&order=observed_at.desc&limit=2000"),
+   rows("creator_fee_revenue_ledger?select=id,fee_value_usd,reserve_allocation_usd,platform_retained_usd,deposit_status,central_wallet_deposit_tx_hash,deposit_verified_at,deposit_verification_source,launchpad_source,claim_tx_hash&order=created_at.desc&limit=2000"),
+   rows("creator_payout_reserve_ledger?select=id,source_type,source_id,direction,amount_usd,status,description,posted_at&order=created_at.desc&limit=2000"),
+   rows("central_wallet_funding_deposits?select=id,chain,token_symbol,token_amount,value_usd,deposit_status,deposit_tx_hash,verification_source,verified_at,valuation_status,valuation_verified_at,valuation_expires_at&order=created_at.desc&limit=2000"),
+   rows("startup_capital_status?select=verified_sellable_wallet_usd,allocated_usd,returned_usd,outstanding_startup_capital_usd,realized_loss_usd,available_startup_capital_usd,new_startup_cycle_allowed,startup_allocation_bps,protected_wallet_bps,require_full_principal_replenishment")
+  ]);
+  const audited=trips.map((t:any)=>{
+   const blockers:string[]=[];
+   const initial=num(t.initial_value_usdc),final=num(t.final_nbd_value_usdc),costs=num(t.verified_cost_usdc),storedPnl=num(t.net_pnl_usdc),storedBps=num(t.net_return_bps);
+   const bothSettled=!!t.forward_settled_at&&!!t.return_settled_at&&!!t.forward_source_tx_hash&&!!t.forward_destination_tx_hash&&!!t.return_source_tx_hash&&!!t.return_destination_tx_hash;
+   if(!bothSettled||t.settlement_evidence_verified!==true)blockers.push("BOTH_CROSS_CHAIN_LEGS_NOT_INDEPENDENTLY_SETTLED");
+   if(t.initial_valuation_verified!==true||initial===null||initial<=0)blockers.push("INITIAL_NBD_USDC_VALUATION_NOT_VERIFIED");
+   if(t.final_valuation_verified!==true||final===null||final<=0)blockers.push("FINAL_NBD_USDC_VALUATION_NOT_VERIFIED");
+   if(t.verified_costs_complete!==true||costs===null||costs<0)blockers.push("ALL_VERIFIED_COSTS_NOT_COMPLETE");
+   let computedPnl:number|null=null,computedBps:number|null=null;
+   if(initial!==null&&initial>0&&final!==null&&costs!==null){computedPnl=Number((final-initial-costs).toFixed(10));computedBps=Math.round(computedPnl/initial*10000);}
+   if(computedPnl===null||storedPnl===null||!close(computedPnl,storedPnl))blockers.push("STORED_NET_PNL_DOES_NOT_MATCH_VERIFIED_BOUNDARIES");
+   if(computedBps===null||storedBps===null||computedBps!==storedBps)blockers.push("STORED_RETURN_BPS_DOES_NOT_MATCH_VERIFIED_PNL");
+   if(t.net_pnl_verified!==true)blockers.push("INDEPENDENT_NET_PNL_VERIFICATION_MISSING");
+   if(t.status==="paid"&&(t.payout_status!=="paid"||!t.payout_tx_hash||!t.payout_verified_at))blockers.push("PAYOUT_NOT_INDEPENDENTLY_VERIFIED");
+   const returnBand=computedBps!==null&&computedBps>=200&&computedBps<=500;
+   if(["payout_eligible","payout_pending","paid"].includes(t.status)&&!returnBand)blockers.push("PARTICIPANT_RETURN_OUTSIDE_2_TO_5_PERCENT");
+   const linkedEvents=events.filter((e:any)=>e.round_trip_id===t.id);
+   return {round_trip_id:t.id,round_trip_key:t.round_trip_key,queue_id:t.queue_id,status:t.status,initial_nbd_amount:num(t.initial_nbd_amount),initial_value_usdc:initial,forward_nbb_amount:num(t.forward_nbb_amount),return_nbd_amount:num(t.return_nbd_amount),final_nbd_value_usdc:final,verified_cost_usdc:costs,computed_net_pnl_usdc:computedPnl,stored_net_pnl_usdc:storedPnl,computed_net_return_bps:computedBps,stored_net_return_bps:storedBps,within_2_to_5_percent:returnBand,settlement_evidence_verified:t.settlement_evidence_verified===true,payout_status:t.payout_status,payout_tx_hash:t.payout_tx_hash,payout_verified_at:t.payout_verified_at,treasury_reconciliation_status:t.treasury_reconciliation_status,event_count:linkedEvents.length,blockers,realized_round_trip_verified:blockers.length===0};
+  });
+  const verifiedFees=fees.filter((f:any)=>f.deposit_status==="verified"&&!!f.central_wallet_deposit_tx_hash&&!!f.deposit_verified_at);
+  const feeTotals=verifiedFees.reduce((a:any,f:any)=>({verified_deposit_value_usd:a.verified_deposit_value_usd+(num(f.fee_value_usd)??0),startup_recovery_share_usd:a.startup_recovery_share_usd+(num(f.reserve_allocation_usd)??0),working_capital_share_usd:a.working_capital_share_usd+(num(f.platform_retained_usd)??0)}),{verified_deposit_value_usd:0,startup_recovery_share_usd:0,working_capital_share_usd:0});
+  const posted=reserve.filter((r:any)=>r.status==="posted");
+  const reserveTotals=posted.reduce((a:any,r:any)=>{const v=num(r.amount_usd)??0;if(r.direction==="credit")a.credits_usd+=v;else if(r.direction==="debit")a.debits_usd+=v;return a;},{credits_usd:0,debits_usd:0});
+  const verifiedFunding=funding.filter((d:any)=>d.deposit_status==="verified"&&!!d.deposit_tx_hash&&!!d.verified_at);
+  const startupRow=Array.isArray(startup)?startup[0]??null:null;
+  const blockers:string[]=[];
+  if(!trips.length)blockers.push("NO_NBD_NBB_TWO_CYCLE_RECORDS");
+  if(audited.some((t:any)=>!t.realized_round_trip_verified))blockers.push("ONE_OR_MORE_ROUND_TRIPS_NOT_FULLY_VERIFIED");
+  if(fees.some((f:any)=>f.deposit_status==="verified"&&(!f.central_wallet_deposit_tx_hash||!f.deposit_verified_at)))blockers.push("CREATOR_FEE_MARKED_VERIFIED_WITHOUT_CENTRAL_DEPOSIT_EVIDENCE");
+  return reply({
+   ok:true,audit:"nbd_nbb_two_cycle_realized_pnl_and_treasury_audit",version:1,read_only:true,
+   strategy:"NBD_TO_NBB_WAIT_NBB_TO_NBD",
+   status:blockers.length===0?"TWO_CYCLE_ACCOUNTING_EVIDENCE_COMPLETE_REQUIRES_FINAL_ADMIN_REVIEW":"BLOCKED_INCOMPLETE_TWO_CYCLE_OR_TREASURY_EVIDENCE",
+   counts:{round_trips:trips.length,events:events.length,creator_fee_records:fees.length,verified_creator_fee_central_deposits:verifiedFees.length,creator_payout_reserve_entries:reserve.length,posted_reserve_entries:posted.length,verified_general_central_wallet_deposits:verifiedFunding.length},
+   round_trips:audited,
+   creator_fee_treasury:{
+    separate_from_arbitrage_pnl:true,
+    only_actual_verified_central_wallet_deposits_count:true,
+    verified_deposit_value_usd:Number(feeTotals.verified_deposit_value_usd.toFixed(10)),
+    startup_recovery_70_percent_allocated_usd:Number(feeTotals.startup_recovery_share_usd.toFixed(10)),
+    working_capital_30_percent_allocated_usd:Number(feeTotals.working_capital_share_usd.toFixed(10)),
+    unverified_or_claim_only_records_excluded:fees.length-verifiedFees.length,
+    verified_records:verifiedFees.map((f:any)=>({id:f.id,launchpad_source:f.launchpad_source,claim_tx_hash:f.claim_tx_hash,central_wallet_deposit_tx_hash:f.central_wallet_deposit_tx_hash,deposit_verified_at:f.deposit_verified_at,fee_value_usd:f.fee_value_usd,reserve_allocation_usd:f.reserve_allocation_usd,platform_retained_usd:f.platform_retained_usd}))
+   },
+   payout_reserve_ledger:{posted_credits_usd:Number(reserveTotals.credits_usd.toFixed(10)),posted_debits_usd:Number(reserveTotals.debits_usd.toFixed(10)),net_posted_reserve_usd:Number((reserveTotals.credits_usd-reserveTotals.debits_usd).toFixed(10)),entries:posted},
+   other_verified_central_wallet_funding:verifiedFunding.map((d:any)=>({id:d.id,chain:d.chain,token_symbol:d.token_symbol,token_amount:d.token_amount,value_usd:d.value_usd,deposit_tx_hash:d.deposit_tx_hash,verified_at:d.verified_at})),
+   startup_capital:startupRow,
+   blockers,
+   accounting_rules:{trade_pnl_excludes_creator_fee_revenue:true,creator_fee_treasury_excludes_participant_principal:true,creator_fee_counted_only_after_central_wallet_deposit_verification:true,treasury_allocation:"70% startup-capital recovery and 30% working-capital replenishment until startup capital is recovered",participant_payout_is_separate_ledger_flow:true},
+   controls:{read_only:true,trade_execution:false,signing:false,broadcasting:false,transfers:false,payouts:false,funds_moved:false},
+   generated_at:new Date().toISOString()
+  });
+ }catch(e){return reply({ok:false,audit:"nbd_nbb_two_cycle_realized_pnl_and_treasury_audit",version:1,read_only:true,error:e instanceof Error?e.message:String(e),funds_moved:false},500);}
+});
