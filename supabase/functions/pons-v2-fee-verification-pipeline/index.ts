@@ -190,7 +190,8 @@ async function feeCreditDbRequest(url:string,init:RequestInit={}) {
   if(!r.ok) throw new Error("FEE_CREDIT_DB_HTTP_"+r.status+":"+body.slice(0,500));
   return body?JSON.parse(body):[];
 }
-async function persistFeeCreditEvents(tradeTxHash:string,events:any[]) {
+async function persistFeeCreditEvents(tradeTxHash:string,events:any[],scanOnly=false) {
+  if(scanOnly) return {stored:0,error:null,status:"SKIPPED_SCAN_ONLY"};
   if(!events.length) return {stored:0,error:null};
   const existing=await loadFeeCreditEvents(tradeTxHash).catch(()=>[]);
   const byKey=new Map<string,any>((existing??[]).map((x:any)=>[String(x.event_tx_hash).toLowerCase()+":"+String(x.log_index),x] as [string,any]));
@@ -648,7 +649,7 @@ async function historicalPonsSettlementTrace(args:any) {
     const unmappedUintArguments=(e.argument_metadata??[]).filter((a:any)=>/^uint(\d+)?$/.test(a.type)&&!/(amount|value|quantity|credited)/i.test(a.name)).map((a:any)=>({index:a.index,name:a.name,type:a.type,indexed:a.indexed,value:a.value}));
     return {...e,token_address:tokenAddressValue,beneficiary,amount_raw:rawAmount,exact_receipt_transfer_matched:exactReceiptTransferMatched,event_argument_metadata:e.argument_metadata??[],unmapped_address_arguments:unmappedAddressArguments,unmapped_uint_arguments:unmappedUintArguments,event_field_selection:{token_field:tokenField?.[0]??null,beneficiary_field:beneficiaryField?.[0]??null,amount_field:amountField?.[0]??null,sender_field:senderField?.[0]??null,abi_argument_metadata_present:Array.isArray(e.argument_metadata),unambiguous:fieldsUnambiguous},expected_sender:resolvedSender,sender_evidence:incoming.length===1?{source:"ERC20_TRANSFER_FROM_FIELD_IN_EXACT_TRANSACTION_RECEIPT",sender:incoming[0].from,transfer_log_index:incoming[0].log_index,receipt_verified:true}:null,escrow_incoming_transfer_candidates:incomingCandidates,escrow_incoming_transfer_matches:incoming,match_status:matchStatus,escrow_credit_transfer_verified:verified,beneficiary_outgoing_exact_matches:outgoing,beneficiary_receipt_exact_match:outgoing.length===1};
   });
-  const feeCreditPersistence=await persistFeeCreditEvents(tradeTxHash,escrowCreditsDetailed).catch((e:any)=>({stored:0,error:String(e)}));
+  const feeCreditPersistence=await persistFeeCreditEvents(tradeTxHash,escrowCreditsDetailed,scanOnly).catch((e:any)=>({stored:0,error:String(e)}));
 
   // Reconstruct observed configuration-event ordering at each exact credit log.
   // This remains candidate evidence, not authoritative storage state.
@@ -904,7 +905,7 @@ async function historicalPonsSettlementTrace(args:any) {
 
 
 
-async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutBase:string, blockscoutHeaders:Record<string,string>) {
+async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutBase:string, blockscoutHeaders:Record<string,string>, persistReport=true) {
   const credits=await loadFeeCreditEvents(tradeTxHash);
   if(!Array.isArray(credits)||credits.length!==6) return {
     ok:false,status:"INPUT_CREDIT_DATASET_NOT_SIX_RECORDS",credit_count:Array.isArray(credits)?credits.length:0,
@@ -1127,6 +1128,7 @@ async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutB
     report_status:report.status,credit_count:normalized.length,withdrawal_event_count:verifiedWithdrawals.length,
     exact_beneficiary_transfer_count:verifiedWithdrawals.filter((w:any)=>w.exact_beneficiary_receipt_verified).length,
     report,read_only:true,funds_moved:false,pnl_eligible:false,profitability_eligible:false,updated_at:new Date().toISOString()};
+  if(!persistReport) return {...report,persistence:{status:"SKIPPED_SCAN_ONLY"}};
   const base=Deno.env.get("SUPABASE_URL");
   let persistence:any={status:"NOT_ATTEMPTED"};
   try {
@@ -1148,6 +1150,7 @@ Deno.serve(async (req: Request) => {
 
   const u = new URL(req.url);
   const requestedAction = u.searchParams.get("action");
+  const scanOnly = u.searchParams.get("scan_only") === "true";
   if (requestedAction === "fee_escrow_withdrawal_reconciliation") {
     const requestedTradeHash = u.searchParams.get("trade_tx_hash") ?? "";
     if (!isHash(requestedTradeHash)) return response({ok:false,error:"VALID_TRADE_TX_HASH_REQUIRED",read_only:true,funds_moved:false,pnl_eligible:false,profitability_eligible:false},400);
@@ -1156,7 +1159,7 @@ Deno.serve(async (req: Request) => {
       const bsHeaders:Record<string,string> = {accept:"application/json"};
       const bsBase = blockscoutKey ? "https://api.blockscout.com/4663/api/v2" : "https://robinhoodchain.blockscout.com/api/v2";
       if (blockscoutKey) bsHeaders["authorization"] = "Bearer " + blockscoutKey;
-      const result: any = await feeEscrowWithdrawalReconciliation(requestedTradeHash,bsBase,bsHeaders);
+      const result: any = await feeEscrowWithdrawalReconciliation(requestedTradeHash,bsBase,bsHeaders,!scanOnly);
       if (u.searchParams.get("compact") === "1") {
         const pools = Array.isArray(result.beneficiary_token_reconciliations)
           ? result.beneficiary_token_reconciliations : [];
