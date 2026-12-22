@@ -1,7 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { Interface, id, keccak256 } from "https://esm.sh/ethers@6.14.4";
 import { serviceRoleFailure } from "../_shared/service-role-auth.ts";
-import { PONS_V2_CURVE_EVENT_ABI, PONS_V2_HOOK_EVENT_ABI } from "../_shared/pons-v2-curve-events.ts";
 
 const RPC = "https://rpc.mainnet.chain.robinhood.com";
 const TRANSFER_TOPIC = id("Transfer(address,address,uint256)");
@@ -42,8 +41,8 @@ const bigintText = (v:any):string|null => { if(v===null||v===undefined) return n
 function eventTopics(iface:Interface, pattern:RegExp):string[] {
   const out:string[]=[];
   for (const f of iface.fragments) {
-    if (f.type !== "event" || !pattern.test(String((f as any).name ?? ""))) continue;
-    try { const e=iface.getEvent(String((f as any).name)); if(e) out.push(e.topicHash); } catch {}
+    if (f.type !== "event" || !pattern.test(f.name)) continue;
+    try { const e=iface.getEvent(f.name); if(e) out.push(e.topicHash); } catch {}
   }
   return [...new Set(out)];
 }
@@ -156,7 +155,7 @@ function pickField(fields:any, pattern:RegExp) {
 }
 
 type CheckpointRow = { scan_key:string; next_block:string|number; target_to_block:string|number; windows_completed:number; last_completed_block:string|number|null };
-function checkpointAuthHeaders(): Record<string,string> {
+function checkpointAuthHeaders() {
   const legacy=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if(legacy) return {apikey:legacy,Authorization:"Bearer "+legacy,"Content-Type":"application/json"};
   const raw=Deno.env.get("SUPABASE_SECRET_KEYS");
@@ -168,9 +167,7 @@ function checkpointUrl() {
   return (base.endsWith("/")?base.slice(0,-1):base)+"/rest/v1/pons_fee_scan_checkpoints";
 }
 async function checkpointRequest(url:string,init:RequestInit={}) {
-  const headers=new Headers(checkpointAuthHeaders());
-  if(init.headers) new Headers(init.headers).forEach((value,key)=>headers.set(key,value));
-  const r=await fetch(url,{...init,headers,signal:AbortSignal.timeout(10000)});
+  const r=await fetch(url,{...init,headers:{...checkpointAuthHeaders(),...(init.headers??{})},signal:AbortSignal.timeout(10000)});
   const body=await r.text(); if(!r.ok) throw new Error("CHECKPOINT_DB_HTTP_"+r.status+":"+body.slice(0,500));
   return body?JSON.parse(body):[];
 }
@@ -181,11 +178,7 @@ const feeCreditTableUrl = () => {
   return (base.endsWith("/")?base.slice(0,-1):base)+"/rest/v1/pons_fee_credit_events";
 };
 async function feeCreditDbRequest(url:string,init:RequestInit={}) {
-  const headers=new Headers(checkpointAuthHeaders());
-  if(init.headers) new Headers(init.headers).forEach((value,key)=>headers.set(key,value));
-  headers.set("Accept-Profile","public");
-  headers.set("Content-Profile","public");
-  const r=await fetch(url,{...init,headers,signal:AbortSignal.timeout(10000)});
+  const r=await fetch(url,{...init,headers:{...checkpointAuthHeaders(),...(init.headers??{}),"Accept-Profile":"public","Content-Profile":"public"},signal:AbortSignal.timeout(10000)});
   const body=await r.text();
   if(!r.ok) throw new Error("FEE_CREDIT_DB_HTTP_"+r.status+":"+body.slice(0,500));
   return body?JSON.parse(body):[];
@@ -193,7 +186,7 @@ async function feeCreditDbRequest(url:string,init:RequestInit={}) {
 async function persistFeeCreditEvents(tradeTxHash:string,events:any[]) {
   if(!events.length) return {stored:0,error:null};
   const existing=await loadFeeCreditEvents(tradeTxHash).catch(()=>[]);
-  const byKey=new Map(((existing??[]) as any[]).map((x:any)=>[String(x.event_tx_hash).toLowerCase()+":"+String(x.log_index),x]));
+  const byKey=new Map((existing??[]).map((x:any)=>[String(x.event_tx_hash).toLowerCase()+":"+String(x.log_index),x]));
   const rows=events.map((e:any)=>{
     const key=String(e.transaction_hash).toLowerCase()+":"+String(e.log_index),prior=byKey.get(key)??{};
     const freshStatus=e.match_status??"PENDING";
@@ -387,7 +380,7 @@ async function historicalTransactionReplayV48(credits:any[]) {
         })),
         prior_transaction_state_diffs:rows.filter((x:any)=>{
           const ix=bigintText(x.transactionPosition??x.transactionIndex??x.transaction_index);
-          const targetIndexes=(blockCredits as any[]).map((c:any)=>bigintText(c.transaction_index)).filter((n:any):n is string=>n!==null).map((n:string)=>BigInt(n));
+          const targetIndexes=blockCredits.map((c:any)=>bigintText(c.transaction_index)).filter((n:any)=>n!==null).map((n:string)=>BigInt(n));
           return ix!==null && targetIndexes.length>0 && BigInt(ix)>=0n && targetIndexes.some((targetIx:bigint)=>BigInt(ix)<targetIx);
         }).map((x:any)=>({
           transaction_hash:x.transactionHash??x.transaction_hash??null,
@@ -454,22 +447,14 @@ async function historicalPonsSettlementTrace(args:any) {
   ];
   const abiResults=await Promise.all(roleTargets.map(async t=>{
     const hosts=[{base:blockscoutBase,headers:blockscoutHeaders,label:"primary"},{base:"https://robinhoodchain.blockscout.com/api/v2",headers:{accept:"application/json"},label:"public_fallback"}];
-    const suppliedCurveAbi=t.role==="curve"&&Array.isArray(args.curveAbi)&&args.curveAbi.length?args.curveAbi:null;
-    const suppliedHookAbi=t.role==="hook"&&Array.isArray(args.hookAbi)&&args.hookAbi.length?args.hookAbi:null;
-    const fallbackCurveAbi=suppliedCurveAbi??(t.role==="curve"?[...PONS_V2_CURVE_EVENT_ABI]:[]);
-    const fallbackHookAbi=suppliedHookAbi??(t.role==="hook"?[...PONS_V2_HOOK_EVENT_ABI]:[]);
-    const fallbackAbi=t.role==="curve"?fallbackCurveAbi:t.role==="hook"?fallbackHookAbi:[];
-    let last:any={role:t.role,address:t.address,abi:fallbackAbi,verified:false,
-      abi_source:suppliedCurveAbi?"caller_supplied_curve_abi":suppliedHookAbi?"caller_supplied_hook_abi":t.role==="curve"?"documented_curve_event_signature_fallback":t.role==="hook"?"documented_hook_event_signature_fallback":"none",
-      storage_layout:null,storage_layout_status:"VERIFIED_LAYOUT_NOT_EXPOSED",error:"CONTRACT_METADATA_LOOKUP_UNAVAILABLE"};
+    let last:any={role:t.role,address:t.address,abi:t.role==="curve"?(args.curveAbi??[]):[],verified:false,storage_layout:null,storage_layout_status:"VERIFIED_LAYOUT_NOT_EXPOSED",error:"CONTRACT_METADATA_LOOKUP_UNAVAILABLE"};
     for(const host of hosts) {
       try {
         const r=await fetch(host.base+"/smart-contracts/"+t.address,{headers:host.headers,signal:AbortSignal.timeout(15000)});
         const j=await r.json();
         if(r.ok&&Array.isArray(j.abi)&&j.abi.length) {
           const layout=j.storage_layout??j.storageLayout??j.compiler_output?.storageLayout??j.compilerOutput?.storageLayout??j.metadata?.output?.storageLayout??null;
-          return {role:t.role,address:t.address,abi:suppliedCurveAbi??suppliedHookAbi??j.abi,verified:j.is_verified===true,
-            abi_source:suppliedCurveAbi?"caller_supplied_curve_abi":suppliedHookAbi?"caller_supplied_hook_abi":host.label,
+          return {role:t.role,address:t.address,abi:t.role==="curve"&&Array.isArray(args.curveAbi)&&args.curveAbi.length?args.curveAbi:j.abi,verified:j.is_verified===true,
             storage_layout:layout,storage_layout_status:layout&&Array.isArray(layout.storage)&&layout.types?"VERIFIED_LAYOUT_METADATA_PRESENT":"VERIFIED_LAYOUT_NOT_EXPOSED",
             layout_source_host:host.label,http_status:r.status,source_host:host.label};
         }
@@ -481,11 +466,11 @@ async function historicalPonsSettlementTrace(args:any) {
   const interfaces:any={};
   for(const x of abiResults) if(x.abi.length) { try { interfaces[x.role]=new Interface(x.abi); } catch {} }
   const patterns:any={
-    curve:/CurveBuy|CurveSell|SnipeTaxCharged|SnipeTaxExempted|CurveBuyRefunded|CurveCompleted|FeesSwept|FeesRescued|BuybackLocked|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
+    curve:/FeesSwept|FeesRescued|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     fee_escrow:/Credited|Withdraw|Claim|Paid|FeeRecipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
     buyback_vault:/Locked|Released|Recipient|Vesting|Fee|Beneficiar|Collector|Treasury|Config|Setting|Role/,
-    factory:/CreatorFeeRecipient|TokenLaunched|LaunchSwept|PoolGraduated|GraduationTokensPermanentlyLocked|LaunchForceSwept|LaunchGraduationRescued|Fee|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
-    hook:/PoolRegistered|HookFeeCollected|PoolFeesSwept|ProtocolFeeRecipient|FeeRecipient|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/
+    factory:/CreatorFeeRecipient|TokenLaunched|Fee|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/,
+    hook:/ProtocolFeeRecipient|FeeRecipient|Recipient|Beneficiar|Collector|Treasury|Config|Setting|Role/
   };
   // v29 had already advanced FeeEscrow through one window before inbound
   // recipient-filtered transfers existed. Replay that last completed window
@@ -573,7 +558,7 @@ async function historicalPonsSettlementTrace(args:any) {
     const candidates=Object.entries(e.fields??{}).filter(([k,v]:any)=>/(token|asset|currency)/i.test(k)&&isAddress(v));
     return candidates.length===1?String(candidates[0][1]).toLowerCase():null;
   }).filter((x:any)=>typeof x==="string"&&isAddress(x)))];
-  const eventTokenTransferScans:any[]=await Promise.all((eventTokenAddresses as string[]).map(async(token:string)=>{
+  const eventTokenTransferScans:any[]=await Promise.all(eventTokenAddresses.map(async(token:string)=>{
     const related=escrowCredits.filter((e:any)=>{
       const candidates=Object.entries(e.fields??{}).filter(([k,v]:any)=>/(token|asset|currency)/i.test(k)&&isAddress(v));
       return candidates.length===1&&String(candidates[0][1]).toLowerCase()===token;
@@ -588,7 +573,7 @@ async function historicalPonsSettlementTrace(args:any) {
   // Continue the beneficiary leg for each event-identified token: scan outgoing
   // FeeEscrow transfers over the existing durable checkpoint model. This does
   // not by itself establish fee semantics or authorization.
-  const eventTokenReceiptScans:any[]=await Promise.all((eventTokenAddresses as string[]).map(async(token:string)=>{
+  const eventTokenReceiptScans:any[]=await Promise.all(eventTokenAddresses.map(async(token:string)=>{
     // The checkpoint table intentionally restricts target_role to its established
     // vocabulary. Keep the token-specific scan key and semantics in the result,
     // while mapping its storage role to the allowed asset category.
@@ -609,7 +594,7 @@ async function historicalPonsSettlementTrace(args:any) {
     }
   }));
   transferScanResults.push(...eventTokenReceiptScans);
-  const eventTokenIdentity:any[] = await Promise.all((eventTokenAddresses as string[]).map((token:string)=>inspectErc20Identity(token,quoteAsset??null)));
+  const eventTokenIdentity:any[] = await Promise.all(eventTokenAddresses.map((token:string)=>inspectErc20Identity(token,quoteAsset??null)));
   const exactReceiptEvidence=await inspectExactFeeCreditReceipt(escrowCredits,blockscoutBase,blockscoutHeaders);
   const receiptTransfers=(exactReceiptEvidence.receipts??[]).flatMap((x:any)=>x.transfer_logs??[]);
   const allTransfers=[...transfers,...receiptTransfers];
@@ -683,7 +668,7 @@ async function historicalPonsSettlementTrace(args:any) {
   const storageLayoutProofs=escrowCreditsDetailed.map((credit:any)=>{
     const trace=exactPrestateTraces.find((x:any)=>x.transaction_hash===String(credit.transaction_hash).toLowerCase());
     const pre=trace?.pre??{};
-    const candidates=[...new Set((escrowCreditsDetailed as any[]).map((x:any)=>String(x.beneficiary??"").toLowerCase()).filter((x:any)=>isAddress(x)))];
+    const candidates=[...new Set(escrowCreditsDetailed.map((x:any)=>String(x.beneficiary??"").toLowerCase()).filter((x:any)=>isAddress(x)))];
     const contractProofs=abiResults.map((meta:any)=>{
       const layout=meta.storage_layout,contractState=pre?.[String(meta.address).toLowerCase()]??null;
       const storage=contractState?.storage??{},entries=Array.isArray(layout?.storage)?layout.storage:[],types=layout?.types??{};
@@ -868,7 +853,7 @@ async function historicalPonsSettlementTrace(args:any) {
     trade_tx_hash:tradeTxHash,trade_block:tradeBlock.toString(),
     latest_chain_block:latestBlock.toString(),latest_scanned_block:null,
     latest_scanned_block_semantics:"DEPRECATED_AMBIGUOUS_FIELD; USE_PER_TARGET_SCAN_CHECKPOINTS",
-    scan_window_blocks:String(scanWindowSize),scan_window_start:scanWindowStart===null?null:String(scanWindowStart),checkpoint_mode:"CANONICAL_PER_TARGET_DURABLE",checkpoint_alias_policy:"DEFAULT_SUFFIX_MERGED_INTO_CANONICAL_KEY; NONDEFAULT_FILTER_SUFFIX_RETAINED; LEGACY_ROWS_PRESERVED",
+    scan_window_blocks:scanWindowSize.toString(),scan_window_start:scanWindowStart?.toString()??null,checkpoint_mode:"CANONICAL_PER_TARGET_DURABLE",checkpoint_alias_policy:"DEFAULT_SUFFIX_MERGED_INTO_CANONICAL_KEY; NONDEFAULT_FILTER_SUFFIX_RETAINED; LEGACY_ROWS_PRESERVED",
     quote_asset_address:quoteAsset??null,token_address:tokenAddress??null,event_token_identity:eventTokenIdentity,
     scan_checkpoint_summary:{
       contract_scans:Object.fromEntries(roleTargets.map(t=>[t.role,{scan_key:scans[t.role]?.scan_key??null,checkpoint_last_completed_block:scans[t.role]?.last_completed_block??null,checkpoint_next_block:scans[t.role]?.next_block??null,window_from_block:scans[t.role]?.from_block??null,window_to_block:scans[t.role]?.to_block??null,history_complete:scans[t.role]?.history_complete??false,window_complete:scans[t.role]?.window_complete??false,status:scans[t.role]?.status??(scans[t.role]?.error?"ERROR":"UNKNOWN")}])),
@@ -957,7 +942,7 @@ async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutB
     source_url:sourceMeta?.file_path??null,compiler_version:sourceMeta?.compiler_version??null,
     source_body_available:sourceFiles.length>0,source_body_files_inspected:sourceFiles.length,source_body_evidence:sourceBodyEvidence,
     withdrawal_functions:claimFunctions,
-    balance_function:balanceFragment?{signature:balanceFragment.format("sighash"),inputs:balanceFragment.inputs.map((i:any)=>({name:i.name,type:i.type})),outputs:(balanceFragment as any).outputs.map((i:any)=>({name:i.name,type:i.type}))}:null,
+    balance_function:balanceFragment?{signature:balanceFragment.format("sighash"),inputs:balanceFragment.inputs.map((i:any)=>({name:i.name,type:i.type})),outputs:balanceFragment.outputs.map((i:any)=>({name:i.name,type:i.type}))}:null,
     withdrawal_event_topics:withdrawalTopics,credit_event_topics:creditTopics,
     source_semantics_status:sourceBodyEvidence.length>0?"VERIFIED_SOURCE_BODY_SNIPPETS_RETURNED_FOR_MANUAL_SEMANTIC_REVIEW":"VERIFIED_ABI_ONLY_SOURCE_BODY_NOT_EXPOSED_BY_BLOCKSCOUT_RESPONSE"
   };
@@ -995,7 +980,7 @@ async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutB
   const historicalCredits=allCreditEvents.map(parseCredit).filter((x:any)=>x&&combos.has(x.beneficiary_address+":"+x.token_address));
   const creditsById=new Map<string,any>();
   for(const c of normalized) creditsById.set(c.event_tx_hash.toLowerCase()+":"+c.log_index,{...c,source:"ORIGINAL_PERSISTED_CREDIT_RECORD"});
-  for(const c of historicalCredits.filter((x:any)=>x!==null) as any[]) {
+  for(const c of historicalCredits) {
     const key=c.transaction_hash.toLowerCase()+":"+c.log_index;
     if(!creditsById.has(key)) creditsById.set(key,{...c,trade_tx_hash:tradeTxHash,inbound_transfer:null,inbound_status:"NOT_YET_RECEIPT_VERIFIED"});
   }
@@ -1044,11 +1029,9 @@ async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutB
         return null;
       });
       if(args.some((x:any)=>x===null)||args.length!==2) return {status:"BALANCE_ARGUMENT_SEMANTICS_UNRESOLVED",method:"eth_call",block_tag:blockTag};
-      const balanceFunction=iface.getFunction(balanceFragment.format("sighash"));
-      if(!balanceFunction) return {status:"BALANCE_FUNCTION_UNAVAILABLE",method:"eth_call",block_tag:blockTag};
-      const data=iface.encodeFunctionData(balanceFunction,args);
+      const data=iface.encodeFunctionData(balanceFragment,args);
       const raw=await rpc("eth_call",[{to:PONS_FEE_ESCROW,data},blockTag]);
-      const decoded=iface.decodeFunctionResult(balanceFunction,raw);
+      const decoded=iface.decodeFunctionResult(balanceFragment,raw);
       return {status:"HISTORICAL_BALANCE_RETURNED",method:"eth_call",block_tag:blockTag,amount_raw:BigInt(String(decoded[0])).toString()};
     } catch(e) {
       return {status:"HISTORICAL_BALANCE_UNAVAILABLE",method:"eth_call",block_tag:blockTag,error:String(e)};
@@ -1063,7 +1046,7 @@ async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutB
     const firstBlock=BigInt(poolCredits[0].block_number);
     const pre=await callBalance(beneficiary,token,"0x"+(firstBlock>0n?firstBlock-1n:0n).toString(16));
     const latestBalance=await callBalance(beneficiary,token,"latest");
-    const openingBalance=pre.status==="HISTORICAL_BALANCE_RETURNED"&&typeof pre.amount_raw==="string"?BigInt(pre.amount_raw):null;
+    const openingBalance=pre.status==="HISTORICAL_BALANCE_RETURNED"?BigInt(pre.amount_raw):null;
     const verifiedOut=poolWithdrawals.filter((w:any)=>w.exact_beneficiary_receipt_verified).reduce((n:bigint,w:any)=>n+BigInt(w.amount_raw),0n);
     const creditTotal=poolCredits.reduce((n:bigint,c:any)=>n+BigInt(c.amount_raw),0n);
     const postByWithdrawal:any[]=[];
@@ -1075,12 +1058,12 @@ async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutB
     }
     const outstanding=latestBalance.status==="HISTORICAL_BALANCE_RETURNED"?latestBalance.amount_raw:null;
     const expectedPoolBalance=openingBalance===null?null:(openingBalance+creditTotal-verifiedOut);
-    const poolBalanceMatches=expectedPoolBalance!==null&&expectedPoolBalance>=0n&&typeof outstanding==="string"&&BigInt(outstanding)===expectedPoolBalance;
+    const poolBalanceMatches=expectedPoolBalance!==null&&expectedPoolBalance>=0n&&outstanding!==null&&BigInt(outstanding)===expectedPoolBalance;
     const status=!withdrawScan.complete?"HISTORICAL_WITHDRAWAL_SCAN_INCOMPLETE":
       !creditScan.complete?"HISTORICAL_CREDIT_SCAN_INCOMPLETE":
       openingBalance===null?"OPENING_ESCROW_BALANCE_UNAVAILABLE":
       outstanding===null?"OUTSTANDING_ESCROW_BALANCE_UNAVAILABLE":
-      expectedPoolBalance!==null&&expectedPoolBalance<0n?"VERIFIED_WITHDRAWALS_EXCEED_OPENING_BALANCE_PLUS_CREDITS":
+      expectedPoolBalance<0n?"VERIFIED_WITHDRAWALS_EXCEED_OPENING_BALANCE_PLUS_CREDITS":
       poolBalanceMatches?"BENEFICIARY_TOKEN_POOL_BALANCE_RECONCILED_NO_TRADE_ATTRIBUTION":
       "INTERNAL_BALANCE_AND_RECEIPT_TOTALS_DO_NOT_RECONCILE";
     poolReports.push({beneficiary_address:beneficiary,token_address:token,
@@ -1130,7 +1113,7 @@ async function feeEscrowWithdrawalReconciliation(tradeTxHash:string, blockscoutB
   let persistence:any={status:"NOT_ATTEMPTED"};
   try {
     const url=(base!.endsWith("/")?base!.slice(0,-1):base!)+"/rest/v1/pons_fee_escrow_withdrawal_reconciliations?on_conflict=trade_tx_hash";
-    const r=await fetch(url,{method:"POST",headers:new Headers({...checkpointAuthHeaders(),"Content-Type":"application/json","Accept-Profile":"public","Content-Profile":"public","Prefer":"resolution=merge-duplicates,return=representation"}),body:JSON.stringify(persistBody),signal:AbortSignal.timeout(15000)});
+    const r=await fetch(url,{method:"POST",headers:{...checkpointAuthHeaders(),"Content-Type":"application/json","Accept-Profile":"public","Content-Profile":"public","Prefer":"resolution=merge-duplicates,return=representation"},body:JSON.stringify(persistBody),signal:AbortSignal.timeout(15000)});
     const body=await r.text(); persistence={status:r.ok?"PERSISTED":"PERSISTENCE_FAILED",http_status:r.status,response:body.slice(0,1000)};
   } catch(e) { persistence={status:"PERSISTENCE_FAILED",error:String(e)}; }
   return {...report,persistence};
@@ -1154,7 +1137,7 @@ Deno.serve(async (req: Request) => {
       const bsHeaders:Record<string,string> = {accept:"application/json"};
       const bsBase = blockscoutKey ? "https://api.blockscout.com/4663/api/v2" : "https://robinhoodchain.blockscout.com/api/v2";
       if (blockscoutKey) bsHeaders["authorization"] = "Bearer " + blockscoutKey;
-      const result: any = await feeEscrowWithdrawalReconciliation(requestedTradeHash,bsBase,bsHeaders);
+      const result = await feeEscrowWithdrawalReconciliation(requestedTradeHash,bsBase,bsHeaders);
       if (u.searchParams.get("compact") === "1") {
         const pools = Array.isArray(result.beneficiary_token_reconciliations)
           ? result.beneficiary_token_reconciliations : [];
@@ -1503,7 +1486,7 @@ Deno.serve(async (req: Request) => {
           ?"PRIOR_SAME_BLOCK_SETTER_CALL_MATCHES_CANDIDATE"
           :sameBlockPriorCalls.length?"PRIOR_SAME_BLOCK_INTERACTIONS_FOUND_ASSIGNMENT_NOT_PROVEN"
           :"NO_PRIOR_SAME_BLOCK_ASSIGNMENT_CALL_IDENTIFIED",
-      transaction_block:txBlockTag,
+      transaction_block:txBlockTag,target_transaction_index:targetTxIndex.toString(),
       traced_block_transaction_count:sameBlockRows.length,
       block_transaction_count:blockTransactions.length,
       target_transaction_index:targetTxIndex.toString(),
