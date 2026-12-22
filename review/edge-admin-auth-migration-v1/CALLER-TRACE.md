@@ -73,3 +73,7 @@ An isolated, non-production rollback rehearsal passed on branch `review/edge-adm
 ## Two-admin recovery activation status
 
 Read-only database check: the recovery-admin registry contains exactly two rows and both match the shared JWT allowlist, but active_admin_count=0, confirmation_rows=0, and distinct_confirmers=0. `confirm_recovery_admin_activation()` requires both registered users to confirm from separate authenticated sessions before activating the pair. This gate is intentionally not bypassed; neither session was impersonated and no confirmation row was written.
+
+## Production baseline re-check
+
+A fresh read-only comparison of the 29 manifest entries against the live Supabase Edge Function list matched **29/29 deployed versions and `verify_jwt` settings**. The candidate auth changes remain review-branch-only; production still matches the preserved pre-migration baseline.
