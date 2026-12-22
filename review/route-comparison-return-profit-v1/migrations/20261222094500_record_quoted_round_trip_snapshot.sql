@@ -224,8 +224,8 @@ begin
     status,observed_at
   )
   select case when x.cycle_index=1 then v_cycle_1_id else v_cycle_2_id end,
-    x.leg_number,x.from_chain,upper(x.from_asset),x.from_token_address,x.input_amount,
-    x.to_chain,upper(x.to_asset),x.to_token_address,x.output_amount,x.input_value_usd,x.output_value_usd,
+    x.leg_number,lower(x.from_chain),upper(x.from_asset),case when lower(x.from_chain)='robinhood' then lower(x.from_token_address) else x.from_token_address end,x.input_amount,
+    lower(x.to_chain),upper(x.to_asset),case when lower(x.to_chain)='robinhood' then lower(x.to_token_address) else x.to_token_address end,x.output_amount,x.input_value_usd,x.output_value_usd,
     x.price_impact_bps,0,0,0,x.quote_provider,x.quote_reference,'quoted',x.observed_at
   from jsonb_to_recordset(p_legs) as x(
     cycle_index smallint,leg_number smallint,from_chain text,from_asset text,from_token_address text,
