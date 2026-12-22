@@ -65,7 +65,7 @@ Deno.serve(async(req:Request)=>{
    const impliedPrice=impliedValue!==null&&nbbAmount!==null&&nbbAmount>0?impliedValue/nbbAmount:null;
    const priceDiffBps=impliedPrice!==null&&nbbPrice!==null&&nbbPrice>0?Math.round(Math.abs(impliedPrice-nbbPrice)/nbbPrice*10000):null;
    const quotePassed=quote.ok&&q?.chain_id===4663&&q?.pool_identity_verified===true&&route?.ok===true&&String(route.input_amount_raw)===raw&&/^\d+$/.test(quoteRaw)&&BigInt(quoteRaw)>0n;
-   const marketPassed=market.ok&&usd?.ok===true&&usd?.confidence==="high"&&usd?.thin_liquidity===false&&Number(usd?.lag_ms)<=15000&&usdPrice!==null&&usdPrice>=0.98&&usdPrice<=1.02&&nbb?.ok===true&&nbb?.confidence==="high"&&nbb?.thin_liquidity===false&&Number(nbb?.lag_ms)<=15000&&nbbPrice!==null;
+   const marketPassed=market.ok&&market.data?.ok!==false&&usd?.ok===true&&usd?.confidence==="high"&&usd?.thin_liquidity===false&&Number(usd?.lag_ms)<=15000&&usdPrice!==null&&usdPrice>=0.98&&usdPrice<=1.02&&nbb?.ok===true&&nbb?.confidence==="high"&&nbb?.thin_liquidity===false&&Number(nbb?.lag_ms)<=15000&&nbbPrice!==null;
    const passed=quotePassed&&marketPassed&&priceDiffBps!==null&&priceDiffBps<=100&&impliedValue!==null&&impliedValue>0;
    valueUsd=impliedValue;
    if(!passed||valueUsd===null)return reply({ok:false,error:"NBB_EXACT_PONS_V3_AND_INDEPENDENT_MARKET_VALUATION_FAILED",detail:{quote_status:quote.status,market_status:market.status,route,usdg_market:usd,nbb_market:nbb,implied_price_usd:impliedPrice,price_difference_bps:priceDiffBps},valuation_saved:false},409);
