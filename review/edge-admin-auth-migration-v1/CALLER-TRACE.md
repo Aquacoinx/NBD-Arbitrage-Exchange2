@@ -50,4 +50,10 @@ The scan detects literal function-slug references in deployed Edge Function sour
 
 ## CI execution note
 
-The first helper-contract workflow run failed at dependency resolution because Deno 2 did not auto-install the `npm:@supabase/supabase-js@2` dependency. The workflow now passes `--node-modules-dir=auto` to Deno check and test commands. The follow-up workflow run is still pending/unobserved; no test pass is claimed.
+Workflow run `50970958576` passed before the latest source corrections: all 28
+Deno checks and 18 authorization/migration contract tests passed. The candidate
+then received three chain-identifier corrections and expanded child-call
+regression assertions. Those latest changes have not yet been covered by a new
+CI run, so the previous green result is not being presented as verification of
+the current branch head. The workflow uses `--node-modules-dir=auto` for Deno 2
+npm resolution.
