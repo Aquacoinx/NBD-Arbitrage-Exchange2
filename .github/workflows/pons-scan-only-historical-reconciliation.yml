@@ -134,8 +134,16 @@ jobs:
           };
           if (!same(before.feeCredits, after.feeCredits)) throw new Error("FEE_CREDIT_ROWS_CHANGED_DURING_SCAN_ONLY");
           if (!same(before.withdrawalReports, after.withdrawalReports)) throw new Error("WITHDRAWAL_REPORT_ROWS_CHANGED_DURING_SCAN_ONLY");
+          const trace = historical?.historical_settlement_trace;
+          const scanSummary = trace?.scan_summary ?? {};
+          const traceComplete = trace?.status !== "HISTORICAL_TRACE_INCOMPLETE" &&
+            Object.values(scanSummary).every((item) => item?.history_complete === true) &&
+            (trace?.transfer_scan_summary ?? []).every((item) => item?.history_complete === true);
           const summary = {
-            result: "PASS_SCAN_ONLY_PERSISTENCE_GUARDS",
+            result: traceComplete ? "PASS_SCAN_ONLY_PERSISTENCE_GUARDS_AND_SCAN_COMPLETE" : "PASS_SCAN_ONLY_PERSISTENCE_GUARDS_WINDOW_ONLY",
+            scan_complete: traceComplete,
+            repeat_manual_run_required: !traceComplete,
+            checkpoint_rows_changed: !same(before.checkpoints, after.checkpoints),
             scan_only_capability: capability,
             trade_tx_hash: tx,
             curve_address: curve,
