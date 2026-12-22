@@ -48,3 +48,17 @@ No production deployment, approval, swap, transfer, signing, broadcasting or fun
 - `round_trip_accounting`, `cycle_leg_accounting`, and `cross_chain_bridge_evidence`: 0 rows.
 
 The CI market/receipt run is fresh diagnostic evidence only; it did not persist new market valuations or settlement records. The candidate market collector has not been deployed or invoked against production.
+
+## Pons V2 token-specific curve identity
+
+The read-only Pons V2 token-curve resolver successfully verified the NBB curve from the Robinhood Chain factory launch receipt:
+
+- NBB token: `0xfc786a3d29753aea901020c628e57354a1361690`
+- Verified curve: `0x5a2e89e8b759468c5e87cfb043fe42668fcd277b`
+- Pair token: USDG
+- Factory launch transaction: `0x5f955585a4a04eed8782560eff61d89bf3aeeccd0c50b2e5113df716e5d2c75d`
+- Decoded event: `TokenLaunched`; token and curve fields matched by name from the official factory ABI and receipt.
+
+This confirms the configured curve address is the NBB curve. It does **not** verify fee recipient attribution: the resolver explicitly returned `fee_verification=NOT_PERFORMED` and `profitability_eligible=false`.
+
+The 100,000 NBB quote returned approximately 0.285754 USDG; the full NBB inventory remains unquoted because current allowance covers only 100,000 NBB (0.68241%). The indicative output was approximately 401 bps below the NBB spot reference before other costs. No allowance was changed.
