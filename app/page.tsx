@@ -21,10 +21,6 @@ const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const SESSION_KEY = "nbd_exchange_session";
 
-// Trading assumptions. These are used for the strategy;
-// fee calculations are not exposed as public dashboard figures.
-const SOLANA_FEE_PERCENT = 2;
-const ROBINHOOD_FEE_PERCENT = 4;
 const MINIMUM_NET_TARGET = 2;
 const MAXIMUM_NET_TARGET = 5;
 
@@ -242,10 +238,7 @@ export default function Home() {
               apikey: SUPABASE_KEY,
               Authorization: `Bearer ${session.access_token}`
             },
-            body: JSON.stringify({
-              solana_fee_percent: SOLANA_FEE_PERCENT,
-              robinhood_fee_percent: ROBINHOOD_FEE_PERCENT
-            }),
+            body: JSON.stringify({}),
             cache: "no-store"
           }
         ),
@@ -329,15 +322,16 @@ export default function Home() {
   // A feed response is not proof of an executable trade.
   // Require an explicit server-verified complete cycle.
   const completeCycleVerified =
-    solana?.complete_cycle_verified === true &&
+    solana?.complete_six_leg_cycle_verified === true &&
+    solana?.six_leg_settlement_verified === true &&
     solanaRouteVerified &&
     robinhoodRouteVerified &&
     settlementVerified &&
-    typeof solana.complete_cycle_net_return_pct === "number" &&
-    Number.isFinite(solana.complete_cycle_net_return_pct);
+    typeof solana.complete_six_leg_net_return_pct === "number" &&
+    Number.isFinite(solana.complete_six_leg_net_return_pct);
 
   const netReturn = completeCycleVerified
-    ? solana.complete_cycle_net_return_pct
+    ? solana.complete_six_leg_net_return_pct
     : null;
 
   const verdict: Verdict = !completeCycleVerified
@@ -485,8 +479,9 @@ export default function Home() {
                   <em>Check the risk.</em>
                 </h2>
                 <p>
-                  Monitor the independent NBD and NBB markets
-                  across Solana and Robinhood Chain.
+                  Monitor the complete six-leg round trip across
+                  Solana and Robinhood Chain, with every conversion
+                  and settlement independently verified.
                 </p>
               </div>
               <div className="welcome-icon">
@@ -494,6 +489,7 @@ export default function Home() {
               </div>
             </section>
 
+            <SixLegRoute />
             <section id="account" className="account-card">
               {signedIn ? (
                 <div className="account-connected">
@@ -806,11 +802,13 @@ export default function Home() {
             <div className="page-intro">
               <h2>Arbitrage signal</h2>
               <p>
-                Buy the cheaper asset and sell the more expensive asset
-                only when both directions and settlement are verified.
+                Review all six conversions and both settlement directions.
+                The dashboard reports profit only after the complete round
+                trip and every fee are independently verified.
               </p>
             </div>
 
+            <SixLegRoute />
             <section className="content-card">
               <div
                 className="signal-box"
@@ -846,9 +844,10 @@ export default function Home() {
               )}
 
               <p className="muted-text">
-                The two tokens are separate assets. No bridge,
-                automatic conversion or same-token assumption is made.
-                Live trading is disabled. No orders are placed.
+                NBD and NBB are separate markets and are never treated
+                as equal-value or matched-size assets. Quotes must use
+                actual output amounts. Live trading is disabled; no orders
+                or transfers are placed.
               </p>
             </section>
           </>
@@ -885,6 +884,46 @@ export default function Home() {
         </footer>
       </section>
     </main>
+  );
+}
+
+
+function SixLegRoute() {
+  const legs = [
+    { number: "01", title: "USDC → NBD", network: "Solana · Jupiter", detail: "Entry swap; actual NBD output required." },
+    { number: "02", title: "NBD → NBB", network: "Cross-chain settlement", detail: "Relay or independently validated alternative; provider not pre-approved." },
+    { number: "03", title: "NBB → USDG", network: "Robinhood Chain · Pons", detail: "Sell quote and actual USDG receipt required." },
+    { number: "04", title: "USDG → NBB", network: "Robinhood Chain · Pons", detail: "Return buy quote and actual NBB receipt required." },
+    { number: "05", title: "NBB → NBD", network: "Cross-chain settlement", detail: "Reverse settlement and destination receipt required." },
+    { number: "06", title: "NBD → USDC", network: "Solana · Jupiter", detail: "Final swap; actual USDC output closes the round trip." }
+  ];
+
+  return (
+    <section className="content-card six-leg-card" aria-labelledby="six-leg-heading">
+      <span className="eyebrow blue">ROUND-TRIP ROUTE</span>
+      <h3 id="six-leg-heading">Six-leg execution map</h3>
+      <p className="muted-text">
+        Every leg remains unverified until its quote, transaction receipt,
+        destination amount and fees are reconciled. No equal-unit assumption
+        is made between NBD and NBB.
+      </p>
+      <div className="six-leg-grid">
+        {legs.map((leg) => (
+          <article className="six-leg-item" key={leg.number}>
+            <div className="six-leg-top">
+              <span className="six-leg-number">{leg.number}</span>
+              <span className="pill warning">NOT VERIFIED</span>
+            </div>
+            <b>{leg.title}</b>
+            <span className="six-leg-network">{leg.network}</span>
+            <p>{leg.detail}</p>
+          </article>
+        ))}
+      </div>
+      <p className="muted-text six-leg-foot">
+        Execution, signing, approvals, swaps, transfers and payouts are disabled.
+      </p>
+    </section>
   );
 }
 

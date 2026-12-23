@@ -473,3 +473,17 @@ footer span { color: #59677a; }
   footer { gap: 10px; line-height: 1.5; }
   footer span { text-align: right; }
 }
+
+/* Read-only six-leg route map */
+.six-leg-card { margin: 20px 0; }
+.six-leg-card h3 { margin: 8px 0; font: 600 19px 'Space Grotesk'; }
+.six-leg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.six-leg-item { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #0b121d; }
+.six-leg-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 13px; }
+.six-leg-number { color: var(--blue); font: 700 12px 'Space Grotesk'; }
+.six-leg-item > b { display: block; font: 600 15px 'Space Grotesk'; }
+.six-leg-network { display: block; margin-top: 6px; color: var(--blue); font-size: 10px; }
+.six-leg-item p { margin: 9px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.six-leg-foot { margin: 16px 0 0; }
+@media (max-width: 900px) { .six-leg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .six-leg-grid { grid-template-columns: 1fr; } .six-leg-item { padding: 13px; } }
