@@ -1,5 +1,6 @@
 import {
   NBD_NBB_ROUTE,
+  canRequestForwardQuote,
   canRequestReturnQuote,
   fromRawAmount,
   routeLeg,
@@ -51,6 +52,15 @@ Deno.test("settlement amount tolerance accepts exactly 50 bps but rejects values
   assertFalse(withinToleranceBps(10051n, 10000n, 50));
   assertFalse(withinToleranceBps(9949n, 10000n, 50));
   assertFalse(withinToleranceBps(10000n, 0n, 50));
+});
+
+Deno.test("forward quote requires a planned round trip and exact planned NBD amount", () => {
+  const valid = { status: "planned", plannedNbdAmount: "12.345678", requestedNbdAmount: "12.345678" };
+  assert(canRequestForwardQuote(valid));
+  assertFalse(canRequestForwardQuote({ ...valid, status: "forward_quoted" }));
+  assertFalse(canRequestForwardQuote({ ...valid, requestedNbdAmount: "12.345677" }));
+  assertFalse(canRequestForwardQuote({ ...valid, requestedNbdAmount: "12.3456789" }));
+  assertFalse(canRequestForwardQuote({ ...valid, plannedNbdAmount: "invalid" }));
 });
 
 Deno.test("return quote requires verified forward settlement and exact actual NBB received", () => {
