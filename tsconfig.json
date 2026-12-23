@@ -37,6 +37,7 @@
   "exclude": [
     "node_modules",
     "archive/**/*.ts",
-    "review/route-comparison-return-profit-v1/**/*.ts"
+    "review/route-comparison-return-profit-v1/**/*.ts",
+    "supabase/functions/**/*.ts"
   ]
 }
