@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { isValidRawFee, reconcileVerifiedCosts } from "../_shared/nbd-nbb-evidence-contract.ts";
+import { isValidRawFee, isZeroSponsorshipComponent, reconcileVerifiedCosts } from "../_shared/nbd-nbb-evidence-contract.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -644,7 +644,7 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
  }
  const relayFeeState=(snapshot:any)=>{
   const v=snapshot?.fees;
-  if(!v||typeof v!=="object"||Array.isArray(v))return {metadata_present:false,quote_api_version:"v3",fee_breakdown_complete:false,fees:null};
+  if(!v||typeof v!=="object"||Array.isArray(v))return {metadata_present:false,quote_api_version:"v3",fee_breakdown_complete:false,sponsored_fee_zero:false,fees:null};
   const names=["swap","execution","platform","app","sponsored"];
   const components:any={};
   const currency=v.currency;
@@ -659,9 +659,10 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
    components[name]=valid?{usd:c.usd,amount:c.amount,amount_formatted:c.amountFormatted??null}:null;
   }
   const originGas=snapshot?.raw_provider_response?.originGas??null;
+  const sponsoredFeeZero=isZeroSponsorshipComponent(v.sponsored);
   return {
-   metadata_present:true,quote_api_version:"v3",currency:{chain_id:currency.chainId,address:currency.address,symbol:currency.symbol,decimals:currency.decimals},
-   fee_breakdown_complete:complete,
+   metadata_present:true,quote_api_version:"v3",currency:currency&&typeof currency==="object"?{chain_id:currency.chainId,address:currency.address,symbol:currency.symbol,decimals:currency.decimals}:null,
+   fee_breakdown_complete:complete,sponsored_fee_zero:sponsoredFeeZero,
    fees:components,
    origin_gas_quote:originGas,
    accounting_rule:"Relay v3 fee components are disclosed in the quote and are reflected in the quoted output. Do not deduct them a second time. Origin gas is checked against actual chain receipts; count only gas paid by the central wallet.",
@@ -669,14 +670,14 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
   };
  };
  const forwardFees=relayFeeState(trip.forward_quote_snapshot),returnFees=relayFeeState(trip.return_quote_snapshot);
- const relayFeesResolved=forwardFees.metadata_present&&returnFees.metadata_present&&forwardFees.fee_breakdown_complete===true&&returnFees.fee_breakdown_complete===true;
+ const relayFeesResolved=forwardFees.metadata_present&&returnFees.metadata_present&&forwardFees.fee_breakdown_complete===true&&returnFees.fee_breakdown_complete===true&&forwardFees.sponsored_fee_zero===true&&returnFees.sponsored_fee_zero===true;
  const costEvidenceRecords=await Promise.all(costs.map(async(x:any)=>{const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(x)));const evidenceDigest=Array.from(new Uint8Array(bytes)).map(v=>v.toString(16).padStart(2,"0")).join("");return {transaction_hash:String(x.tx_hash??""),fee_category:"network_gas",verification_status:x.receipt_verified===true?"verified":"pending",evidence_digest:evidenceDigest,fee_value_usd:x.fee_value_usd};}));
  const costReconciliation=reconcileVerifiedCosts(costEvidenceRecords);
  const candidateGasTotal=Number(costs.reduce((a:any,x:any)=>a+Number(x.fee_value_usd??0),0).toFixed(10));
  const gasTotal=costReconciliation.totalUsd??candidateGasTotal;
  const receiptsComplete=costs.length===4&&costReconciliation.complete;
  const complete=receiptsComplete&&relayFeesResolved;
- const evidence={round_trip_id:roundTripId,network_gas_receipts:costs,network_gas_cost_usdc_candidate:gasTotal,relay_fee_accounting:{forward:forwardFees,return:returnFees,resolved:relayFeesResolved,rule:"Relay quote v3 discloses swap, execution, platform, app and sponsored fee components; its terms state quoted fees and costs are reflected in output. Preserve the breakdown for audit and do not deduct again. Validate origin gas separately against actual chain receipts."},cost_reconciliation:{complete:costReconciliation.complete,total_usd:costReconciliation.totalUsd,failed_checks:costReconciliation.failedChecks},receipts_complete:receiptsComplete,verified_costs_complete:complete,blockers:[...(receiptsComplete?[]:["ONE_OR_MORE_NETWORK_GAS_RECEIPTS_INCOMPLETE"]),...(relayFeesResolved?[]:["RELAY_V3_FEE_BREAKDOWN_INCOMPLETE_OR_MISSING"])],observed_at:new Date().toISOString()};
+ const evidence={round_trip_id:roundTripId,network_gas_receipts:costs,network_gas_cost_usdc_candidate:gasTotal,relay_fee_accounting:{forward:forwardFees,return:returnFees,resolved:relayFeesResolved,rule:"Relay quote v3 discloses swap, execution, platform, app and sponsored fee components; its terms state quoted fees and costs are reflected in output. Preserve the breakdown for audit and do not deduct again. Validate origin gas separately against actual chain receipts."},cost_reconciliation:{complete:costReconciliation.complete,total_usd:costReconciliation.totalUsd,failed_checks:costReconciliation.failedChecks},receipts_complete:receiptsComplete,verified_costs_complete:complete,blockers:[...(receiptsComplete?[]:["ONE_OR_MORE_NETWORK_GAS_RECEIPTS_INCOMPLETE"]),...(forwardFees.fee_breakdown_complete&&returnFees.fee_breakdown_complete?[]:["RELAY_V3_FEE_BREAKDOWN_INCOMPLETE_OR_MISSING"]),...((forwardFees.sponsored_fee_zero&&returnFees.sponsored_fee_zero)?[]:["RELAY_FEE_SPONSORSHIP_NONZERO_OR_UNVERIFIED"])],observed_at:new Date().toISOString()};
  const event=await dbWrite("nbd_nbb_round_trip_events",{method:"POST",headers:{prefer:"return=representation"},body:JSON.stringify({round_trip_id:roundTripId,event_type:complete?"cost_evidence_verified":"cost_evidence_observed",evidence})});
  if(complete){
   const patch=await dbWrite("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId)+"&status=eq.return_settled",{method:"PATCH",headers:{prefer:"return=representation"},body:JSON.stringify({verified_cost_usdc:gasTotal,verified_costs_complete:true})});
