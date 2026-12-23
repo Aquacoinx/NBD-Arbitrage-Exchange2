@@ -14,12 +14,13 @@ export interface IndependentEvaluatorResponse {
       price_corroboration_gate?: { passed?: boolean; minimum_dex_liquidity_usd?: number; minimum_dex_volume_24h_usd?: number };
       dexscreener?: { ok?: boolean; usd?: number | null; liquidity_usd?: number; volume_24h_usd?: number; pair_address?: string };
     };
-    nbb?: { ok?: boolean; usd?: number | null; confidence?: string; thin_liquidity?: boolean; quote_liquidity_usd?: number; lag_ms?: number };
+    nbb?: { ok?: boolean; usd?: number | null; source_pool?: string; confidence?: string; thin_liquidity?: boolean; quote_liquidity_usd?: number; lag_ms?: number };
   };
 }
 const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const positive=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)&&v>0;
+const positiveNumber=(v:unknown):number=>positive(v)?v as number:0;
 function raw(amount:string,decimals:number):string{
   const m=/^(\d+)(?:\.(\d+))?$/.exec(amount);
   if(!m)throw new Error("live_balance_invalid");
@@ -71,9 +72,9 @@ export function adaptIndependentEvaluatorResponse(
   return {
     nbdInventory:inventory("NBD",nbdBalance,String(response.observed?.solana_slot??"")),
     nbbInventory:inventory("NBB",nbbBalance,String(response.observed?.robinhood_block??"")),
-    nbdPrice:{asset:"NBD",priceUsd:positive(nbd?.usd)?nbd.usd:0,source:nbd?.price_source??"missing",
+    nbdPrice:{asset:"NBD",priceUsd:positiveNumber(nbd?.usd),source:nbd?.price_source??"missing",
       observationId:nbdDex?.pair_address??"missing",observedAt,independentlyVerified:nbdIndependent},
-    nbbPrice:{asset:"NBB",priceUsd:positive(nbb?.usd)?nbb.usd:0,source:nbb?.source_pool??"Crius + independent market reference",
+    nbbPrice:{asset:"NBB",priceUsd:positiveNumber(nbb?.usd),source:nbb?.source_pool??"Crius + independent market reference",
       observationId:reference?.source_quote_id??"",observedAt,independentlyVerified:nbbIndependent},
     replenishmentCosts,maxAgeSeconds,
   };
