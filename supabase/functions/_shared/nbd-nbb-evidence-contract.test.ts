@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
 import {
   calculateVerifiedNetPnl,
+  isValidRawFee,
   reconcileVerifiedCosts,
   verifyTwoSidedSettlement,
 } from "./nbd-nbb-evidence-contract.ts";
@@ -76,4 +77,13 @@ Deno.test("net P&L does not call a loss or below-target return profitable", () =
   assert(result.verified);
   assertEquals(result.netPnlUsd, -0.5);
   assertFalse(result.targetMet);
+});
+
+Deno.test("native receipt fee accepts unsigned integer raw units only", () => {
+  assert(isValidRawFee("0"));
+  assert(isValidRawFee("123456789"));
+  assertFalse(isValidRawFee(""));
+  assertFalse(isValidRawFee("-1"));
+  assertFalse(isValidRawFee("1.5"));
+  assertFalse(isValidRawFee("1e9"));
 });
