@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { fromRawAmount, toRawAmount, withinToleranceBps } from "../_shared/nbd-nbb-route-contract.ts";
 const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"",RELAY_KEY=Deno.env.get("RELAY_API_KEY")??"";
 const SOL_RPC="https://api.mainnet-beta.solana.com",RH_RPC="https://rpc.mainnet.chain.robinhood.com";
 const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
@@ -10,9 +11,9 @@ const uuid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]
 const solHash=(v:string)=>/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(v);
 const evmHash=(v:string)=>/^0x[0-9a-f]{64}$/i.test(v);
 const addr=(v:string)=>/^0x[0-9a-f]{40}$/i.test(v);
-function ui(n:bigint,d:number){const b=10n**BigInt(d),w=n/b,f=(n%b).toString().padStart(d,"0").replace(/0+$/,"");return w.toString()+(f?"."+f:"");}
-function raw(v:string,d:number){if(!/^\d+(\.\d+)?$/.test(v))throw new Error("INVALID_EXPECTED_AMOUNT");const [w,f=""]=v.split(".");if(f.length>d)throw new Error("EXPECTED_AMOUNT_DECIMALS_EXCEEDED");return BigInt(w)*10n**BigInt(d)+BigInt((f+"0".repeat(d)).slice(0,d)||"0");}
-function within(a:bigint,e:bigint,tol=50){const d=a>e?a-e:e-a;return e>0n&&d*10000n<=e*BigInt(tol);}
+const ui=(n:bigint,d:number)=>fromRawAmount(n.toString(),d);
+const raw=(v:string,d:number)=>BigInt(toRawAmount(v,d));
+const within=withinToleranceBps;
 async function rpc(url:string,method:string,params:unknown[]){const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(25000)});const j:any=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error("RPC_"+method+":"+(j.error?.message??r.status));return j.result;}
 async function db(path:string,method="GET",body?:unknown){const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};if(body!==undefined){h["content-type"]="application/json";h["content-profile"]="arbitrage";h.prefer="return=representation";}const r=await fetch(URL+"/rest/v1/"+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});const t=await r.text();let data:any=null;try{data=t?JSON.parse(t):null;}catch{data=t;}return {ok:r.ok,status:r.status,data};}
 async function solSide(hash:string,mint:string,side:"source"|"destination"){
