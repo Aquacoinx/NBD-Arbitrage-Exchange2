@@ -1,0 +1,33 @@
+name: NBD-NBB strategy build
+
+on:
+  push:
+    branches:
+      - strategy/nbd-nbb-two-cycle
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux production build (no deployment)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out strategy branch
+        uses: actions/checkout@v4
+        with:
+          ref: strategy/nbd-nbb-two-cycle
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run production build
+        run: npm run build
