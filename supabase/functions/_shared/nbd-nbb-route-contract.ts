@@ -54,6 +54,15 @@ export function withinToleranceBps(actual: bigint, expected: bigint, toleranceBp
   return difference * 10000n <= expected * BigInt(toleranceBps);
 }
 
+export function canRequestForwardQuote(state: { status: string; plannedNbdAmount: string; requestedNbdAmount: string }): boolean {
+  if (state.status !== "planned") return false;
+  try {
+    return toRawAmount(state.plannedNbdAmount, 6) === toRawAmount(state.requestedNbdAmount, 6);
+  } catch {
+    return false;
+  }
+}
+
 export interface ReturnQuoteState {
   status: string;
   forwardSettledAt: string | null;
