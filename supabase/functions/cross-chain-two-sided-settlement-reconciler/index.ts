@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { fromRawAmount, toRawAmount, withinToleranceBps } from "../_shared/nbd-nbb-route-contract.ts";
-const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"",RELAY_KEY=Deno.env.get("RELAY_API_KEY")??"";
+import { verifyTwoSidedSettlement } from "../_shared/nbd-nbb-evidence-contract.ts";
+const SUPABASE_URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"",RELAY_KEY=Deno.env.get("RELAY_API_KEY")??"";
 const SOL_RPC="https://api.mainnet-beta.solana.com",RH_RPC="https://rpc.mainnet.chain.robinhood.com";
 const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",NBB="0xfc786a3d29753aea901020c628e57354a1361690";
@@ -15,7 +16,7 @@ const ui=(n:bigint,d:number)=>fromRawAmount(n.toString(),d);
 const raw=(v:string,d:number)=>BigInt(toRawAmount(v,d));
 const within=withinToleranceBps;
 async function rpc(url:string,method:string,params:unknown[]){const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(25000)});const j:any=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error("RPC_"+method+":"+(j.error?.message??r.status));return j.result;}
-async function db(path:string,method="GET",body?:unknown){const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};if(body!==undefined){h["content-type"]="application/json";h["content-profile"]="arbitrage";h.prefer="return=representation";}const r=await fetch(URL+"/rest/v1/"+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});const t=await r.text();let data:any=null;try{data=t?JSON.parse(t):null;}catch{data=t;}return {ok:r.ok,status:r.status,data};}
+async function db(path:string,method="GET",body?:unknown){const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};if(body!==undefined){h["content-type"]="application/json";h["content-profile"]="arbitrage";h.prefer="return=representation";}const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});const t=await r.text();let data:any=null;try{data=t?JSON.parse(t):null;}catch{data=t;}return {ok:r.ok,status:r.status,data};}
 async function solSide(hash:string,mint:string,side:"source"|"destination"){
  const tx=await rpc(SOL_RPC,"getTransaction",[hash,{encoding:"jsonParsed",commitment:"finalized",maxSupportedTransactionVersion:0}]);
  if(!tx)return {ok:false,found:false,confirmed:false,error:"SOLANA_TRANSACTION_NOT_FINALIZED"};
@@ -76,7 +77,7 @@ Deno.serve(async(req:Request)=>{
  if(req.method!=="POST")return out({ok:false,error:"POST_ONLY"},405);
  if(!(req.headers.get("authorization")??"").startsWith("Bearer "))return out({ok:false,error:"AUTH_REQUIRED"},401);
  if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return out({ok:false,error:"ADMIN_AUTHENTICATION_FAILED"},401);
- if(!URL||!KEY||!RELAY_KEY)return out({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE"},503);
+ if(!SUPABASE_URL||!KEY||!RELAY_KEY)return out({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE"},503);
  try{
   const b=await req.json(),id=String(b?.round_trip_id??""),stage=String(b?.stage??""),sourceHash=String(b?.source_tx_hash??""),destHash=String(b?.destination_tx_hash??"");
   if(!uuid(id)||!["forward","return"].includes(stage)||!sourceHash||!destHash)return out({ok:false,error:"ROUND_TRIP_STAGE_AND_BOTH_TX_HASHES_REQUIRED"},400);
@@ -103,10 +104,11 @@ Deno.serve(async(req:Request)=>{
   const expectedInputRaw=raw(expectedInput,decimals.source),expectedOutputRaw=raw(expectedOutput,decimals.destination);
   const sourceAmountMatches=within(sourceAmount,expectedInputRaw,50),destinationAmountMatches=within(destinationAmount,expectedOutputRaw,50);
   const relay=await relayEvidence(requestId,origin,destination,sourceHash,destHash);
+  const settlementGate=verifyTwoSidedSettlement({source,destination:destinationEvidence,expectedInputRaw,expectedOutputRaw,sourceTxHash:sourceHash,destinationTxHash:destHash,relayLinked:relay.ok===true,toleranceBps:50});
   const bothChainSides=source.ok===true&&destinationEvidence.ok===true&&sourceAmountMatches&&destinationAmountMatches;
-  const verified=bothChainSides&&relay.ok===true;
+  const verified=settlementGate.verified;
   const evidence={stage,relay_request_id:requestId,source,destination:destinationEvidence,relay,expected:{input_amount:expectedInput,output_amount:expectedOutput,input_token:sourceToken,output_token:destToken},actual:{input_amount:source.amount??null,output_amount:destinationEvidence.amount??null},amount_tolerance_bps:50,both_chain_sides_confirmed:bothChainSides,relay_linkage_verified:relay.ok,verified,observed_at:new Date().toISOString()};
-  if(!verified)return out({ok:true,stage,settlement_verified:false,source_confirmed:source.confirmed===true,destination_confirmed:destinationEvidence.confirmed===true,source_amount_matches:sourceAmountMatches,destination_amount_matches:destinationAmountMatches,relay_linkage_verified:relay.ok,failed_checks:[...(source.ok?[]:["SOURCE_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...(destinationEvidence.ok?[]:["DESTINATION_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...relay.failed_checks],evidence,read_only:true,database_updated:false,cycle_execution_authorized:false,funds_moved:false});
+  if(!verified)return out({ok:true,stage,settlement_verified:false,source_confirmed:source.confirmed===true,destination_confirmed:destinationEvidence.confirmed===true,source_amount_matches:sourceAmountMatches,destination_amount_matches:destinationAmountMatches,relay_linkage_verified:relay.ok,failed_checks:[...settlementGate.failedChecks,...(source.ok?[]:["SOURCE_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...(destinationEvidence.ok?[]:["DESTINATION_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...relay.failed_checks],evidence,read_only:true,database_updated:false,cycle_execution_authorized:false,funds_moved:false});
   const patch=forward?{
    status:"waiting_for_return",forward_nbb_amount:destinationEvidence.amount,
    forward_source_tx_hash:sourceHash,forward_destination_tx_hash:destHash,
