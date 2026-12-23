@@ -22,6 +22,7 @@ export async function valueHistoricalGasFeeWithDependencies(
     fee_category: "eq.other_execution_fee", limit: "1",
   });
   const rows = await deps.dbSelect("cycle_leg_fee_evidence?" + q.toString());
+  if (Array.isArray(rows) && rows.length > 1) throw new Error("DUPLICATE_RECEIPT_FEE_EVIDENCE_ROWS");
   const row = rows?.[0];
   if (!row) throw new Error("PENDING_RECEIPT_FEE_EVIDENCE_NOT_FOUND");
   if (String(row.verification_status).toLowerCase() === "verified") {
