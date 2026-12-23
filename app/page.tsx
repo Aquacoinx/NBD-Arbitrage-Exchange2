@@ -25,13 +25,13 @@ const SESSION_KEY = "nbd_exchange_session";
 // fee calculations are not exposed as public dashboard figures.
 const SOLANA_FEE_PERCENT = 2;
 const ROBINHOOD_FEE_PERCENT = 4;
-const MINIMUM_NET_TARGET = 10;
-const MAXIMUM_NET_TARGET = 20;
+const MINIMUM_NET_TARGET = 2;
+const MAXIMUM_NET_TARGET = 5;
 
 type Verdict =
   | "WAITING"
   | "BELOW TARGET"
-  | "10–20% NET PROFIT"
+  | "2–5% NET PROFIT"
   | "ABOVE TARGET";
 
 type MarketDataState = {
@@ -64,13 +64,54 @@ export default function Home() {
     useState<MarketDataState | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(SESSION_KEY);
-      const session = saved ? JSON.parse(saved) : null;
-      setSignedIn(Boolean(session?.access_token));
-    } catch {
-      localStorage.removeItem(SESSION_KEY);
+    let active = true;
+
+    async function restoreSession() {
+      try {
+        const saved = localStorage.getItem(SESSION_KEY);
+        const session = saved ? JSON.parse(saved) : null;
+
+        if (!session?.access_token || !SUPABASE_URL || !SUPABASE_KEY) {
+          localStorage.removeItem(SESSION_KEY);
+          if (active) setSignedIn(false);
+          return;
+        }
+
+        // Match the Edge Function contract: validate the bearer token
+        // through Supabase Auth before treating the browser as signed in.
+        const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+          method: "GET",
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${session.access_token}`
+          },
+          cache: "no-store"
+        });
+
+        if (!response.ok) {
+          localStorage.removeItem(SESSION_KEY);
+          if (active) setSignedIn(false);
+          return;
+        }
+
+        const user = await response.json();
+        if (!user?.id) {
+          localStorage.removeItem(SESSION_KEY);
+          if (active) setSignedIn(false);
+          return;
+        }
+
+        if (active) setSignedIn(true);
+      } catch {
+        localStorage.removeItem(SESSION_KEY);
+        if (active) setSignedIn(false);
+      }
     }
+
+    void restoreSession();
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
@@ -143,6 +184,10 @@ export default function Home() {
         SESSION_KEY,
         JSON.stringify({
           access_token: data.access_token,
+          refresh_token: data.refresh_token,
+          token_type: data.token_type,
+          expires_at: data.expires_at,
+          user_id: data.user?.id,
           email: data.user?.email || email.trim()
         })
       );
@@ -417,14 +462,13 @@ export default function Home() {
 
           <div className="top-right">
             <span className="status-dot" />
-            {signedIn ? (
+            <a className="wallet-btn" href="/sign-in">
+              <LogIn size={16} /> Sign in
+            </a>
+            {signedIn && (
               <button className="wallet-btn" onClick={signOut}>
                 <LogOut size={16} /> Sign out
               </button>
-            ) : (
-              <a className="wallet-btn" href="/sign-in">
-                <LogIn size={16} /> Sign in
-              </a>
             )}
           </div>
         </header>
@@ -455,6 +499,9 @@ export default function Home() {
                 <div className="account-connected">
                   <ShieldCheck color="#36c98f" size={23} />
                   <b>Account connected</b>
+                  <a className="wallet-btn" href="/sign-in" style={{ marginLeft: 12 }}>
+                    <LogIn size={16} /> Switch account
+                  </a>
                 </div>
               ) : (
                 <div className="auth-panel">
