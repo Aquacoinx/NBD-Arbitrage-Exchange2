@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { targetReturnMet } from "../_shared/nbd-nbb-route-contract.ts";
 const URL=Deno.env.get("SUPABASE_URL")!,KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type","access-control-allow-methods":"GET,OPTIONS"};
 const out=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
@@ -34,7 +35,7 @@ Deno.serve(async(req:Request)=>{
   if(!trip)return out({ok:true,...base,decision:"WAIT",reason:"TWO_CYCLE_ACCOUNTING_RECORD_NOT_CREATED",next_required:"Verify the participant's starting NBD amount and USDC value, then record the NBD-to-NBB settlement."});
   const pnlVerified=trip.status==="valued"&&trip.initial_valuation_verified===true&&trip.final_valuation_verified===true&&trip.settlement_evidence_verified===true&&trip.verified_costs_complete===true&&trip.net_pnl_verified===true&&trip.net_pnl_usdc!==null&&trip.net_return_bps!==null;
   if(pnlVerified){
-   const bps=Number(trip.net_return_bps),required=Number(terms.required_net_profit_bps),band=bps>=200&&bps<=500,target=band&&bps>=required;
+   const bps=Number(trip.net_return_bps),required=Number(terms.required_net_profit_bps),band=bps>=200&&bps<=500,target=targetReturnMet(bps,required);
    const wallet=trip.payout_status==="wallet_funds_verified"&&!!trip.central_wallet_verified_at&&Date.now()-Date.parse(trip.central_wallet_verified_at)<=60000&&trip.participant_payout_asset==="NBD"&&!!trip.participant_payout_destination&&Number(trip.central_wallet_available_nbd)>=Number(trip.participant_payout_nbd_amount??0)&&trip.central_wallet_snapshot?.creator_fee_reserve_sufficient===true&&Number(trip.central_wallet_snapshot?.creator_fee_working_capital_reserve_available_usd)>=Number(trip.participant_payout_usdc??0);
    const paid=trip.payout_status==="paid"&&!!trip.payout_tx_hash&&!!trip.payout_verified_at;
    let walletRefresh:any=null;
