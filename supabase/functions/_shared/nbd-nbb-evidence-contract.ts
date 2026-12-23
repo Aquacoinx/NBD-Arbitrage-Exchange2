@@ -1,9 +1,9 @@
 export interface SettlementSideEvidence {
   ok: boolean;
-  found: boolean;
-  confirmed: boolean;
-  success: boolean;
-  raw_amount: string;
+  found?: boolean;
+  confirmed?: boolean;
+  success?: boolean;
+  raw_amount?: string;
 }
 export function verifyTwoSidedSettlement(input: {
   source: SettlementSideEvidence;
