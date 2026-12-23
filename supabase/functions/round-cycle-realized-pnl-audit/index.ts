@@ -1,17 +1,17 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { calculateVerifiedNetPnl } from "../_shared/nbd-nbb-evidence-contract.ts";
-const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
+import { calculateVerifiedNetPnl, hasNoPlatformSubsidy } from "../_shared/nbd-nbb-evidence-contract.ts";
+const SUPABASE_URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function rows(path:string){
- const r=await fetch(URL+"/rest/v1/"+path,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"},signal:AbortSignal.timeout(20000)});
+ const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"},signal:AbortSignal.timeout(20000)});
  const body=await r.text();if(!r.ok)throw new Error("DB_READ_"+r.status+":"+body.slice(0,300));return body?JSON.parse(body):[];
 }
 const num=(v:any)=>{if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)?n:null;};
 const close=(a:number,b:number)=>Math.abs(a-b)<=0.0000001;
 
 async function write(path:string,method:string,body:unknown){
- const r=await fetch(URL+"/rest/v1/"+path,{method,headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","accept-profile":"arbitrage","content-profile":"arbitrage","prefer":"return=representation"},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+ const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{method,headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","accept-profile":"arbitrage","content-profile":"arbitrage","prefer":"return=representation"},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const t=await r.text();let data:any=null;try{data=t?JSON.parse(t):null;}catch{data=t;}return {ok:r.ok,status:r.status,data};
 }
 async function digestEvidence(t:any,events:any[]){
@@ -33,7 +33,7 @@ async function digestEvidence(t:any,events:any[]){
 async function authenticatedUser(req:Request){
  const auth=req.headers.get("authorization")??"";
  if(!auth.startsWith("Bearer "))return {error:"REVIEWER_SESSION_REQUIRED",status:401};
- const r=await fetch(URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});
+ const r=await fetch(SUPABASE_URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});
  if(!r.ok)return {error:"REVIEWER_SESSION_INVALID",status:401};
  const user=await r.json().catch(()=>null);
  return user?.id?{user}:{error:"REVIEWER_ID_UNAVAILABLE",status:401};
@@ -57,7 +57,7 @@ async function registerReviewer(req:Request,body:any){
   if(!Array.isArray(callerRole)||callerRole[0]?.reviewer_role!=="project_admin")return reply({ok:false,error:"ACTIVE_PROJECT_ADMIN_REQUIRED"},403);
   const target=String(body?.reviewer_user_id??"");
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)||target===userId)return reply({ok:false,error:"DISTINCT_VALID_REVIEWER_USER_ID_REQUIRED"},400);
-  const targetResponse=await fetch(URL+"/auth/v1/admin/users/"+encodeURIComponent(target),{headers:{apikey:KEY,authorization:"Bearer "+KEY},signal:AbortSignal.timeout(12000)});
+  const targetResponse=await fetch(SUPABASE_URL+"/auth/v1/admin/users/"+encodeURIComponent(target),{headers:{apikey:KEY,authorization:"Bearer "+KEY},signal:AbortSignal.timeout(12000)});
   const targetData=await targetResponse.json().catch(()=>null);
   const targetUser=targetData?.user??targetData;
   if(!targetResponse.ok||String(targetUser?.id??"")!==target)return reply({ok:false,error:"TARGET_SUPABASE_AUTH_USER_NOT_FOUND"},404);
@@ -79,7 +79,7 @@ async function allocateCreatorFeeTreasury(req:Request,body:any){
 async function submitTwoPersonReview(req:Request,body:any){
  const auth=req.headers.get("authorization")??"";
  if(!auth.startsWith("Bearer "))return reply({ok:false,error:"REVIEWER_SESSION_REQUIRED"},401);
- const userResponse=await fetch(URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});
+ const userResponse=await fetch(SUPABASE_URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});
  if(!userResponse.ok)return reply({ok:false,error:"REVIEWER_SESSION_INVALID"},401);
  const user=await userResponse.json().catch(()=>null),userId=String(user?.id??"");
  if(!userId)return reply({ok:false,error:"REVIEWER_ID_UNAVAILABLE"},401);
@@ -103,7 +103,7 @@ async function submitTwoPersonReview(req:Request,body:any){
  if(!initialSnapshot||!finalSnapshot||trip.initial_valuation_snapshot?.stage!=="initial"||trip.final_valuation_snapshot?.stage!=="final"||trip.initial_valuation_snapshot?.valuation_eligible!==true||trip.final_valuation_snapshot?.valuation_eligible!==true||!marketAttested(trip.initial_valuation_snapshot)||!marketAttested(trip.final_valuation_snapshot)||trip.initial_valuation_snapshot?.time_alignment_passed!==true||trip.final_valuation_snapshot?.time_alignment_passed!==true||initialValue===null||initialValue<=0||finalValue===null||finalValue<=0||costs===null||costs<0||!close(Number(initialSnapshot.conservative_value_usdc),initialValue)||!close(Number(finalSnapshot.conservative_value_usdc),finalValue)||!close(Number(initialSnapshot.input_nbd),Number(trip.initial_nbd_amount))||!close(Number(finalSnapshot.input_nbd),Number(trip.return_nbd_amount)))return reply({ok:false,error:"BOTH_TIME_ALIGNED_EXACT_AMOUNT_VALUATIONS_REQUIRE_GECKOTERMINAL_ATTESTATION_AND_MUST_MATCH_SETTLED_NBD_AMOUNTS"},409);
  const targetBps=Number(trip.target_return_bps);
  if(!Number.isInteger(targetBps)||targetBps<200||targetBps>500)return reply({ok:false,error:"ROUND_TRIP_TARGET_MUST_REMAIN_WITHIN_200_TO_500_BPS"},409);
- const noPlatformSubsidy=trip.no_subsidy===true||trip.platform_subsidy_usdc===0||trip.platform_subsidy_usdc==="0";
+ const noPlatformSubsidy=hasNoPlatformSubsidy(trip.no_subsidy,trip.platform_subsidy_usdc);
  const pnlGate=calculateVerifiedNetPnl({initialValueUsd:initialValue??NaN,finalValueUsd:finalValue??NaN,verifiedCostUsd:costs??NaN,initialValuationVerified:trip.initial_valuation_snapshot?.valuation_eligible===true&&trip.initial_valuation_snapshot?.time_alignment_passed===true,finalValuationVerified:trip.final_valuation_snapshot?.valuation_eligible===true&&trip.final_valuation_snapshot?.time_alignment_passed===true,settlementEvidenceVerified:trip.settlement_evidence_verified===true&&trip.forward_linkage_verified===true&&trip.return_linkage_verified===true,verifiedCostsComplete:trip.verified_costs_complete===true,noPlatformSubsidy,targetReturnBps:targetBps});
  if(!pnlGate.verified)return reply({ok:false,error:"VERIFIED_NET_PNL_GATES_NOT_SATISFIED",failed_checks:pnlGate.failedChecks},409);
  const existing=await rows("nbd_nbb_round_trip_reviews?round_trip_id=eq."+encodeURIComponent(roundTripId)+"&reviewer_user_id=eq."+encodeURIComponent(userId)+"&evidence_digest=eq."+suppliedDigest+"&select=id,decision,reviewer_role&limit=1");
@@ -152,7 +152,7 @@ Deno.serve(async(req:Request)=>{
   }catch(e){return reply({ok:false,error:e instanceof Error?e.message:String(e),review_submitted:false,funds_moved:false},500);}
  }
  if(!ADMIN||req.headers.get("x-admin-password")!==ADMIN)return reply({ok:false,error:"ADMIN_AUTHENTICATION_FAILED",read_only:true},401);
- if(!URL||!KEY)return reply({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE",read_only:true},503);
+ if(!SUPABASE_URL||!KEY)return reply({ok:false,error:"SERVER_CONFIGURATION_UNAVAILABLE",read_only:true},503);
  try{
   const [trips,events,fees,reserve,funding,startup,feeRecoveryTarget,feeRecoveryLedger,reviewers,reviewRecords]=await Promise.all([
    rows("nbd_nbb_round_trips?select=*&order=created_at.desc&limit=500"),
