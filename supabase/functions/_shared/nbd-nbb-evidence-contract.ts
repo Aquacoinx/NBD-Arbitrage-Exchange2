@@ -10,11 +10,6 @@ export function isZeroSponsorshipComponent(component: unknown): boolean {
   return Number.isFinite(amount) && Number.isFinite(usd) && amount === 0 && usd === 0;
 }
 
-export function hasNoPlatformSubsidy(flag: unknown, amount: unknown): boolean {
-  if (flag !== true || amount === null || amount === undefined || String(amount).trim() === "") return false;
-  const value = Number(amount);
-  return Number.isFinite(value) && value === 0;
-}
 
 export interface SettlementSideEvidence {
   ok: boolean;
