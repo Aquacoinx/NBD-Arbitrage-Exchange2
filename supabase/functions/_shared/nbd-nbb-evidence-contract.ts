@@ -1,3 +1,5 @@
+export function isValidRawFee(value: string): boolean { return /^\d+$/.test(value); }
+
 export interface SettlementSideEvidence {
   ok: boolean;
   found?: boolean;
