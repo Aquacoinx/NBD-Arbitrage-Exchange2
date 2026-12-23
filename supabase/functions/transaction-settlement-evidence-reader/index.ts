@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { isValidRawFee, isZeroSponsorshipComponent, reconcileVerifiedCosts } from "../_shared/nbd-nbb-evidence-contract.ts";
 import { valueHistoricalGasFeeWithDependencies } from "../_shared/receipt-fee-valuation.ts";
+import { recordReceiptFeeWithDependencies } from "../_shared/receipt-fee-recorder.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -185,53 +186,15 @@ async function dbWrite(path: string, init: RequestInit = {}) {
   return t ? JSON.parse(t) : null;
 }
 async function receiptFeeWrite(cycleId: string, legId: string, hash: string, chainChoice: string) {
-  const leg = await dbLeg(cycleId, legId);
-  if (!leg) throw new Error("CYCLE_LEG_NOT_FOUND");
-  const isSource = String(leg.source_tx_hash ?? leg.tx_hash ?? "").toLowerCase() === hash.toLowerCase();
-  const isDestination = String(leg.destination_tx_hash ?? "").toLowerCase() === hash.toLowerCase();
-  if (!isSource && !isDestination) throw new Error("TX_HASH_NOT_LINKED_TO_THIS_LEG");
-  const chain = String(chainChoice || (isSource ? leg.from_chain : leg.to_chain)).toLowerCase();
-  const expectedSideChain = String(isSource ? leg.from_chain : leg.to_chain).toLowerCase();
-  const chainAliases: Record<string,string[]> = { solana: ["solana","sol"], robinhood: ["robinhood","robinhood_chain","rh","4663"], robinhood_chain: ["robinhood","robinhood_chain","rh","4663"] };
-  const allowedForSide = chainAliases[expectedSideChain] ?? [expectedSideChain];
-  if (!allowedForSide.includes(chain)) throw new Error("TX_HASH_CHAIN_DOES_NOT_MATCH_RECORDED_LEG_SIDE");
-  let feeRaw = "", feeAsset = "", blockRef = "", evidenceSource = "", receiptEvidence: any;
-  if (chain === "solana" || chain === "sol") {
-    if (!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(hash)) throw new Error("INVALID_SOLANA_SIGNATURE");
-    receiptEvidence = await solanaEvidence(hash, leg);
-    if (!receiptEvidence.found || !receiptEvidence.finalized || receiptEvidence.transaction_success !== true) throw new Error("SOLANA_FINALIZED_SUCCESS_RECEIPT_REQUIRED");
-    feeRaw = String(receiptEvidence.network_fee_lamports);
-    feeAsset = "SOL"; blockRef = String(receiptEvidence.slot); evidenceSource = "solana_rpc_transaction_meta";
-  } else if (chain === "robinhood" || chain === "robinhood_chain" || chain === "rh" || chain === "4663") {
-    if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error("INVALID_EVM_TRANSACTION_HASH");
-    receiptEvidence = await rhEvidence(hash, leg);
-    if (!receiptEvidence.found || !receiptEvidence.finalized || !receiptEvidence.transaction_success) throw new Error("ROBINHOOD_CONFIRMED_SUCCESS_RECEIPT_REQUIRED");
-    const gas = BigInt(receiptEvidence.gas_used);
-    const price = BigInt(receiptEvidence.effective_gas_price_wei);
-    feeRaw = (gas * price).toString(); feeAsset = "ETH"; blockRef = String(receiptEvidence.block_number); evidenceSource = "robinhood_receipt_and_logs";
-  } else throw new Error("UNSUPPORTED_RECEIPT_CHAIN");
-  if (!isValidRawFee(feeRaw)) throw new Error("INVALID_RECEIPT_NATIVE_FEE");
-  const evidencePayload = { chain, tx_hash: hash.toLowerCase(), block_reference: blockRef, fee_raw: feeRaw, fee_asset: feeAsset, receipt_evidence: receiptEvidence };
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(evidencePayload))))).map(x => x.toString(16).padStart(2,"0")).join("");
-  const query = new URLSearchParams({ select: "id,evidence_digest,verification_status", leg_id: "eq." + legId, transaction_hash: "eq." + hash, fee_category: "eq.other_execution_fee", limit: "1" });
-  const prior = await dbWrite("cycle_leg_fee_evidence?" + query.toString());
-  if (prior?.length) {
-    if (prior[0].evidence_digest !== digest) throw new Error("EXISTING_EVIDENCE_DIGEST_MISMATCH");
-    return { fee_record_id: prior[0].id, idempotent: true, verification_status: prior[0].verification_status, native_fee_raw: feeRaw, native_fee_asset: feeAsset, usd_value: null, usd_valuation_status: "PENDING" };
-  }
-  const row = {
-    cycle_id: cycleId, leg_id: legId, fee_category: "other_execution_fee", fee_asset: feeAsset,
-    fee_amount: feeRaw, fee_value_usd: 0, transaction_hash: hash,
-    evidence_source: evidenceSource, evidence_reference: chain + ":" + hash.toLowerCase() + "@" + blockRef,
-    evidence_digest: digest, valuation_source: "PENDING_INDEPENDENT_NATIVE_ASSET_USD_VALUATION",
-    verification_status: "pending", verification_method: "FINALIZED_CHAIN_RECEIPT_NATIVE_GAS_FEE_ONLY",
-    verified_at: null, observed_at: new Date().toISOString()
-  };
-  const inserted = await dbWrite("cycle_leg_fee_evidence", { method: "POST", headers: { prefer: "return=representation" }, body: JSON.stringify(row) });
-  const saved = Array.isArray(inserted) ? inserted[0] : inserted;
-  return { fee_record_id: saved?.id ?? null, idempotent: false, verification_status: "pending", native_fee_raw: feeRaw, native_fee_asset: feeAsset, usd_value: null, usd_valuation_status: "PENDING" };
+  return await recordReceiptFeeWithDependencies(cycleId, legId, hash, chainChoice, {
+    dbLeg,
+    dbSelect: (path) => dbWrite(path),
+    dbInsert: (path, init) => dbWrite(path, init),
+    solanaReceipt: (signature, leg) => solanaEvidence(signature, leg),
+    robinhoodReceipt: (txHash, leg) => rhEvidence(txHash, leg),
+    now: () => new Date(),
+  });
 }
-
 
 async function rpc(url: string, method: string, params: unknown[]) {
   const response = await fetch(url, {
