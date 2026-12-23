@@ -43,6 +43,8 @@ Deno.test("cost reconciliation sums verified components and rejects duplicates",
   assertFalse(reconcileVerifiedCosts([...costs, costs[0]]).complete);
   assertFalse(reconcileVerifiedCosts([{ ...costs[0], verification_status: "pending" }]).complete);
   assertFalse(reconcileVerifiedCosts([]).complete);
+  assertFalse(reconcileVerifiedCosts([{ ...costs[0], fee_value_usd: null as unknown as number }]).complete);
+  assertFalse(reconcileVerifiedCosts([{ ...costs[0], fee_value_usd: "" }]).complete);
 });
 
 Deno.test("net P&L requires verified valuations, both settlements, complete costs and no subsidy", () => {
@@ -96,4 +98,21 @@ Deno.test("no-subsidy gate requires an explicit true flag and an exact zero amou
   assertFalse(hasNoPlatformSubsidy(false, 0));
   assertFalse(hasNoPlatformSubsidy(true, null));
   assertFalse(hasNoPlatformSubsidy(true, "unknown"));
+});
+
+Deno.test("profit target uses exact unrounded net return at both boundaries", () => {
+  const base = {
+    initialValueUsd: 100, finalValueUsd: 101.996, verifiedCostUsd: 0,
+    initialValuationVerified: true, finalValuationVerified: true,
+    settlementEvidenceVerified: true, verifiedCostsComplete: true,
+    noPlatformSubsidy: true, targetReturnBps: 200,
+  };
+  const below = calculateVerifiedNetPnl(base);
+  assertEquals(below.netReturnBps, 200);
+  assertFalse(below.targetMet);
+  const aboveUpper = calculateVerifiedNetPnl({
+    ...base, finalValueUsd: 105.004, targetReturnBps: 500,
+  });
+  assertEquals(aboveUpper.netReturnBps, 500);
+  assertFalse(aboveUpper.targetMet);
 });
