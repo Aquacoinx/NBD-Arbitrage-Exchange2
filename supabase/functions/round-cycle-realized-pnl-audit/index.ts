@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { calculateVerifiedNetPnl } from "../_shared/nbd-nbb-evidence-contract.ts";
 const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
@@ -102,6 +103,9 @@ async function submitTwoPersonReview(req:Request,body:any){
  if(!initialSnapshot||!finalSnapshot||trip.initial_valuation_snapshot?.stage!=="initial"||trip.final_valuation_snapshot?.stage!=="final"||trip.initial_valuation_snapshot?.valuation_eligible!==true||trip.final_valuation_snapshot?.valuation_eligible!==true||!marketAttested(trip.initial_valuation_snapshot)||!marketAttested(trip.final_valuation_snapshot)||trip.initial_valuation_snapshot?.time_alignment_passed!==true||trip.final_valuation_snapshot?.time_alignment_passed!==true||initialValue===null||initialValue<=0||finalValue===null||finalValue<=0||costs===null||costs<0||!close(Number(initialSnapshot.conservative_value_usdc),initialValue)||!close(Number(finalSnapshot.conservative_value_usdc),finalValue)||!close(Number(initialSnapshot.input_nbd),Number(trip.initial_nbd_amount))||!close(Number(finalSnapshot.input_nbd),Number(trip.return_nbd_amount)))return reply({ok:false,error:"BOTH_TIME_ALIGNED_EXACT_AMOUNT_VALUATIONS_REQUIRE_GECKOTERMINAL_ATTESTATION_AND_MUST_MATCH_SETTLED_NBD_AMOUNTS"},409);
  const targetBps=Number(trip.target_return_bps);
  if(!Number.isInteger(targetBps)||targetBps<200||targetBps>500)return reply({ok:false,error:"ROUND_TRIP_TARGET_MUST_REMAIN_WITHIN_200_TO_500_BPS"},409);
+ const noPlatformSubsidy=trip.no_subsidy===true||trip.platform_subsidy_usdc===0||trip.platform_subsidy_usdc==="0";
+ const pnlGate=calculateVerifiedNetPnl({initialValueUsd:initialValue??NaN,finalValueUsd:finalValue??NaN,verifiedCostUsd:costs??NaN,initialValuationVerified:trip.initial_valuation_snapshot?.valuation_eligible===true&&trip.initial_valuation_snapshot?.time_alignment_passed===true,finalValuationVerified:trip.final_valuation_snapshot?.valuation_eligible===true&&trip.final_valuation_snapshot?.time_alignment_passed===true,settlementEvidenceVerified:trip.settlement_evidence_verified===true&&trip.forward_linkage_verified===true&&trip.return_linkage_verified===true,verifiedCostsComplete:trip.verified_costs_complete===true,noPlatformSubsidy,targetReturnBps:targetBps});
+ if(!pnlGate.verified)return reply({ok:false,error:"VERIFIED_NET_PNL_GATES_NOT_SATISFIED",failed_checks:pnlGate.failedChecks},409);
  const existing=await rows("nbd_nbb_round_trip_reviews?round_trip_id=eq."+encodeURIComponent(roundTripId)+"&reviewer_user_id=eq."+encodeURIComponent(userId)+"&evidence_digest=eq."+suppliedDigest+"&select=id,decision,reviewer_role&limit=1");
  if(Array.isArray(existing)&&existing.length){
   if(existing[0].decision!==decision)return reply({ok:false,error:"REVIEWER_ALREADY_SUBMITTED_DIFFERENT_DECISION_FOR_THIS_EVIDENCE_DIGEST"},409);
@@ -120,7 +124,7 @@ async function submitTwoPersonReview(req:Request,body:any){
  const projectApproval=(reviews??[]).find((x:any)=>x.reviewer_role==="project_admin"&&x.decision==="approve");
  const independentApproval=(reviews??[]).find((x:any)=>x.reviewer_role==="independent_reviewer"&&x.decision==="approve");
  if(!projectApproval||!independentApproval||projectApproval.reviewer_user_id===independentApproval.reviewer_user_id)return reply({ok:true,decision:"WAITING_FOR_SECOND_DISTINCT_REVIEWER",round_trip_id:roundTripId,reviewer_role_submitted:reviewer.reviewer_role,approved_roles:(reviews??[]).filter((x:any)=>x.decision==="approve").map((x:any)=>x.reviewer_role),evidence_digest:suppliedDigest});
- const netPnl=Number((finalValue-initialValue-costs).toFixed(10)),netBps=Math.round(netPnl/initialValue*10000),withinBand=netBps>=200&&netBps<=500,targetMet=withinBand&&netBps>=targetBps,now=new Date().toISOString();
+ const netPnl=pnlGate.netPnlUsd!,netBps=pnlGate.netReturnBps!,withinBand=netBps>=200&&netBps<=500,targetMet=pnlGate.targetMet,now=new Date().toISOString();
  const returnNbdRaw=BigInt(Math.floor(Number(trip.return_nbd_amount)*1e6));
  const finalValueRaw=BigInt(Math.round(finalValue*1e10));
  const netPnlRaw=BigInt(Math.floor(Math.max(0,netPnl)*1e10));
