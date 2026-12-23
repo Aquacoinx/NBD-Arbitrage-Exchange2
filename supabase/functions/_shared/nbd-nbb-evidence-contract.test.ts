@@ -32,6 +32,27 @@ Deno.test("settlement rejects amount mismatch and missing receipt amount", () =>
   assertFalse(verifyTwoSidedSettlement({ ...goodSettlement, destination: { ...goodSide, raw_amount: "" } }).verified);
 });
 
+Deno.test("settlement tolerance accepts exactly 50 bps and rejects 51 bps on either side", () => {
+  const accepted = verifyTwoSidedSettlement({
+    ...goodSettlement,
+    source: { ...goodSide, raw_amount: "10050" },
+    destination: { ...goodSide, raw_amount: "9950" },
+  });
+  assert(accepted.verified);
+  const rejectedSource = verifyTwoSidedSettlement({
+    ...goodSettlement,
+    source: { ...goodSide, raw_amount: "10051" },
+  });
+  assertFalse(rejectedSource.verified);
+  assert(rejectedSource.failedChecks.includes("SOURCE_AMOUNT_OUTSIDE_TOLERANCE"));
+  const rejectedDestination = verifyTwoSidedSettlement({
+    ...goodSettlement,
+    destination: { ...goodSide, raw_amount: "9949" },
+  });
+  assertFalse(rejectedDestination.verified);
+  assert(rejectedDestination.failedChecks.includes("DESTINATION_AMOUNT_OUTSIDE_TOLERANCE"));
+});
+
 Deno.test("cost reconciliation sums verified components and rejects duplicates", () => {
   const costs = [
     { transaction_hash: "0xabc", fee_category: "network_gas", verification_status: "verified", evidence_digest: digest, fee_value_usd: "0.02" },
@@ -90,8 +111,6 @@ Deno.test("native receipt fee accepts unsigned integer raw units only", () => {
   assertFalse(isValidRawFee("1.5"));
   assertFalse(isValidRawFee("1e9"));
 });
-
-
 
 Deno.test("profit target uses exact unrounded net return at both boundaries", () => {
   const base = {
