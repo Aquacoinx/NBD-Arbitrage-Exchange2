@@ -1,0 +1,38 @@
+name: NBD-NBB strategy build
+
+on:
+  push:
+    branches:
+      - strategy/nbd-nbb-two-cycle
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux production build (no deployment)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out strategy branch
+        uses: actions/checkout@v4
+        with:
+          ref: strategy/nbd-nbb-two-cycle
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run production build
+        run: npm run build
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+
+      - name: Run read-only NBD-NBB adapter and route contract tests
+        run: deno test --fail-fast review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts supabase/functions/_shared/nbd-nbb-route-contract.test.ts supabase/functions/_shared/nbd-nbb-evidence-contract.test.ts supabase/functions/_shared/receipt-fee-valuation.test.ts supabase/functions/_shared/receipt-fee-recorder.test.ts

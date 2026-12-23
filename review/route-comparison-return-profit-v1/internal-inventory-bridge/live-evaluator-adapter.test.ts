@@ -47,3 +47,65 @@ Deno.test("even trusted single-source NBB Crius price is insufficient without a 
  assert(s.nbdPrice.independentlyVerified);
  assertFalse(s.nbbPrice.independentlyVerified);
 });
+
+
+function freshNbbReference(overrides:Partial<PersistedPriceRow>={}):PersistedPriceRow {
+ return {
+  chain_id:4663,token_address:"0xfc786a3d29753aea901020c628e57354a1361690",token_symbol:"NBB",token_decimals:18,
+  price_usd:"0.0000031",source:"Independent NBB/USDG market reference",source_quote_id:"nbb-independent-fresh",
+  liquidity_usd:"5000",volume_24h_usd:"250",observed_at:"2026-12-21T17:59:30.000Z",expires_at:"2026-12-21T18:01:00.000Z",
+  verification_method:"independent_provider_quote",status:"verified",
+  verification_evidence:{source_independent:true,quality_classification:"QUALIFIED"},
+  ...overrides,
+ };
+}
+
+Deno.test("wallet identity mismatch invalidates inventory and price evidence",()=>{
+ const response=structuredClone(base);
+ response.wallets!.solana="WrongSolanaWallet";
+ const s=adaptIndependentEvaluatorResponse(response,observedAt,freshNbbReference());
+ assertFalse(s.nbdInventory.independentlyVerified);
+ assertFalse(s.nbbInventory.independentlyVerified);
+ assertFalse(s.nbdPrice.independentlyVerified);
+ assertFalse(s.nbbPrice.independentlyVerified);
+});
+
+Deno.test("NBD market corroboration fails below either independent liquidity or volume threshold",()=>{
+ for (const [liquidity,volume] of [[999,500],[5000,99]]) {
+  const response=structuredClone(base);
+  response.market_prices!.solana_nbd!.ok=true;
+  response.market_prices!.solana_nbd!.usd=0.00001;
+  response.market_prices!.solana_nbd!.jupiter_price_v3_accepted=true;
+  response.market_prices!.solana_nbd!.price_corroboration_gate!.passed=true;
+  response.market_prices!.solana_nbd!.dexscreener!.liquidity_usd=liquidity;
+  response.market_prices!.solana_nbd!.dexscreener!.volume_24h_usd=volume;
+  const s=adaptIndependentEvaluatorResponse(response,observedAt,freshNbbReference());
+  assertFalse(s.nbdPrice.independentlyVerified);
+ }
+});
+
+Deno.test("NBB price is accepted only with a fresh independently verified matching-chain reference",()=>{
+ const s=adaptIndependentEvaluatorResponse(base,observedAt,freshNbbReference());
+ assert(s.nbbPrice.independentlyVerified);
+ assert(s.nbbPrice.priceUsd===0.000003078165246333);
+ assert(s.nbdPrice.priceUsd===0);
+});
+
+Deno.test("NBB reference rejects wrong token metadata and expired evidence",()=>{
+ const wrongChain=freshNbbReference({chain_id:101});
+ const wrongDecimals=freshNbbReference({token_decimals:6});
+ const expired=freshNbbReference({expires_at:"2026-12-21T17:59:59.000Z"});
+ for (const reference of [wrongChain,wrongDecimals,expired]) {
+  const s=adaptIndependentEvaluatorResponse(base,observedAt,reference);
+  assertFalse(s.nbbPrice.independentlyVerified);
+ }
+});
+
+Deno.test("balance precision beyond the token decimals is rejected",()=>{
+ const response=structuredClone(base);
+ response.balances!.solana_NBD="1.0000001";
+ let rejected=false;
+ try { adaptIndependentEvaluatorResponse(response,observedAt,freshNbbReference()); }
+ catch { rejected=true; }
+ assert(rejected);
+});
