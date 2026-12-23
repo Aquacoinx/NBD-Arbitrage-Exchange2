@@ -34,5 +34,5 @@ jobs:
       - name: Set up Deno
         uses: denoland/setup-deno@v2
 
-      - name: Run read-only NBD-NBB backend unit test
-        run: deno test --fail-fast review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts
+      - name: Run read-only NBD-NBB adapter and route contract tests
+        run: deno test --fail-fast review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts supabase/functions/_shared/nbd-nbb-route-contract.test.ts
