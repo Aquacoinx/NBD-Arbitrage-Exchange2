@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { canRequestReturnQuote, fromRawAmount, routeLeg, toRawAmount } from "../_shared/nbd-nbb-route-contract.ts";
+import { canRequestForwardQuote, canRequestReturnQuote, fromRawAmount, routeLeg, toRawAmount } from "../_shared/nbd-nbb-route-contract.ts";
 const SOL=792703809,RH=4663;
 const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
@@ -80,7 +80,7 @@ Deno.serve(async(req:Request)=>{
   const trip=Array.isArray(query.data)?query.data[0]:null;
   if(!query.ok||!trip)return reply({ok:false,error:"ROUND_TRIP_LOOKUP_FAILED",status:query.status},404);
   if(uid!=="internal_scheduler"&&trip.participant_user_id!==uid)return reply({ok:false,error:"ROUND_TRIP_NOT_OWNED_BY_USER"},403);
-  if(isForward&&(trip.status!=="planned"||raw(String(trip.initial_nbd_amount),6)!==raw(amount,6)))return reply({ok:false,error:"FORWARD_QUOTE_MUST_MATCH_PLANNED_INITIAL_NBD_AMOUNT"},409);
+  if(isForward&&!canRequestForwardQuote({status:trip.status,plannedNbdAmount:String(trip.initial_nbd_amount),requestedNbdAmount:amount}))return reply({ok:false,error:"FORWARD_QUOTE_MUST_MATCH_PLANNED_INITIAL_NBD_AMOUNT"},409);
   const expiry=trip.return_quote_expires_at?Date.parse(String(trip.return_quote_expires_at)):NaN;
   const quoteAt=trip.return_quote_at?Date.parse(String(trip.return_quote_at)):NaN;
   const returnQuoteExpired=trip.status==="return_quoted"&&(Number.isFinite(expiry)?expiry<=Date.now():(!Number.isFinite(quoteAt)||Date.now()-quoteAt>60000));
