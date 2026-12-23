@@ -33,7 +33,7 @@ export type RouteStage = keyof typeof NBD_NBB_ROUTE;
 export const routeLeg = (stage: RouteStage) => NBD_NBB_ROUTE[stage];
 
 export function toRawAmount(value: string, decimals: number): string {
-  if (!/^\\d+(?:\\.\\d+)?$/.test(value)) throw new Error("INVALID_DECIMAL_AMOUNT");
+  if (!/^\d+(?:\.\d+)?$/.test(value)) throw new Error("INVALID_DECIMAL_AMOUNT");
   const [whole, fraction = ""] = value.split(".");
   if (fraction.length > decimals) throw new Error("AMOUNT_EXCEEDS_TOKEN_DECIMALS");
   return (BigInt(whole) * 10n ** BigInt(decimals) +
@@ -41,7 +41,7 @@ export function toRawAmount(value: string, decimals: number): string {
 }
 
 export function fromRawAmount(value: string, decimals: number): string {
-  if (!/^\\d+$/.test(value)) throw new Error("INVALID_RAW_AMOUNT");
+  if (!/^\d+$/.test(value)) throw new Error("INVALID_RAW_AMOUNT");
   const n = BigInt(value), base = 10n ** BigInt(decimals);
   const whole = n / base;
   const fraction = (n % base).toString().padStart(decimals, "0").replace(/0+$/, "");
