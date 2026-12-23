@@ -3,6 +3,7 @@ import {
   calculateVerifiedNetPnl,
   isValidRawFee,
   hasNoPlatformSubsidy,
+  isZeroSponsorshipComponent,
   reconcileVerifiedCosts,
   verifyTwoSidedSettlement,
 } from "./nbd-nbb-evidence-contract.ts";
@@ -115,4 +116,13 @@ Deno.test("profit target uses exact unrounded net return at both boundaries", ()
   });
   assertEquals(aboveUpper.netReturnBps, 500);
   assertFalse(aboveUpper.targetMet);
+});
+
+Deno.test("Relay sponsorship is accepted only when both sponsored amount and USD value are explicitly zero", () => {
+  assert(isZeroSponsorshipComponent({ amount: "0", usd: "0" }));
+  assert(isZeroSponsorshipComponent({ amount: 0, usd: 0 }));
+  assertFalse(isZeroSponsorshipComponent({ amount: "1", usd: "0.01" }));
+  assertFalse(isZeroSponsorshipComponent({ amount: "0", usd: "0.01" }));
+  assertFalse(isZeroSponsorshipComponent({ amount: "0", usd: null }));
+  assertFalse(isZeroSponsorshipComponent(null));
 });
