@@ -1,10 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { targetReturnMet } from "../_shared/nbd-nbb-route-contract.ts";
-const URL=Deno.env.get("SUPABASE_URL")!,KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SUPABASE_URL=Deno.env.get("SUPABASE_URL")!,KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type","access-control-allow-methods":"GET,OPTIONS"};
 const out=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function db(path:string,method="GET",body?:unknown){
- const r=await fetch(URL+"/rest/v1/"+path,{method,headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","accept-profile":"arbitrage","content-profile":"arbitrage",...(method==="POST"?{prefer:"return=minimal"}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+ const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{method,headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","accept-profile":"arbitrage","content-profile":"arbitrage",...(method==="POST"?{prefer:"return=minimal"}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  return {ok:r.ok,status:r.status,data:await r.json().catch(()=>null)};
 }
 Deno.serve(async(req:Request)=>{
@@ -15,7 +15,7 @@ Deno.serve(async(req:Request)=>{
   if(!auth.startsWith("Bearer "))return out({ok:false,error:"AUTHENTICATION_REQUIRED"},401);
   const internal=auth==="Bearer "+KEY&&req.headers.get("x-internal-scheduler")==="return-cycle-scheduler-worker";
   let user:any=null;
-  if(!internal){const r=await fetch(URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});user=r.ok?await r.json().catch(()=>null):null;if(!user?.id)return out({ok:false,error:"INVALID_USER_SESSION"},401);}
+  if(!internal){const r=await fetch(SUPABASE_URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});user=r.ok?await r.json().catch(()=>null):null;if(!user?.id)return out({ok:false,error:"INVALID_USER_SESSION"},401);}
   const queueId=new URL(req.url).searchParams.get("queue_id")??"";
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(queueId))return out({ok:false,error:"VALID_QUEUE_ID_REQUIRED"},400);
   const [qR,tR,eR,rtR]=await Promise.all([
@@ -43,7 +43,7 @@ Deno.serve(async(req:Request)=>{
     const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
     if(adminPassword){
      try{
-      const wr=await fetch(URL+"/functions/v1/central-wallet-balance-snapshot",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id}),signal:AbortSignal.timeout(95000)});
+      const wr=await fetch(SUPABASE_URL+"/functions/v1/central-wallet-balance-snapshot",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id}),signal:AbortSignal.timeout(95000)});
       walletRefresh=await wr.json().catch(()=>({ok:false,error:"WALLET_SNAPSHOT_RESPONSE_NOT_JSON"}));
       walletRefresh.http_status=wr.status;
      }catch(e){walletRefresh={ok:false,error:e instanceof Error?e.message:String(e)};}
@@ -59,7 +59,7 @@ Deno.serve(async(req:Request)=>{
     const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
     if(adminPassword){
      try{
-      const vr=await fetch(URL+"/functions/v1/central-wallet-nbd-valuation-pipeline",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id,stage:"final"}),signal:AbortSignal.timeout(95000)});
+      const vr=await fetch(SUPABASE_URL+"/functions/v1/central-wallet-nbd-valuation-pipeline",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id,stage:"final"}),signal:AbortSignal.timeout(95000)});
       finalValuation=await vr.json().catch(()=>({ok:false,error:"VALUATION_RESPONSE_NOT_JSON"}));
       finalValuation.http_status=vr.status;
      }catch(e){finalValuation={ok:false,error:e instanceof Error?e.message:String(e)};}
@@ -73,7 +73,7 @@ Deno.serve(async(req:Request)=>{
     const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
     if(shouldAudit&&adminPassword){
      try{
-      const cr=await fetch(URL+"/functions/v1/transaction-settlement-evidence-reader",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({action:"audit_nbd_nbb_round_trip_costs",round_trip_id:trip.id}),signal:AbortSignal.timeout(95000)});
+      const cr=await fetch(SUPABASE_URL+"/functions/v1/transaction-settlement-evidence-reader",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({action:"audit_nbd_nbb_round_trip_costs",round_trip_id:trip.id}),signal:AbortSignal.timeout(95000)});
       costAudit=await cr.json().catch(()=>({ok:false,error:"COST_AUDIT_RESPONSE_NOT_JSON"}));
       costAudit.http_status=cr.status;
      }catch(e){costAudit={ok:false,error:e instanceof Error?e.message:String(e)};}
@@ -88,7 +88,7 @@ Deno.serve(async(req:Request)=>{
   }
   const forwardSettled=!!trip.forward_settled_at&&Number(trip.forward_nbb_amount)>0&&!["planned","forward_quoted"].includes(trip.status);
   if(!forwardSettled)return out({ok:true,...base,decision:"WAIT",reason:"FORWARD_NBD_TO_NBB_SETTLEMENT_NOT_VERIFIED",round_trip:trip,next_required:"Verify both settlement sides and persist the actual NBB received."});
-  const quoteUrl=URL+"/functions/v1/nbd-relay-crosschain-quote-check?stage=return&nbb_amount="+encodeURIComponent(String(trip.forward_nbb_amount))+"&round_trip_id="+encodeURIComponent(String(trip.id));
+  const quoteUrl=SUPABASE_URL+"/functions/v1/nbd-relay-crosschain-quote-check?stage=return&nbb_amount="+encodeURIComponent(String(trip.forward_nbb_amount))+"&round_trip_id="+encodeURIComponent(String(trip.id));
   const headers:Record<string,string>={apikey:KEY,authorization:internal?"Bearer "+KEY:auth};
   if(internal)headers["x-internal-scheduler"]="return-cycle-scheduler-worker";
   const qr=await fetch(quoteUrl,{headers,signal:AbortSignal.timeout(35000)}),quote=await qr.json().catch(()=>null);
