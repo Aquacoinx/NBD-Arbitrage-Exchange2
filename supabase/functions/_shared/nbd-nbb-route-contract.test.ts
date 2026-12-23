@@ -89,3 +89,34 @@ Deno.test("realized net return must meet both configured target and the 2-to-5 p
   assertFalse(targetReturnMet(250, 300));
   assertFalse(targetReturnMet(600, 200));
 });
+
+Deno.test("regression: legacy deployed v23 guard accepts a return quote without verified forward settlement", () => {
+  // This reproduces the deployed v23 predicate: status + amount match + quote expiry.
+  // The deployed source does not require forward_settled_at or forward_linkage_verified.
+  const legacyDeployedV23GuardAllows = (state: {
+    status: string;
+    forwardNbbAmount: string | null;
+    requestedNbbAmount: string;
+    returnQuoteExpired: boolean;
+  }) =>
+    ["waiting_for_return", "return_quoted"].includes(state.status) &&
+    state.forwardNbbAmount !== null &&
+    toRawAmount(state.forwardNbbAmount, 18) === toRawAmount(state.requestedNbbAmount, 18) &&
+    (state.status !== "return_quoted" || state.returnQuoteExpired);
+
+  const unsafeLegacyState = {
+    status: "waiting_for_return",
+    forwardNbbAmount: "125",
+    requestedNbbAmount: "125",
+    returnQuoteExpired: false,
+  };
+
+  assert(legacyDeployedV23GuardAllows(unsafeLegacyState));
+  assertFalse(canRequestReturnQuote({
+    status: unsafeLegacyState.status,
+    forwardSettledAt: null,
+    forwardLinkageVerified: false,
+    settledForwardNbbAmount: unsafeLegacyState.forwardNbbAmount,
+    requestedNbbAmount: unsafeLegacyState.requestedNbbAmount,
+  }));
+});
