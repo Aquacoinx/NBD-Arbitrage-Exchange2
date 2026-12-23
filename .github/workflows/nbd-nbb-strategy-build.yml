@@ -30,3 +30,9 @@ jobs:
 
       - name: Run production build
         run: npm run build
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+
+      - name: Run read-only NBD-NBB backend unit test
+        run: deno test review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts
