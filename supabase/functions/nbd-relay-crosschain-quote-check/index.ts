@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { canRequestReturnQuote, fromRawAmount, routeLeg, toRawAmount } from "../_shared/nbd-nbb-route-contract.ts";
 const SOL=792703809,RH=4663;
 const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
@@ -8,8 +9,8 @@ const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_RO
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-internal-scheduler","access-control-allow-methods":"GET,POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 const uuid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
-function raw(value:string,decimals:number){if(!/^\d+(\.\d+)?$/.test(value))throw new Error("INVALID_DECIMAL_AMOUNT");const [w,f=""]=value.split(".");if(f.length>decimals)throw new Error("AMOUNT_EXCEEDS_TOKEN_DECIMALS");return (BigInt(w)*10n**BigInt(decimals)+BigInt((f+"0".repeat(decimals)).slice(0,decimals)||"0")).toString();}
-function ui(value:string,decimals:number){const n=BigInt(value),b=10n**BigInt(decimals),w=n/b,f=(n%b).toString().padStart(decimals,"0").replace(/0+$/,"");return w.toString()+(f?"."+f:"");}
+const raw=toRawAmount;
+const ui=fromRawAmount;
 function outputOf(b:any):string|null{const xs=[b?.details?.currencyOut?.amount,b?.quote?.currencyOut?.amount,b?.details?.amountOut,b?.amountOut,...(Array.isArray(b?.steps)?b.steps.flatMap((s:any)=>(s?.items??[]).map((i:any)=>i?.data?.amountOut)):[])];const v=xs.find(x=>x!==undefined&&x!==null);if(v==null)return null;const s=String(v);return /^\d+$/.test(s)&&BigInt(s)>0n?s:null;}
 async function db(path:string,method="GET",body?:unknown){
  const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};
@@ -26,14 +27,14 @@ async function userId(req:Request){
  if(!r.ok)return null;const u=await r.json().catch(()=>null);return typeof u?.id==="string"?u.id:null;
 }
 async function quote(stage:"forward"|"return",amount:string){
- const isForward=stage==="forward",inDec=isForward?6:18,outDec=isForward?18:6;
+ const leg=routeLeg(stage),inDec=leg.inputDecimals,outDec=leg.outputDecimals;
  const amountRaw=raw(amount,inDec),key=Deno.env.get("RELAY_API_KEY");
  if(BigInt(amountRaw)<=0n)throw new Error("AMOUNT_MUST_BE_POSITIVE");
  if(!key)throw new Error("RELAY_API_KEY_MISSING");
- const body=isForward?{user:SOL_WALLET,recipient:RH_WALLET,originChainId:SOL,destinationChainId:RH,originCurrency:NBD,destinationCurrency:NBB,amount:amountRaw,tradeType:"EXACT_INPUT"}:{user:RH_WALLET,recipient:SOL_WALLET,originChainId:RH,destinationChainId:SOL,originCurrency:NBB,destinationCurrency:NBD,amount:amountRaw,tradeType:"EXACT_INPUT"};
+ const body={user:leg.sender,recipient:leg.recipient,originChainId:leg.originChainId,destinationChainId:leg.destinationChainId,originCurrency:leg.inputToken,destinationCurrency:leg.outputToken,amount:amountRaw,tradeType:"EXACT_INPUT"};
  const r=await fetch("https://api.relay.link/quote/v3",{method:"POST",headers:{"content-type":"application/json","accept":"application/json","x-api-key":key},body:JSON.stringify(body),signal:AbortSignal.timeout(25000)});
  const provider=await r.json().catch(()=>({}));const outRaw=outputOf(provider),steps=Array.isArray(provider?.steps)?provider.steps.length:0;
- return {http_status:r.status,http_ok:r.ok,quote_found:r.ok&&steps>0&&outRaw!==null,stage,direction:isForward?"NBD_TO_NBB":"NBB_TO_NBD",input:{asset:isForward?"NBD":"NBB",amount,amount_raw:amountRaw,decimals:inDec,token_address:isForward?NBD:NBB,chain_id:isForward?SOL:RH},output:{asset:isForward?"NBB":"NBD",amount:outRaw?ui(outRaw,outDec):null,amount_raw:outRaw,decimals:outDec,token_address:isForward?NBB:NBD,chain_id:isForward?RH:SOL},provider:"Relay",request_id:provider?.requestId??provider?.id??provider?.quoteId??null,quote_expires_at:provider?.details?.quoteExpiresAt??provider?.quote?.expiresAt??provider?.expiresAt??null,fees:provider?.fees??provider?.details?.fees??provider?.quote?.fees??null,steps_found:steps,provider_error:r.ok?null:String(provider?.message??provider?.error?.message??JSON.stringify(provider)).slice(0,500),raw_provider_response:provider};
+ return {http_status:r.status,http_ok:r.ok,quote_found:r.ok&&steps>0&&outRaw!==null,stage,direction:leg.direction,input:{asset:leg.inputAsset,amount,amount_raw:amountRaw,decimals:inDec,token_address:leg.inputToken,chain_id:leg.originChainId},output:{asset:leg.outputAsset,amount:outRaw?ui(outRaw,outDec):null,amount_raw:outRaw,decimals:outDec,token_address:leg.outputToken,chain_id:leg.destinationChainId},provider:"Relay",request_id:provider?.requestId??provider?.id??provider?.quoteId??null,quote_expires_at:provider?.details?.quoteExpiresAt??provider?.quote?.expiresAt??provider?.expiresAt??null,fees:provider?.fees??provider?.details?.fees??provider?.quote?.fees??null,steps_found:steps,provider_error:r.ok?null:String(provider?.message??provider?.error?.message??JSON.stringify(provider)).slice(0,500),raw_provider_response:provider};
 }
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:H});
@@ -77,7 +78,7 @@ Deno.serve(async(req:Request)=>{
   if(!result.http_ok||!result.quote_found)return reply({ok:false,engine:"nbd-nbb-two-cycle-engine",...result,read_only:true,quote_only:true,funds_moved:false},502);
   if(roundTripId){
    if(!uuid(roundTripId))return reply({ok:false,error:"INVALID_ROUND_TRIP_ID"},400);
-   const query=await db("nbd_nbb_round_trips?id=eq."+roundTripId+"&select=id,queue_id,participant_user_id,status,initial_nbd_amount,forward_nbb_amount,return_quote_expires_at,return_quote_at&limit=1");
+   const query=await db("nbd_nbb_round_trips?id=eq."+roundTripId+"&select=id,queue_id,participant_user_id,status,initial_nbd_amount,forward_nbb_amount,forward_settled_at,forward_linkage_verified,return_quote_expires_at,return_quote_at&limit=1");
    const trip=Array.isArray(query.data)?query.data[0]:null;
    if(!query.ok||!trip)return reply({ok:false,error:"ROUND_TRIP_LOOKUP_FAILED",status:query.status},404);
    if(uid!=="internal_scheduler"&&trip.participant_user_id!==uid)return reply({ok:false,error:"ROUND_TRIP_NOT_OWNED_BY_USER"},403);
@@ -85,7 +86,7 @@ Deno.serve(async(req:Request)=>{
    const expiry=trip.return_quote_expires_at?Date.parse(String(trip.return_quote_expires_at)):NaN;
    const quoteAt=trip.return_quote_at?Date.parse(String(trip.return_quote_at)):NaN;
    const returnQuoteExpired=trip.status==="return_quoted"&&(Number.isFinite(expiry)?expiry<=Date.now():(!Number.isFinite(quoteAt)||Date.now()-quoteAt>60000));
-   if(!isForward&&(!["waiting_for_return","return_quoted"].includes(trip.status)||raw(String(trip.forward_nbb_amount),18)!==raw(amount,18)||(trip.status==="return_quoted"&&!returnQuoteExpired)))return reply({ok:false,error:"RETURN_QUOTE_MUST_MATCH_SETTLED_FORWARD_NBB_AMOUNT_AND_BE_DUE"},409);
+   if(!isForward&&!canRequestReturnQuote({status:trip.status,forwardSettledAt:trip.forward_settled_at??null,forwardLinkageVerified:trip.forward_linkage_verified===true,settledForwardNbbAmount:trip.forward_nbb_amount==null?null:String(trip.forward_nbb_amount),requestedNbbAmount:amount,existingReturnQuoteExpired:returnQuoteExpired}))return reply({ok:false,error:"RETURN_QUOTE_REQUIRES_VERIFIED_FORWARD_SETTLEMENT_AND_EXACT_RECEIVED_NBB_AMOUNT"},409);
    const patch=isForward?{status:"forward_quoted",forward_quoted_nbb_amount:result.output.amount,forward_quote_provider:"Relay",forward_quote_reference:result.request_id,forward_quote_snapshot:result,forward_quote_at:new Date().toISOString(),forward_quote_expires_at:result.quote_expires_at}:{status:"return_quoted",return_quoted_nbd_amount:result.output.amount,return_quote_provider:"Relay",return_quote_reference:result.request_id,return_quote_snapshot:result,return_quote_at:new Date().toISOString(),return_quote_expires_at:result.quote_expires_at};
    const saved=await db("nbd_nbb_round_trips?id=eq."+roundTripId+"&status=eq."+trip.status,"PATCH",patch);
    if(!saved.ok||!Array.isArray(saved.data)||saved.data.length!==1)return reply({ok:false,error:"QUOTE_SNAPSHOT_PERSIST_FAILED",status:saved.status,detail:saved.data},502);
