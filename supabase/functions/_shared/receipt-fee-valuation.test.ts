@@ -87,7 +87,8 @@ Deno.test("mocked integration: duplicate evidence rows are rejected before recei
 });
 
 Deno.test("mocked integration: conditional database update conflict never reports verified", async () => {
-  const { deps, writes } = makeDeps({ dbUpdate: async () => [] });
+  const writes: Array<{ path: string; init: RequestInit }> = [];
+  const { deps } = makeDeps({ dbUpdate: async (path, init) => { writes.push({ path, init }); return []; } });
   await assertRejects(
     () => valueHistoricalGasFeeWithDependencies(cycleId, legId, hash, deps),
     Error, "FEE_EVIDENCE_UPDATE_CONFLICT_OR_NOT_PENDING",
