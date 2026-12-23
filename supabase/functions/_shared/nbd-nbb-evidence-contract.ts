@@ -1,5 +1,11 @@
 export function isValidRawFee(value: string): boolean { return /^\d+$/.test(value); }
 
+export function hasNoPlatformSubsidy(flag: unknown, amount: unknown): boolean {
+  if (flag !== true || amount === null || amount === undefined || String(amount).trim() === "") return false;
+  const value = Number(amount);
+  return Number.isFinite(value) && value === 0;
+}
+
 export interface SettlementSideEvidence {
   ok: boolean;
   found?: boolean;
