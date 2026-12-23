@@ -1,5 +1,15 @@
 export function isValidRawFee(value: string): boolean { return /^\d+$/.test(value); }
 
+export function isZeroSponsorshipComponent(component: unknown): boolean {
+  if (!component || typeof component !== "object") return false;
+  const value = component as Record<string, unknown>;
+  if (value.amount === null || value.amount === undefined || value.usd === null || value.usd === undefined ||
+      String(value.amount).trim() === "" || String(value.usd).trim() === "") return false;
+  const amount = Number(value.amount);
+  const usd = Number(value.usd);
+  return Number.isFinite(amount) && Number.isFinite(usd) && amount === 0 && usd === 0;
+}
+
 export function hasNoPlatformSubsidy(flag: unknown, amount: unknown): boolean {
   if (flag !== true || amount === null || amount === undefined || String(amount).trim() === "") return false;
   const value = Number(amount);
