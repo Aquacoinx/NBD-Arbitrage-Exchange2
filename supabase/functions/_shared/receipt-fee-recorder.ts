@@ -7,7 +7,7 @@ export type ReceiptRecordingDependencies = {
   now: () => Date;
 };
 
-const isValidRawFee = (value: string) => /^\\d+$/.test(value) && BigInt(value) >= 0n;
+const isValidRawFee = (value: string) => /^\d+$/.test(value) && BigInt(value) >= 0n;
 
 export async function recordReceiptFeeWithDependencies(
   cycleId: string, legId: string, hash: string, chainChoice: string,
