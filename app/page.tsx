@@ -345,13 +345,13 @@ export default function Home() {
     : netReturn! < MINIMUM_NET_TARGET
       ? "BELOW TARGET"
       : netReturn! <= MAXIMUM_NET_TARGET
-        ? "10–20% NET PROFIT"
+        ? "2–5% NET PROFIT"
         : "ABOVE TARGET";
 
   const verdictColor: Record<Verdict, string> = {
     WAITING: "#e5bd70",
     "BELOW TARGET": "#ff8585",
-    "10–20% NET PROFIT": "#36c98f",
+    "2–5% NET PROFIT": "#36c98f",
     "ABOVE TARGET": "#e5bd70"
   };
 
@@ -360,7 +360,7 @@ export default function Home() {
       "No verified complete arbitrage cycle is available. Do not trade on an estimated spread.",
     "BELOW TARGET":
       "The verified complete-cycle return is below the minimum target.",
-    "10–20% NET PROFIT":
+    "2–5% NET PROFIT":
       "The verified complete-cycle return meets the target.",
     "ABOVE TARGET":
       "The opportunity exceeds the target and requires manual review."
@@ -722,7 +722,7 @@ export default function Home() {
               />
               <Stat
                 label="Net profit target"
-                value="10–20%"
+                value="2–5%"
                 sub="After transaction costs"
               />
             </div>
