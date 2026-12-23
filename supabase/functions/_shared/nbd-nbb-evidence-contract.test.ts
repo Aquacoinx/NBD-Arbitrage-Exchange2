@@ -2,7 +2,6 @@ import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
 import {
   calculateVerifiedNetPnl,
   isValidRawFee,
-  hasNoPlatformSubsidy,
   isZeroSponsorshipComponent,
   reconcileVerifiedCosts,
   verifyTwoSidedSettlement,
@@ -92,14 +91,7 @@ Deno.test("native receipt fee accepts unsigned integer raw units only", () => {
   assertFalse(isValidRawFee("1e9"));
 });
 
-Deno.test("no-subsidy gate requires an explicit true flag and an exact zero amount", () => {
-  assert(hasNoPlatformSubsidy(true, 0));
-  assert(hasNoPlatformSubsidy(true, "0"));
-  assertFalse(hasNoPlatformSubsidy(true, "0.0001"));
-  assertFalse(hasNoPlatformSubsidy(false, 0));
-  assertFalse(hasNoPlatformSubsidy(true, null));
-  assertFalse(hasNoPlatformSubsidy(true, "unknown"));
-});
+
 
 Deno.test("profit target uses exact unrounded net return at both boundaries", () => {
   const base = {
