@@ -5,7 +5,7 @@ const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
 const NBB="0xfc786a3d29753aea901020c628e57354a1361690";
-const URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
+const SUPABASE_URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-internal-scheduler","access-control-allow-methods":"GET,POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 const uuid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
@@ -15,7 +15,7 @@ function outputOf(b:any):string|null{const xs=[b?.details?.currencyOut?.amount,b
 async function db(path:string,method="GET",body?:unknown){
  const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};
  if(body!==undefined){h["content-type"]="application/json";h["content-profile"]="arbitrage";h.prefer="return=representation";}
- const r=await fetch(URL+"/rest/v1/"+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+ const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const t=await r.text();let data:any=null;try{data=t?JSON.parse(t):null;}catch{data=t;}
  return {ok:r.ok,status:r.status,data};
 }
@@ -23,7 +23,7 @@ async function userId(req:Request){
  const auth=req.headers.get("authorization")??"";
  if(!auth.startsWith("Bearer "))return null;
  if(auth==="Bearer "+KEY&&req.headers.get("x-internal-scheduler")==="return-cycle-scheduler-worker")return "internal_scheduler";
- const r=await fetch(URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});
+ const r=await fetch(SUPABASE_URL+"/auth/v1/user",{headers:{apikey:KEY,authorization:auth},signal:AbortSignal.timeout(12000)});
  if(!r.ok)return null;const u=await r.json().catch(()=>null);return typeof u?.id==="string"?u.id:null;
 }
 async function quote(stage:"forward"|"return",amount:string){
@@ -64,7 +64,7 @@ Deno.serve(async(req:Request)=>{
    const adminPassword=Deno.env.get("NBD_ADMIN_PASSWORD");
    if(adminPassword){
     try{
-     const vr=await fetch(URL+"/functions/v1/central-wallet-nbd-valuation-pipeline",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id,stage:"initial"}),signal:AbortSignal.timeout(95000)});
+     const vr=await fetch(SUPABASE_URL+"/functions/v1/central-wallet-nbd-valuation-pipeline",{method:"POST",headers:{apikey:KEY,authorization:"Bearer "+KEY,"content-type":"application/json","x-admin-password":adminPassword},body:JSON.stringify({round_trip_id:trip.id,stage:"initial"}),signal:AbortSignal.timeout(95000)});
      initialValuation=await vr.json().catch(()=>({ok:false,error:"VALUATION_RESPONSE_NOT_JSON"}));
      initialValuation.http_status=vr.status;
     }catch(e){initialValuation={ok:false,error:e instanceof Error?e.message:String(e)};}
