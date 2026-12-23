@@ -76,8 +76,9 @@ export function reconcileVerifiedCosts(records: VerifiedCostEvidence[]): {
     if (!/^[0-9a-f]{64}$/i.test(String(record.evidence_digest ?? ""))) {
       failedChecks.push("COST_EVIDENCE_DIGEST_REQUIRED");
     }
+    const feeValueMissing = record.fee_value_usd === null || record.fee_value_usd === undefined || (typeof record.fee_value_usd === "string" && record.fee_value_usd.trim() === "");
     const value = Number(record.fee_value_usd);
-    if (!Number.isFinite(value) || value < 0) failedChecks.push("INVALID_COST_USD_VALUE");
+    if (feeValueMissing || !Number.isFinite(value) || value < 0) failedChecks.push("INVALID_COST_USD_VALUE");
     else total += value;
   }
   return {
@@ -112,7 +113,8 @@ export function calculateVerifiedNetPnl(input: {
   }
   if (failedChecks.length) return { verified: false, netPnlUsd: null, netReturnBps: null, targetMet: false, failedChecks };
   const netPnlUsd = Number((input.finalValueUsd - input.initialValueUsd - input.verifiedCostUsd).toFixed(10));
-  const netReturnBps = Math.round(netPnlUsd / input.initialValueUsd * 10000);
-  const targetMet = netReturnBps >= 200 && netReturnBps <= 500 && netReturnBps >= input.targetReturnBps;
+  const exactNetReturnBps = netPnlUsd / input.initialValueUsd * 10000;
+  const netReturnBps = Math.round(exactNetReturnBps);
+  const targetMet = exactNetReturnBps >= 200 && exactNetReturnBps <= 500 && exactNetReturnBps >= input.targetReturnBps;
   return { verified: true, netPnlUsd, netReturnBps, targetMet, failedChecks: [] };
 }
