@@ -18,7 +18,7 @@ export function verifyTwoSidedSettlement(input: {
   toleranceBps?: number;
 }): { verified: boolean; failedChecks: string[] } {
   const failedChecks: string[] = [];
-  const validSide = (side: SettlementSideEvidence) =>
+  const validSide = (side: SettlementSideEvidence): side is SettlementSideEvidence & { raw_amount: string } =>
     side.ok === true && side.found === true && side.confirmed === true &&
     side.success === true && /^\d+$/.test(side.raw_amount) && BigInt(side.raw_amount) > 0n;
   if (!validSide(input.source)) failedChecks.push("SOURCE_RECEIPT_NOT_FINALIZED_SUCCESSFUL");
