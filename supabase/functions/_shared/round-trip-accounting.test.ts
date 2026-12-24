@@ -205,4 +205,36 @@ Deno.test("six-leg ledger linkage requires confirmed ordered legs, USDG handoff 
   });
   assertFalse(broken.verified);
   assert(broken.failedChecks.includes("USDG_HANDOFF_AMOUNT_CONTINUITY_BROKEN"));
+
+  const missingParent = verifySixLegRoundTripLinkage({
+    cycle1, cycle2, cycle1Legs: legs1, cycle2Legs: legs2,
+    roundTrip: { cycle_1_id: "wrong-cycle", cycle_2_id: "cycle-2", usdg_link_amount: 97 },
+    settlement,
+  });
+  assertFalse(missingParent.verified);
+  assert(missingParent.failedChecks.includes("ROUND_TRIP_CYCLE_FOREIGN_KEYS_MISMATCH"));
+
+  const duplicateLeg = verifySixLegRoundTripLinkage({
+    cycle1, cycle2, cycle1Legs: [...legs1, legs1[1]], cycle2Legs: legs2,
+    roundTrip: { cycle_1_id: "cycle-1", cycle_2_id: "cycle-2", usdg_link_amount: 97 },
+    settlement,
+  });
+  assertFalse(duplicateLeg.verified);
+  assert(duplicateLeg.failedChecks.includes("CYCLE_1_MUST_HAVE_EXACTLY_THREE_ORDERED_LINKED_LEGS"));
+
+  const wrongHash = verifySixLegRoundTripLinkage({
+    cycle1, cycle2, cycle1Legs: legs1, cycle2Legs: legs2,
+    roundTrip: { cycle_1_id: "cycle-1", cycle_2_id: "cycle-2", usdg_link_amount: 97 },
+    settlement: { ...settlement, forward_destination_tx_hash: "wrong-rh-hash" },
+  });
+  assertFalse(wrongHash.verified);
+  assert(wrongHash.failedChecks.includes("FORWARD_NBD_NBB_RECEIPTS_NOT_LINKED_TO_CYCLE_1_LEG_2"));
+
+  const wrongAmount = verifySixLegRoundTripLinkage({
+    cycle1, cycle2, cycle1Legs: legs1, cycle2Legs: legs2,
+    roundTrip: { cycle_1_id: "cycle-1", cycle_2_id: "cycle-2", usdg_link_amount: 97 },
+    settlement: { ...settlement, return_nbd_amount: 9900000 },
+  });
+  assertFalse(wrongAmount.verified);
+  assert(wrongAmount.failedChecks.includes("RETURN_NBD_AMOUNT_DOES_NOT_MATCH_SETTLEMENT"));
 });
