@@ -248,7 +248,7 @@ Deno.serve(async (req: Request) => {
       (quote.taker === null || quote.taker === undefined || quote.taker === TAKER_WALLET) &&
       slippageBps !== null && slippageBps <= 50;
     const validation = validateJupiterWalletOrder({
-      quote: { ...quote, requestId: requestId ?? "", outUsdValue: validatedOutUsdValue ?? quote.outUsdValue },
+      quote: { ...quote, requestId: requestId ?? "", outUsdValue: validatedOutUsdValue ?? quote.outUsdValue, priceImpact: outputSymbol === "NBD" && dbcBuyEvidence.verified && dbcBuyEvidence.price_impact_bps !== null ? dbcBuyEvidence.price_impact_bps / 100 : quote.priceImpact },
       expectedInputMint: inputMint,
       expectedOutputMint: outputMint,
       expectedInputAmount: amount,
