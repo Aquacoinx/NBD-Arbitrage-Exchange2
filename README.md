@@ -15,6 +15,7 @@ A cross-chain arbitrage platform designed to identify and execute potential pric
 - Network: Robinhood Chain
 - Chain ID: `4663`
 - NBD Contract: `0x161e021885512519572b62a596c5c8b02f6ca6b6`
+- NBB Contract: `0xfc786a3d29753aea901020c628e57354a1361690`
 
 ## Platform Fees and Incentives
 
