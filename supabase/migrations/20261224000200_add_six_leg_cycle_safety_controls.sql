@@ -26,14 +26,15 @@ alter table arbitrage.provider_circuit_breakers
 
 revoke all on arbitrage.provider_circuit_breakers from public, anon, authenticated, service_role;
 
-insert into arbitrage.provider_circuit_breakers(provider_name,state,failure_threshold,success_max_age_seconds,cooldown_seconds,last_success_at,last_error)
+-- Relay is deliberately half-open at bootstrap: the last verified probes had no usable route.
+insert into arbitrage.provider_circuit_breakers(provider_name,state,failure_threshold,success_max_age_seconds,cooldown_seconds,open_until,last_success_at,last_error)
 values
- ('meteora_dbc','closed',1,300,300,now(),null),
- ('jupiter','closed',1,300,300,now(),null),
- ('pons_family','closed',1,300,300,now(),null),
- ('relay','closed',1,300,300,now(),null),
- ('solana_rpc','closed',1,300,300,now(),null),
- ('robinhood_rpc','closed',1,300,300,now(),null)
+ ('meteora_dbc','closed',1,300,300,null,now(),null),
+ ('jupiter','closed',1,300,300,null,now(),null),
+ ('pons_family','closed',1,300,300,null,now(),null),
+ ('relay','open',1,300,300,now(),null,'awaiting_successful_relay_quote'),
+ ('solana_rpc','closed',1,300,300,null,now(),null),
+ ('robinhood_rpc','closed',1,300,300,null,now(),null)
 on conflict (provider_name) do nothing;
 
 create or replace function arbitrage.provider_admission_gate()
