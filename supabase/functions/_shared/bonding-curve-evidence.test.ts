@@ -47,3 +47,12 @@ Deno.test("rejects protocol adapter mismatch", () => {
   const r=validateBondingCurveEvidence({...base,simulation_method:"pons_v2_eth_call"},expected);
   assertEquals(r.failed_checks.includes("PROTOCOL_NATIVE_SIMULATION_REQUIRED"),true);
 });
+
+Deno.test("rejects mismatched quote-token identity", () => {
+  const r=validateBondingCurveEvidence({...base,quote_token_address:"wrong"},expected);
+  assertEquals(r.failed_checks.includes("QUOTE_TOKEN_IDENTITY_UNVERIFIED"),true);
+});
+Deno.test("rejects zero output from a curve simulation", () => {
+  const r=validateBondingCurveEvidence({...base,output_raw:"0"},expected);
+  assertEquals(r.failed_checks.includes("POSITIVE_SIMULATED_AMOUNT_REQUIRED"),true);
+});
