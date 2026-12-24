@@ -62,6 +62,7 @@ jobs:
           supabase/functions/_shared/receipt-fee-recorder.test.ts
           supabase/functions/_shared/solana-token-deltas.test.ts
           supabase/functions/_shared/round-trip-creation-authorization.test.ts
+          supabase/functions/_shared/round-trip-accounting.test.ts
           supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
 
   testnet-smoke:
