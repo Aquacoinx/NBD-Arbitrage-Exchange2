@@ -46,6 +46,14 @@ async function probeProviderCircuits() {
   if (!shouldProbe) {
     return { attempted: false, reason: "provider_circuit_cooldown_active", blockers };
   }
+  const probeKey = crypto.randomUUID();
+  const lease = await rpc("claim_provider_health_probe", {
+    p_probe_key: probeKey,
+    p_ttl_seconds: 120
+  });
+  if (!lease.ok || lease.data?.claimed !== true) {
+    return { attempted: false, reason: lease.data?.reason || "provider_probe_lease_unavailable" };
+  }
   try {
     const r = await fetch(URL + "/functions/v1/round-cycle-diagnostic-quote-audit?amount_usdc=0.30", {
       method: "GET",
@@ -74,6 +82,8 @@ async function probeProviderCircuits() {
       read_only: true,
       funds_moved: false
     };
+  } finally {
+    await rpc("release_provider_health_probe", { p_probe_key: probeKey });
   }
 }
 
