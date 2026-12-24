@@ -80,6 +80,9 @@ jobs:
           supabase/functions/nbd-arbitrage-market-feed/index.ts
           supabase/functions/nbd-arbitrage-inventory-verifier/index.ts
           supabase/functions/jupiter-swap-quote/index.ts
+          supabase/functions/nbd-independent-inventory-evaluator/index.ts
+          supabase/functions/round-cycle-pons-exact-amount-quote-probe/index.ts
+          supabase/functions/round-cycle-pons-execution-preflight/index.ts
           supabase/functions/nbd-solana-cycle-evaluator/index.ts
           supabase/functions/round-cycle-route-readiness-gate/index.ts
           supabase/functions/round-cycle-diagnostic-quote-audit/index.ts

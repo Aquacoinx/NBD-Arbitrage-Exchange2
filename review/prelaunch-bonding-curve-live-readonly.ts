@@ -254,7 +254,7 @@ try {
   market.error = error instanceof Error ? error.message : String(error);
 }
 result.independent_market_references = market;
-result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && market.ok === true;
+result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true;
 result.execution_authorized = false;
 result.signing_enabled = false;
 result.broadcasting_enabled = false;
