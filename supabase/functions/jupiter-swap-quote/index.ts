@@ -54,17 +54,17 @@ async function simulateUnsignedOrder(transaction: string) {
   }
 }
 
-async function fetchLeg1DbcBuyEvidence(inputRaw:string) {
+async function fetchLeg1DbcEvidence(inputRaw:string,direction:"USDC_TO_NBD"|"NBD_TO_USDC") {
   try {
     const url=new URL(`${SUPABASE_URL}/functions/v1/nbd-independent-inventory-evaluator`);
-    url.searchParams.set("valuation_usdc_raw",inputRaw);
+    url.searchParams.set(direction==="USDC_TO_NBD"?"valuation_usdc_raw":"valuation_nbd_raw",inputRaw);
     const response=await fetch(url,{headers:{apikey:SUPABASE_ANON_KEY,Accept:"application/json"},signal:AbortSignal.timeout(60000)});
     const data=await response.json().catch(()=>null);
-    const valuation=data?.exact_amount_valuation;
+    const valuation=direction==="USDC_TO_NBD"?data?.exact_amount_valuation:data?.exact_amount_sell_valuation;
     const dbc=valuation?.meteora_dbc_sdk_exact_in;
-    const verified=response.ok&&data?.ok===true&&valuation?.direction==="USDC_TO_NBD"&&valuation?.validation?.verified===true&&dbc?.simulation?.ok===true;
-    return {verified,output_raw:verified?String(dbc.output_raw):null,minimum_output_raw:verified?String(dbc.minimum_output_raw):null,price_impact_bps:verified?Number(dbc.price_impact_bps):null,pool:dbc?.pool??null,slot:dbc?.slot??null,validation:valuation?.validation??null,http_status:response.status,error:verified?null:valuation?.validation?.failed_checks??data?.error??"DBC_BUY_EVIDENCE_NOT_VERIFIED"};
-  } catch(error) { return {verified:false,output_raw:null,minimum_output_raw:null,price_impact_bps:null,pool:null,slot:null,validation:null,http_status:null,error:error instanceof Error?error.message:String(error)}; }
+    const verified=response.ok&&data?.ok===true&&valuation?.direction===direction&&valuation?.validation?.verified===true&&dbc?.simulation?.ok===true;
+    return {verified,direction,output_raw:verified?String(dbc.output_raw):null,minimum_output_raw:verified?String(dbc.minimum_output_raw):null,price_impact_bps:verified?Number(dbc.price_impact_bps):null,pool:dbc?.pool??null,slot:dbc?.slot??null,validation:valuation?.validation??null,http_status:response.status,error:verified?null:valuation?.validation?.failed_checks??data?.error??"DBC_EXACT_IN_EVIDENCE_NOT_VERIFIED"};
+  } catch(error) { return {verified:false,direction,output_raw:null,minimum_output_raw:null,price_impact_bps:null,pool:null,slot:null,validation:null,http_status:null,error:error instanceof Error?error.message:String(error)}; }
 }
 
 async function fetchIndependentNbdReference() {
@@ -227,28 +227,29 @@ Deno.serve(async (req: Request) => {
       typeof quote.quoteId === "string" ? quote.quoteId : null;
     const transaction = typeof quote.transaction === "string" ? quote.transaction : "";
     const feePayer = transaction ? transactionFeePayer(transaction) : null;
-    const [simulation, marketReference, dbcBuyEvidence] = await Promise.all([
+    const leg1Direction=inputSymbol==="USDC"?"USDC_TO_NBD":"NBD_TO_USDC";
+    const [simulation, marketReference, dbcEvidence] = await Promise.all([
       transaction ? simulateUnsignedOrder(transaction) : Promise.resolve({ ok: false, error: "UNSIGNED_TRANSACTION_NOT_RETURNED", units_consumed: null, logs: [] }),
-      outputSymbol === "NBD" ? Promise.resolve({verified:false,price_usd:null,price_source:"not_used_for_Leg_1"}) : fetchIndependentNbdReference(),
-      outputSymbol === "NBD" && inputSymbol === "USDC" ? fetchLeg1DbcBuyEvidence(amount) : Promise.resolve({verified:false,output_raw:null,minimum_output_raw:null,price_impact_bps:null,pool:null,slot:null,validation:null,http_status:null,error:"NOT_A_LEG_1_BUY"}),
+      Promise.resolve({verified:false,price_usd:null,price_source:"not_used_for_Leg_1_or_Leg_6"}),
+      fetchLeg1DbcEvidence(amount,leg1Direction),
     ]);
     const providerTradeUsd = outputSymbol === "NBD" ? Number(quote.inUsdValue) : Number(quote.outUsdValue);
-    const jupiterOutputRaw = outputSymbol === "NBD" ? String(outAmount) : null;
-    const curveOutputRaw = outputSymbol === "NBD" ? dbcBuyEvidence.output_raw : null;
+    const jupiterOutputRaw = String(outAmount);
+    const curveOutputRaw = dbcEvidence.output_raw;
     const curveQuoteDifferenceBps = jupiterOutputRaw && curveOutputRaw && BigInt(curveOutputRaw)>0n
       ? Number((BigInt(jupiterOutputRaw)>BigInt(curveOutputRaw)?BigInt(jupiterOutputRaw)-BigInt(curveOutputRaw):BigInt(curveOutputRaw)-BigInt(jupiterOutputRaw))*10000n/BigInt(curveOutputRaw)) : null;
-    const curveQuoteConsistent = outputSymbol === "NBD" && dbcBuyEvidence.verified && curveQuoteDifferenceBps !== null && curveQuoteDifferenceBps <= 50;
-    const nbdCurveValueUsd = curveQuoteConsistent ? Number(amount)/1e6 : null;
-    const nbdReferenceValueUsd = outputSymbol === "NBD" ? nbdCurveValueUsd : null;
+    const curveQuoteConsistent = dbcEvidence.verified && curveQuoteDifferenceBps !== null && curveQuoteDifferenceBps <= 50;
+    const nbdCurveValueUsd = curveQuoteConsistent ? (inputSymbol==="USDC"?Number(amount)/1e6:Number(outAmount)/1e6) : null;
+    const nbdReferenceValueUsd = nbdCurveValueUsd;
     const referenceDifferenceBps = curveQuoteDifferenceBps;
-    const valuationReferenceVerified = outputSymbol === "NBD" ? curveQuoteConsistent : marketReference.verified;
-    const validatedOutUsdValue = outUsdValue ?? (outputSymbol === "NBD" && curveQuoteConsistent ? nbdCurveValueUsd : null);
+    const valuationReferenceVerified = curveQuoteConsistent;
+    const validatedOutUsdValue = outUsdValue ?? (curveQuoteConsistent ? (outputSymbol==="USDC"?Number(outAmount)/1e6:Number(amount)/1e6) : null);
     const quoteStructureVerified = Object.values(structuralChecks).every(Boolean) && thresholdWithinOutput &&
       Boolean(requestId) && transaction.length > 0 && feePayer === TAKER_WALLET &&
       (quote.taker === null || quote.taker === undefined || quote.taker === TAKER_WALLET) &&
       slippageBps !== null && slippageBps <= 50;
     const validation = validateJupiterWalletOrder({
-      quote: { ...quote, requestId: requestId ?? "", outUsdValue: validatedOutUsdValue ?? quote.outUsdValue, priceImpact: outputSymbol === "NBD" && dbcBuyEvidence.verified && dbcBuyEvidence.price_impact_bps !== null ? dbcBuyEvidence.price_impact_bps / 100 : quote.priceImpact },
+      quote: { ...quote, requestId: requestId ?? "", outUsdValue: validatedOutUsdValue ?? quote.outUsdValue, priceImpact: dbcEvidence.verified && dbcEvidence.price_impact_bps !== null ? dbcEvidence.price_impact_bps / 100 : quote.priceImpact },
       expectedInputMint: inputMint,
       expectedOutputMint: outputMint,
       expectedInputAmount: amount,
@@ -257,7 +258,7 @@ Deno.serve(async (req: Request) => {
       simulationOk: simulation.ok,
       valuationReferenceVerified,
     });
-    const priceImpactUsable = outputSymbol === "NBD" ? curveQuoteConsistent && dbcBuyEvidence.price_impact_bps !== null : priceImpactAvailable;
+    const priceImpactUsable = curveQuoteConsistent && dbcEvidence.price_impact_bps !== null;
     const quoteValueUsable = validatedOutUsdValue !== null;
     const acceptedForLeg = validation.verified;
     const quoteReceivedAt = new Date().toISOString();
@@ -322,10 +323,10 @@ Deno.serve(async (req: Request) => {
           minimum_output_below_quote: thresholdConsistentWithSlippage,
           central_wallet_taker_verified: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET,
           unsigned_simulation_passed: simulation.ok,
-          dbc_bonding_curve_reference_verified: outputSymbol === "NBD" ? dbcBuyEvidence.verified : null,
-          jupiter_matches_dbc_output_within_50bps: outputSymbol === "NBD" ? curveQuoteConsistent : null,
-          dbc_price_impact_bps: outputSymbol === "NBD" ? dbcBuyEvidence.price_impact_bps : null,
-          independent_market_reference_required: false,
+          dbc_bonding_curve_reference_verified: outputSymbol === "NBD" ? dbcEvidence.verified : null,
+          jupiter_matches_dbc_output_within_50bps: curveQuoteConsistent,
+          dbc_price_impact_bps: dbcEvidence.price_impact_bps,
+          independent_market_reference_required: false,\n          dbc_direction: dbcEvidence.direction,\n          dbc_minimum_output_raw: dbcEvidence.minimum_output_raw,
           valuation_reference_verified: valuationReferenceVerified,
           failed_checks: validation.failedChecks,
         },
