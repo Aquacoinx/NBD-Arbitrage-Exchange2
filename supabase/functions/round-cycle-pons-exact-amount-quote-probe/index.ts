@@ -56,8 +56,8 @@ Deno.serve(async(req:Request)=>{
   if(buyRaw<=0n||buyRaw>10n**15n)throw new Error("Linked USDG buy amount is outside safe probe limits.");
   const buyResult=await Promise.allSettled([call(CURVE,encodeFunctionData({abi:curve,functionName:"buy",args:[buyRaw,0n,WALLET]}),WALLET,block)]).then(x=>x[0]);
   const buyOutputRaw=buyResult.status==="fulfilled"?BigInt(decodeFunctionResult({abi:curve,functionName:"buy",data:buyResult.value})):null;
-  const sellMinimum=sellOutputRaw&&sellOutputRaw>0n?sellOutputRaw*9950n/10000n:null;
-  const buyMinimum=buyOutputRaw&&buyOutputRaw>0n?buyOutputRaw*9950n/10000n:null;
+  const sellMinimum=sellOutputRaw&&sellOutputRaw>0n?(sellOutputRaw*9950n+9999n)/10000n:null;
+  const buyMinimum=buyOutputRaw&&buyOutputRaw>0n?(buyOutputRaw*9950n+9999n)/10000n:null;
   let sellImpactBps:number|null=null,buyImpactBps:number|null=null;
   if(sellOutputRaw&&sellOutputRaw>0n){const small=sellRaw/1000n>0n?sellRaw/1000n:1n;const smallOut=BigInt(decodeFunctionResult({abi:curve,functionName:"sell",data:await call(CURVE,encodeFunctionData({abi:curve,functionName:"sell",args:[small,0n,WALLET]}),WALLET,block)}));sellImpactBps=impactBps(sellRaw,sellOutputRaw,small,smallOut);}
   if(buyOutputRaw&&buyOutputRaw>0n){const small=buyRaw/1000n>0n?buyRaw/1000n:1n;const smallOut=BigInt(decodeFunctionResult({abi:curve,functionName:"buy",data:await call(CURVE,encodeFunctionData({abi:curve,functionName:"buy",args:[small,0n,WALLET]}),WALLET,block)}));buyImpactBps=impactBps(buyRaw,buyOutputRaw,small,smallOut);}
