@@ -56,8 +56,8 @@ Deno.serve(async (req: Request) => {
 
     const url = new URL(req.url);
     const probeUrl = new URL(supabaseUrl + "/functions/v1/round-cycle-pons-exact-amount-quote-probe");
-    probeUrl.searchParams.set("nbb_amount", url.searchParams.get("nbb_amount") ?? "1");
-    probeUrl.searchParams.set("usdg_amount", url.searchParams.get("usdg_amount") ?? "1");
+    probeUrl.searchParams.set("nbb_amount", url.searchParams.get("nbb_amount") ?? "1000");
+    probeUrl.searchParams.set("link_usdg_from_nbb", "true");
     const probeResponse = await fetch(probeUrl, {
       method: "GET",
       headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, Accept: "application/json" },
@@ -65,7 +65,7 @@ Deno.serve(async (req: Request) => {
     });
     const probe = await probeResponse.json().catch(() => null);
     if (!probeResponse.ok || probe?.ok !== true || probe?.identity_verified !== true ||
-        probe?.chain_id !== 4663 || String(probe?.curve ?? "").toLowerCase() !== CURVE.toLowerCase()) {
+        probe?.chain_id !== 4663 || String(probe?.curve ?? "").toLowerCase() !== CURVE.toLowerCase() || probe?.handoff?.exact_match !== true) {
       return reply({
         ok: false, status: "BLOCKED_UPSTREAM_PONS_QUOTE_PROBE",
         upstream_http_status: probeResponse.status, upstream_quotes: probe?.quotes ?? null,
@@ -79,7 +79,7 @@ Deno.serve(async (req: Request) => {
         sell.input_asset?.toLowerCase() !== NBB || sell.output_asset?.toLowerCase() !== USDG ||
         buy.input_asset?.toLowerCase() !== USDG || buy.output_asset?.toLowerCase() !== NBB ||
         !validRaw(sell.input_amount_raw) || !validRaw(sell.output_amount_raw) ||
-        !validRaw(buy.input_amount_raw) || !validRaw(buy.output_amount_raw)) {
+        !validRaw(buy.input_amount_raw) || !validRaw(buy.output_amount_raw) || buy.input_amount_raw !== sell.output_amount_raw) {
       return reply({ ok: false, status: "BLOCKED_PONS_QUOTE_IDENTITY_OR_AMOUNT", sell, buy, read_only: true, execution_authorized: false, funds_moved: false });
     }
 
@@ -127,6 +127,7 @@ Deno.serve(async (req: Request) => {
       chain_id: 4663, curve: CURVE, wallet: WALLET,
       quote_probe_block: String(BigInt(probe.observed_block)), observed_block: String(BigInt(block)),
       slippage_tolerance_bps: slippageBps, balances_and_allowances: balances,
+      usdg_handoff: { leg3_output_raw: sell.output_amount_raw, leg4_input_raw: buy.input_amount_raw, exact_match: buy.input_amount_raw === sell.output_amount_raw },
       sell: {
         input_nbb_raw: sellInput.toString(), quoted_usdg_raw: sell.output_amount_raw,
         protected_usdg_raw: sellProtectedOutput.toString(), min_usdg_out_raw: sellMinimum,
