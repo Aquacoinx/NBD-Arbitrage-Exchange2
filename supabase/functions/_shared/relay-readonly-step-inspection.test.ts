@@ -14,7 +14,7 @@ Deno.test("inspects a valid Relay v3 EVM transaction without executing it", () =
 
 Deno.test("accepts a Relay v3 permit step only with a v2 permit endpoint", () => {
   const result = inspectRelayQuoteSteps([
-    { id: "approve", kind: "transaction", status: "incomplete", data: { chainId: 4663, to: "0x1111111111111111111111111111111111111111", data: "0xab", value: "0" } },
+    { id: "approve", kind: "transaction", status: "incomplete", data: { chainId: 4663, to: "0x1111111111111111111111111111111111111111", data: "0xab", value: "0" }, check: { endpoint: "/intents/status/v3?requestId=req-2", method: "GET" } },
     { id: "authorize", kind: "signature", status: "incomplete", data: { sign: { signatureKind: "eip191", message: "sign this" }, post: { endpoint: "/execute/permits/v2", method: "POST", body: { kind: "permit2" } } } },
   ], "req-2");
   assert(result.valid);
