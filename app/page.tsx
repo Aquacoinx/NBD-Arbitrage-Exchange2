@@ -931,7 +931,7 @@ export default function Home() {
                   <p>Jupiter request: {swapQuote.request_id || "Not supplied"}</p>
                   <p>Quote expires: {swapQuote.quote_expires_at || "Not supplied"}</p>
                   <p className="muted-text" style={{ marginTop: 10 }}>
-                    Quote only. No transaction is prepared, signed, submitted or executed.
+                    Quote only. Jupiter may return an unsigned transaction with the quote. No transaction is signed or submitted, and no swap is executed.
                     Arbitrage eligibility is evaluated separately.
                   </p>
                 </div>
