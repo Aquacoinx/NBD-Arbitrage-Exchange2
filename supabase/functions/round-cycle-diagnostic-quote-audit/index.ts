@@ -1,7 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54";
 import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
-import { validateBondingCurveEvidence, type BondingCurveSimulationEvidence } from "../_shared/bonding-curve-evidence.ts";
 import { inspectRelayQuoteSteps } from "../_shared/relay-readonly-step-inspection.ts";
 import { checkRelayQuoteDirection } from "../_shared/relay-quote-direction.ts";
 import { Connection, PublicKey, Transaction } from "npm:@solana/web3.js@1.98.4";
@@ -15,6 +14,10 @@ const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2
 const H={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, OPTIONS","Content-Type":"application/json","Cache-Control":"no-store"};
 const abi=parseAbi(["function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)","function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function isNativeQuote() view returns(bool)","function pairToken() view returns(address)","function token() view returns(address)","function feeBps() view returns(uint256)","function creatorTaxBps() view returns(uint256)"]);
 const erc=parseAbi(["function decimals() view returns(uint8)","function allowance(address owner,address spender) view returns(uint256)","function balanceOf(address account) view returns(uint256)"]);
+async function rpc(method:string,params:any[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:"six-leg-read-only",method,params}),signal:AbortSignal.timeout(12000)});const j:any=await r.json().catch(()=>({}));if(!r.ok||j?.error)throw new Error(j?.error?.message??("Robinhood RPC "+method+" failed"));return j.result;}
+async function call(to:string,data:string,from?:string,blockTag:string="latest"){return rpc("eth_call",[from?{to,data,from}:{to,data},blockTag]);}
+async function dec(address:string){return Number(decodeFunctionResult({abi:erc,functionName:"decimals",data:await call(address,encodeFunctionData({abi:erc,functionName:"decimals"}))}));}
+function formatUnitsRaw(raw:string,decimals:number){const v=BigInt(raw),base=10n**BigInt(decimals),whole=v/base,frac=(v%base).toString().padStart(decimals,"0").replace(/0+$/,"");return frac?whole.toString()+"."+frac:whole.toString();}
 
 function fees(v:any){return Array.isArray(v)?v:(v==null?[]:[v]);}
 function normalize(id:string,provider:string,ic:number,oc:number,ia:string,oa:string,ir:string,oraw:string,rid:string|null,fee:any,extra:any={}){const at=new Date().toISOString(),valid=!!rid&&/^\d+$/.test(ir)&&/^\d+$/.test(oraw)&&BigInt(ir)>0n&&BigInt(oraw)>0n;return {id,provider,input_chain_id:ic,output_chain_id:oc,input_asset:ia,output_asset:oa,input_raw:ir,output_raw:oraw,input_decimals:ia===NBB?18:6,output_decimals:oa===NBB?18:6,quote_verified:valid,quoted_at:at,route_id:rid,fees:fees(fee),...extra};}
@@ -79,8 +82,8 @@ async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean)
   const tx=new Transaction({feePayer:owner,recentBlockhash:latest.blockhash}).add(...built.instructions);
   const serialized=tx.serialize({requireAllSignatures:false,verifySignatures:false});
   let binary="";for(const byte of serialized)binary+=String.fromCharCode(byte);
-  const simulated=await rpc(SOL_RPC,"simulateTransaction",[btoa(binary),{encoding:"base64",commitment:"confirmed",sigVerify:false,replaceRecentBlockhash:true,innerInstructions:false}]);
-  const simulationOk=simulated?.value?.err===null;
+  const simulated=await simulateUnsignedOrder(btoa(binary));
+  const simulationOk=simulated?.ok===true;
   const evidence={
    direction,pool_address:DBC_POOL,base_mint:baseMint,quote_mint:quoteMint,
    input_mint:swapBaseForQuote?NBD:USDC,output_mint:swapBaseForQuote?USDC:NBD,
@@ -92,7 +95,7 @@ async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean)
    simulation_ok:simulationOk,unsigned_transaction_built:true,sdk_quote_succeeded:true
   };
   const validation=validateLeg1DbcEvidence(evidence,{direction,input_raw:amountRaw,max_age_seconds:60,max_slippage_bps:50});
-  return {ok:validation.verified,direction,...evidence,validation,actual_input_raw:String(quote.actualInputAmount??amountRaw),amount_left_raw:String(quote.amountLeft??"0"),unsigned_simulation:{ok:simulationOk,error:simulated?.value?.err??null,units_consumed:simulated?.value?.unitsConsumed??null,logs:simulated?.value?.logs??[]},sole_market_source:"Meteora DBC",external_market_reference_required:false,signing_enabled:false,broadcasting_enabled:false};
+  return {ok:validation.verified,direction,...evidence,validation,actual_input_raw:String(quote.actualInputAmount??amountRaw),amount_left_raw:String(quote.amountLeft??"0"),unsigned_simulation:simulated,sole_market_source:"Meteora DBC",external_market_reference_required:false,signing_enabled:false,broadcasting_enabled:false};
  }catch(e){return {ok:false,error:e instanceof Error?e.message:String(e),sole_market_source:"Meteora DBC"};}
 }
 async function jup(input:string,output:string,amount:string,key:string,id:string){
@@ -191,9 +194,17 @@ Deno.serve(async(req:Request)=>{
   if(!b.quote_verified)throw new Error("Relay entry quote unavailable or wallet identity unverified.");
   if(Number(b.reported_output_currency?.chainId)!==RH||String(b.reported_output_currency?.address??"").toLowerCase()!==NBB.toLowerCase())throw new Error("Relay entry output token identity mismatch.");
   stage="pons_curve_identity";
-  const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td,feeBaseRaw,feeCreatorRaw]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB),call(CURVE,encodeFunctionData({abi,functionName:"feeBps"})),call(CURVE,encodeFunctionData({abi,functionName:"creatorTaxBps"}))]);
+  const [chain,block]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[])]);
+   const [pairRaw,tokenRaw,nativeRaw,qd,td,feeBaseRaw,feeCreatorRaw]=await Promise.all([
+    call(CURVE,encodeFunctionData({abi,functionName:"pairToken"}),undefined,block),
+    call(CURVE,encodeFunctionData({abi,functionName:"token"}),undefined,block),
+    call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"}),undefined,block),
+    dec(USDG),dec(NBB),
+    call(CURVE,encodeFunctionData({abi,functionName:"feeBps"}),undefined,block),
+    call(CURVE,encodeFunctionData({abi,functionName:"creatorTaxBps"}),undefined,block)
+   ]);
    const ponsBlockData=await rpc("eth_getBlockByNumber",[block,false]);const ponsBlockTime=Number(BigInt(ponsBlockData.timestamp)),ponsAge=Math.floor(Date.now()/1000-ponsBlockTime);const feeBaseBps=Number(BigInt(feeBaseRaw)),feeCreatorBps=Number(BigInt(feeCreatorRaw)),feeTotalBps=feeBaseBps+feeCreatorBps;if(ponsAge<0||ponsAge>60)throw new Error("PonsFamily curve state is stale");if(!Number.isInteger(feeBaseBps)||!Number.isInteger(feeCreatorBps)||feeBaseBps<0||feeCreatorBps<0||feeTotalBps>10000)throw new Error("PonsFamily on-chain fee schedule invalid");
-  const pair="0x"+String(pairRaw).slice(-40),token="0x"+String(tokenRaw).slice(-40),blockNo=BigInt(block).toString();
+   const pair="0x"+String(pairRaw).slice(-40),token="0x"+String(tokenRaw).slice(-40),blockNo=BigInt(block).toString();
   if(Number(BigInt(chain))!==RH||pair.toLowerCase()!==USDG.toLowerCase()||token.toLowerCase()!==NBB.toLowerCase()||BigInt(nativeRaw)!==0n||qd!==6||td!==18)throw new Error("Pons curve identity check failed.");
   stage="entry_nbb_to_usdg";
   const bRaw=BigInt(b.output_raw);
@@ -222,7 +233,8 @@ Deno.serve(async(req:Request)=>{
    const usdgBalance=decodeFunctionResult({abi:erc,functionName:"balanceOf",data:usdgBalanceHex}) as bigint;
    const usdgAllowance=decodeFunctionResult({abi:erc,functionName:"allowance",data:usdgAllowanceHex}) as bigint;
    if(usdgBalance<cRaw||usdgAllowance<cRaw)return response({ok:false,evaluator:"round_cycle_diagnostic_quote_audit",version:7,status:"PARTIAL_PONS_USDG_BALANCE_OR_ALLOWANCE_BLOCKED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,partial_legs:legs,allowance_readiness:{...allowanceReadiness,required_usdg:formatUnitsRaw(cRaw.toString(),6),usdg_balance:formatUnitsRaw(usdgBalance.toString(),6),usdg_allowance:formatUnitsRaw(usdgAllowance.toString(),6),usdg_balance_sufficient:usdgBalance>=cRaw,usdg_allowance_sufficient:usdgAllowance>=cRaw},failed_stage:stage,quotes_skipped_after_block:true,execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});
-   const dRaw=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
+   const buyHex=await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,0n,RW]}),RW,block);
+    const dRaw=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
    if(dRaw<=0n)throw new Error("PonsFamily buy eth_call returned zero.");
    const buyMin=dRaw*9950n/10000n;
    const buyProtected=decodeFunctionResult({abi,functionName:"buy",data:await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,buyMin,RW]}),RW,block)}) as bigint;
