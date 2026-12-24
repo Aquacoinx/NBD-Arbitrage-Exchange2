@@ -63,6 +63,12 @@ export default function Home() {
   const [marketData, setMarketData] =
     useState<MarketDataState | null>(null);
 
+  const [swapInput, setSwapInput] = useState<"USDC" | "NBD">("USDC");
+  const [swapAmount, setSwapAmount] = useState("0.30");
+  const [swapQuote, setSwapQuote] = useState<any>(null);
+  const [swapLoading, setSwapLoading] = useState(false);
+  const [swapError, setSwapError] = useState("");
+
   useEffect(() => {
     let active = true;
 
@@ -211,6 +217,60 @@ export default function Home() {
     setMarketData(null);
     setMarketError("");
     setAuthMessage("You have signed out.");
+  }
+
+  async function requestStandaloneJupiterQuote() {
+    setSwapError("");
+    setSwapQuote(null);
+
+    if (!signedIn || !SUPABASE_URL || !SUPABASE_KEY) {
+      setSwapError("Sign in before requesting a Jupiter quote.");
+      return;
+    }
+
+    const amount = Number(swapAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) {
+      setSwapError("Enter a valid amount greater than zero.");
+      return;
+    }
+
+    const fractional = swapAmount.split(".")[1] ?? "";
+    if (fractional.length > 6) {
+      setSwapError("USDC and NBD amounts support up to 6 decimal places.");
+      return;
+    }
+
+    const amountRaw = Math.round(amount * 1_000_000).toString();
+    setSwapLoading(true);
+    try {
+      const saved = localStorage.getItem(SESSION_KEY);
+      const session = saved ? JSON.parse(saved) : null;
+      if (!session?.access_token) throw new Error("Your session has expired. Sign in again.");
+
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/jupiter-swap-quote`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({
+          input_symbol: swapInput,
+          output_symbol: swapInput === "USDC" ? "NBD" : "USDC",
+          amount_raw: amountRaw
+        }),
+        cache: "no-store"
+      });
+      const data = await response.json();
+      if (!response.ok || data.ok !== true) {
+        throw new Error(data.error || data.message || "Jupiter quote request failed.");
+      }
+      setSwapQuote(data);
+    } catch (error) {
+      setSwapError(error instanceof Error ? error.message : "Unable to retrieve Jupiter quote.");
+    } finally {
+      setSwapLoading(false);
+    }
   }
 
   async function refreshMarketFeed() {
@@ -812,6 +872,71 @@ export default function Home() {
             </div>
 
             <section className="content-card">
+              <span className="eyebrow blue">STANDALONE JUPITER SWAP QUOTE</span>
+              <h3>USDC ↔ NBD</h3>
+              <p className="muted-text">
+                Direct Solana spot quote through the existing Jupiter quote function.
+                This is separate from the six-leg arbitrage audit.
+              </p>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 16 }}>
+                <label style={{ display: "block", color: "#c5d2e1", fontSize: 13 }}>
+                  Swap direction
+                  <select
+                    value={swapInput}
+                    onChange={e => {
+                      setSwapInput(e.target.value as "USDC" | "NBD");
+                      setSwapQuote(null);
+                      setSwapError("");
+                    }}
+                    style={{ display: "block", width: "100%", marginTop: 8, padding: 12, background: "#0b1421", color: "#fff", border: "1px solid #354b64", borderRadius: 8 }}
+                  >
+                    <option value="USDC">USDC → NBD</option>
+                    <option value="NBD">NBD → USDC</option>
+                  </select>
+                </label>
+                <label style={{ display: "block", color: "#c5d2e1", fontSize: 13 }}>
+                  Input amount ({swapInput})
+                  <input
+                    type="number"
+                    min="0.000001"
+                    step="0.000001"
+                    value={swapAmount}
+                    onChange={e => {
+                      setSwapAmount(e.target.value);
+                      setSwapQuote(null);
+                      setSwapError("");
+                    }}
+                    style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: 8, padding: 12, background: "#0b1421", color: "#fff", border: "1px solid #354b64", borderRadius: 8 }}
+                  />
+                </label>
+              </div>
+
+              <button className="primary-btn" onClick={requestStandaloneJupiterQuote} disabled={!signedIn || swapLoading} style={{ marginTop: 16 }}>
+                {swapLoading ? "Getting Jupiter quote..." : "Get swap quote"}
+              </button>
+
+              {!signedIn && <p className="muted-text">Sign in to request a quote.</p>}
+              {swapError && <p role="alert" className="error-text">{swapError}</p>}
+              {swapQuote && (
+                <div style={{ marginTop: 18, padding: 16, border: "1px solid #26384d", borderRadius: 10, background: "#0b1421" }}>
+                  <div style={{ color: "#36c98f", fontWeight: 700 }}>Jupiter quote received</div>
+                  <p style={{ marginTop: 10 }}>
+                    Input: {swapQuote.input?.amount_raw ? (Number(swapQuote.input.amount_raw) / 1_000_000).toFixed(6) : "—"} {swapQuote.input?.symbol}
+                  </p>
+                  <p>
+                    Estimated output: {swapQuote.output?.amount_raw ? (Number(swapQuote.output.amount_raw) / 1_000_000).toFixed(6) : "—"} {swapQuote.output?.symbol}
+                  </p>
+                  <p>Price impact: {typeof swapQuote.price_impact === "number" ? `${swapQuote.price_impact}%` : "Not supplied by Jupiter"}</p>
+                  <p>Jupiter request: {swapQuote.request_id || "Not supplied"}</p>
+                  <p>Quote expires: {swapQuote.quote_expires_at || "Not supplied"}</p>
+                  <p className="muted-text" style={{ marginTop: 10 }}>
+                    Quote only. No transaction is prepared, signed, submitted or executed.
+                    Arbitrage eligibility is evaluated separately.
+                  </p>
+                </div>
+              )}
+
               <div
                 className="signal-box"
                 style={{ borderColor: verdictColor[verdict] }}
