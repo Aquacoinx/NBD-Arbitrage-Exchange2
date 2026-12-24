@@ -1,0 +1,78 @@
+export type RelayStepInspection = {
+  valid: boolean;
+  reason: string | null;
+  step_count: number;
+  transaction_step_count: number;
+  signature_step_count: number;
+  steps: Array<{
+    index: number;
+    id: string;
+    kind: string;
+    status: string;
+    chain_id: number | null;
+    recipient_present: boolean;
+    calldata_present: boolean;
+    calldata_bytes: number;
+    value: string | null;
+    permit_endpoint: string | null;
+    status_endpoint: string | null;
+  }>;
+};
+
+const SUPPORTED_CHAINS = new Set([792703809, 4663]);
+const isRecord = (value: unknown): value is Record<string, any> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): RelayStepInspection {
+  if (!Array.isArray(steps) || steps.length === 0) {
+    return { valid: false, reason: "RELAY_V3_STEPS_MISSING", step_count: 0, transaction_step_count: 0, signature_step_count: 0, steps: [] };
+  }
+  const inspected: RelayStepInspection["steps"] = [];
+  let transactions = 0, signatures = 0, reason: string | null = null;
+  for (let index = 0; index < steps.length; index++) {
+    const step = steps[index];
+    if (!isRecord(step) || typeof step.kind !== "string" || !isRecord(step.data)) {
+      reason ??= "RELAY_STEP_SHAPE_INVALID";
+      continue;
+    }
+    const kind = step.kind.toLowerCase();
+    const data = step.data;
+    const chainId = Number(data.chainId);
+    const chain_id = Number.isInteger(chainId) ? chainId : null;
+    const recipient = typeof data.to === "string" && /^0x[a-fA-F0-9]{40}$/.test(data.to);
+    const calldata = typeof data.data === "string" && data.data.length > 0;
+    const calldataBytes = calldata && /^0x(?:[a-fA-F0-9]{2})*$/.test(data.data) ? Math.max(0, (data.data.length - 2) / 2) : 0;
+    let permitEndpoint: string | null = null;
+    if (kind === "transaction") {
+      transactions++;
+      if (chain_id === null || !SUPPORTED_CHAINS.has(chain_id)) reason ??= "RELAY_TRANSACTION_CHAIN_UNSUPPORTED";
+      if (chain_id === 4663 && (!recipient || !/^0x(?:[a-fA-F0-9]{2})*$/.test(String(data.data ?? "")) || typeof data.value !== "string" || !/^\\d+$/.test(data.value))) {
+        reason ??= "RELAY_EVM_TRANSACTION_PAYLOAD_INVALID";
+      }
+      if (chain_id === 792703809 && !calldata) reason ??= "RELAY_SOLANA_TRANSACTION_PAYLOAD_MISSING";
+    } else if (kind === "signature") {
+      signatures++;
+      const post = isRecord(data.post) ? data.post : null;
+      if (!isRecord(data.sign) || !post || typeof post.endpoint !== "string" || !post.endpoint.startsWith("/execute/permits/v2") || String(post.method ?? "POST").toUpperCase() !== "POST" || !isRecord(post.body)) {
+        reason ??= "RELAY_PERMIT_STEP_INVALID";
+      } else {
+        permitEndpoint = post.endpoint;
+      }
+    } else {
+      reason ??= "RELAY_STEP_KIND_UNSUPPORTED";
+    }
+    const check = isRecord(step.check) && typeof step.check.endpoint === "string" ? step.check.endpoint : null;
+    if (check && requestId && !check.includes(String(requestId))) reason ??= "RELAY_STATUS_REQUEST_ID_MISMATCH";
+    inspected.push({
+      index, id: String(step.id ?? ""), kind, status: String(step.status ?? ""),
+      chain_id, recipient_present: recipient, calldata_present: calldata,
+      calldata_bytes: calldataBytes, value: typeof data.value === "string" ? data.value : null,
+      permit_endpoint: permitEndpoint, status_endpoint: check,
+    });
+  }
+  if (transactions === 0) reason ??= "RELAY_TRANSACTION_STEP_MISSING";
+  return {
+    valid: reason === null, reason, step_count: steps.length,
+    transaction_step_count: transactions, signature_step_count: signatures, steps: inspected,
+  };
+}
