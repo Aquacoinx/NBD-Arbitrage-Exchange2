@@ -2,6 +2,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { isValidRawFee, isZeroSponsorshipComponent, reconcileVerifiedCosts } from "../_shared/nbd-nbb-evidence-contract.ts";
 import { valueHistoricalGasFeeWithDependencies } from "../_shared/receipt-fee-valuation.ts";
 import { recordReceiptFeeWithDependencies } from "../_shared/receipt-fee-recorder.ts";
+import { TRANSFER_TOPIC } from "../robinhood-transaction-trace-attribution/transfer-attribution.ts";
+import { ownerMintBalanceDeltas } from "../_shared/solana-token-deltas.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -13,7 +15,7 @@ const SOL_WALLET = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const RH_WALLET = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa".toLowerCase();
 const NBD_MINT = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
 const NBB_TOKEN = "0xfc786a3d29753aea901020c628e57354a1361690";
-const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952adf163c4a11628f55a4df523b3ef";
+
 const ZERO = "0x0000000000000000000000000000000000000000";
 const H = {
   "content-type": "application/json",
@@ -49,8 +51,8 @@ async function dbLeg(cycleId: string, legId: string) {
   const rows = t ? JSON.parse(t) : [];
   return rows[0] ?? null;
 }
-async function solanaEvidence(signature: string, leg: any) {
-  const r = await fetch(SOLANA_RPC, {
+export async function solanaEvidence(signature: string, leg: any, fetcher: typeof fetch = fetch) {
+  const r = await fetcher(SOLANA_RPC, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: [signature, { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 0 }] }),
     signal: AbortSignal.timeout(25000)
@@ -64,32 +66,11 @@ async function solanaEvidence(signature: string, leg: any) {
   const feePayer = keys.find((k: any) => k.signer)?.pubkey ?? (typeof keys[0] === "string" ? keys[0] : keys[0]?.pubkey) ?? null;
   const mintIn = String(leg.from_token_address ?? "");
   const mintOut = String(leg.to_token_address ?? "");
-  const deltaByMint = new Map<string, bigint>();
-  const decimalsByMint = new Map<string, number>();
-  const owner = feePayer;
-  for (const [beforeKey, afterKey] of [["preTokenBalances", "postTokenBalances"]] as const) {
-    const before = new Map<string, bigint>();
-    for (const b of (meta?.[beforeKey] ?? [])) {
-      if (b.owner === owner && b.mint) {
-        const key = String(b.mint);
-        before.set(key, BigInt(b.uiTokenAmount?.amount ?? "0"));
-        decimalsByMint.set(key, Number(b.uiTokenAmount?.decimals ?? 0));
-      }
-    }
-    if (afterKey === "postTokenBalances") {
-      const after = new Map<string, bigint>();
-      for (const b of (meta?.[afterKey] ?? [])) {
-        if (b.owner === owner && b.mint) {
-          const key = String(b.mint);
-          after.set(key, BigInt(b.uiTokenAmount?.amount ?? "0"));
-          decimalsByMint.set(key, Number(b.uiTokenAmount?.decimals ?? 0));
-        }
-      }
-      for (const mint of new Set([...before.keys(), ...after.keys()])) {
-        deltaByMint.set(mint, (after.get(mint) ?? 0n) - (before.get(mint) ?? 0n));
-      }
-    }
-  }
+  const { deltaByMint, decimalsByMint } = ownerMintBalanceDeltas(
+    meta?.preTokenBalances ?? [],
+    meta?.postTokenBalances ?? [],
+    String(feePayer ?? ""),
+  );
   const inDelta = deltaByMint.get(mintIn) ?? null;
   const outDelta = deltaByMint.get(mintOut) ?? null;
   const actualInputRaw = inDelta !== null && inDelta < 0n ? -inDelta : null;
@@ -626,7 +607,7 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
  return {round_trip_id:roundTripId,network_gas_cost_usdc_candidate:gasTotal,verified_cost_usdc:complete?gasTotal:null,verified_costs_complete:complete,relay_fee_accounting:evidence.relay_fee_accounting,transactions:costs,blockers:evidence.blockers,event_persisted:Array.isArray(event)&&event.length===1};
 }
 
-Deno.serve(async (req: Request) => {
+if (import.meta.main) Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: H });
   if (!(req.headers.get("Authorization") ?? "").startsWith("Bearer ")) return reply({ ok: false, error: "AUTH_REQUIRED" }, 401);
   if (!SUPABASE_URL || !SERVICE_KEY) return reply({ ok: false, error: "SERVER_CONFIGURATION_UNAVAILABLE" }, 503);

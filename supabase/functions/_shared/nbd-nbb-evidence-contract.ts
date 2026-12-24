@@ -123,3 +123,94 @@ export function calculateVerifiedNetPnl(input: {
   const targetMet = exactNetReturnBps >= 200 && exactNetReturnBps <= 500 && exactNetReturnBps >= input.targetReturnBps;
   return { verified: true, netPnlUsd, netReturnBps, targetMet, failedChecks: [] };
 }
+
+
+export interface CycleLedgerRecord {
+  id: string;
+  cycle_type: "cycle_1_usdc_to_usdg" | "cycle_2_usdg_to_usdc";
+  status: string;
+  start_asset: string;
+  end_asset: string | null;
+  start_amount: number | string;
+  end_amount: number | string | null;
+}
+export interface CycleLedgerLeg {
+  cycle_id: string;
+  leg_number: number;
+  from_asset: string;
+  to_asset: string;
+  input_amount: number | string;
+  output_amount: number | string | null;
+  status: string;
+  tx_hash?: string | null;
+  source_tx_hash?: string | null;
+  destination_tx_hash?: string | null;
+}
+export interface NbdNbbSettlementLink {
+  forward_source_tx_hash: string;
+  forward_destination_tx_hash: string;
+  forward_nbb_amount: number | string;
+  return_source_tx_hash: string;
+  return_destination_tx_hash: string;
+  return_nbd_amount: number | string;
+  settlement_evidence_verified: boolean;
+}
+export function verifySixLegRoundTripLinkage(input: {
+  cycle1: CycleLedgerRecord;
+  cycle2: CycleLedgerRecord;
+  cycle1Legs: CycleLedgerLeg[];
+  cycle2Legs: CycleLedgerLeg[];
+  roundTrip: { cycle_1_id: string; cycle_2_id: string; usdg_link_amount: number | string };
+  settlement: NbdNbbSettlementLink;
+  toleranceBps?: number;
+}): { verified: boolean; failedChecks: string[] } {
+  const failed = new Set<string>();
+  const tolerance = input.toleranceBps ?? 50;
+  const amount = (v: number | string | null | undefined) => {
+    if (v === null || v === undefined || String(v).trim() === "") return NaN;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : NaN;
+  };
+  const close = (a: number, b: number) =>
+    Number.isFinite(a) && Number.isFinite(b) && tolerance >= 0 &&
+    Math.abs(a - b) * 10000 <= Math.max(a, b) * tolerance;
+  const expected1 = [["USDC", "NBD"], ["NBD", "NBB"], ["NBB", "USDG"]];
+  const expected2 = [["USDG", "NBB"], ["NBB", "NBD"], ["NBD", "USDC"]];
+  const checkCycle = (cycle: CycleLedgerRecord, legs: CycleLedgerLeg[], type: CycleLedgerRecord["cycle_type"], expected: string[][], label: string) => {
+    if (cycle.cycle_type !== type || cycle.status !== "settled") failed.add(label + "_CYCLE_NOT_SETTLED_OR_WRONG_TYPE");
+    if (legs.length !== 3 || legs.some((x, i) => x.leg_number !== i + 1 || x.cycle_id !== cycle.id)) failed.add(label + "_MUST_HAVE_EXACTLY_THREE_ORDERED_LINKED_LEGS");
+    for (let i = 0; i < 3; i++) {
+      const leg = legs.find(x => x.leg_number === i + 1);
+      if (!leg) continue;
+      if (leg.status !== "confirmed") failed.add(label + "_LEG_" + (i + 1) + "_NOT_CONFIRMED");
+      if (leg.from_asset !== expected[i][0] || leg.to_asset !== expected[i][1]) failed.add(label + "_LEG_" + (i + 1) + "_ASSET_ROUTE_MISMATCH");
+      if (!Number.isFinite(amount(leg.input_amount)) || !Number.isFinite(amount(leg.output_amount))) failed.add(label + "_LEG_" + (i + 1) + "_AMOUNT_MISSING");
+      if (i > 0) {
+        const previous = legs.find(x => x.leg_number === i);
+        if (previous && !close(amount(previous.output_amount), amount(leg.input_amount))) failed.add(label + "_LEG_AMOUNT_CONTINUITY_BROKEN");
+      }
+      if (!leg.tx_hash && !(leg.source_tx_hash && leg.destination_tx_hash)) failed.add(label + "_LEG_" + (i + 1) + "_RECEIPT_HASHES_MISSING");
+    }
+    if (cycle.start_asset !== expected[0][0] || cycle.end_asset !== expected[2][1]) failed.add(label + "_CYCLE_BOUNDARY_ASSET_MISMATCH");
+    if (!close(amount(cycle.start_amount), amount(legs.find(x => x.leg_number === 1)?.input_amount))) failed.add(label + "_START_AMOUNT_MISMATCH");
+    if (!close(amount(cycle.end_amount), amount(legs.find(x => x.leg_number === 3)?.output_amount))) failed.add(label + "_END_AMOUNT_MISMATCH");
+  };
+  checkCycle(input.cycle1, input.cycle1Legs, "cycle_1_usdc_to_usdg", expected1, "CYCLE_1");
+  checkCycle(input.cycle2, input.cycle2Legs, "cycle_2_usdg_to_usdc", expected2, "CYCLE_2");
+  if (input.roundTrip.cycle_1_id !== input.cycle1.id || input.roundTrip.cycle_2_id !== input.cycle2.id) failed.add("ROUND_TRIP_CYCLE_FOREIGN_KEYS_MISMATCH");
+  const usdOut = amount(input.cycle1Legs.find(x => x.leg_number === 3)?.output_amount);
+  const usdIn = amount(input.cycle2Legs.find(x => x.leg_number === 1)?.input_amount);
+  const handoff = amount(input.roundTrip.usdg_link_amount);
+  if (!close(usdOut, usdIn) || !close(usdOut, handoff)) failed.add("USDG_HANDOFF_AMOUNT_CONTINUITY_BROKEN");
+  const fwd = input.cycle1Legs.find(x => x.leg_number === 2);
+  const ret = input.cycle2Legs.find(x => x.leg_number === 2);
+  const sameHash = (a: string, b: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  if (input.settlement.settlement_evidence_verified !== true) failed.add("NBD_NBB_SETTLEMENT_EVIDENCE_NOT_VERIFIED");
+  if (!fwd || !sameHash(String(fwd.source_tx_hash ?? ""), input.settlement.forward_source_tx_hash) ||
+      !sameHash(String(fwd.destination_tx_hash ?? ""), input.settlement.forward_destination_tx_hash)) failed.add("FORWARD_NBD_NBB_RECEIPTS_NOT_LINKED_TO_CYCLE_1_LEG_2");
+  if (!ret || !sameHash(String(ret.source_tx_hash ?? ""), input.settlement.return_source_tx_hash) ||
+      !sameHash(String(ret.destination_tx_hash ?? ""), input.settlement.return_destination_tx_hash)) failed.add("RETURN_NBD_NBB_RECEIPTS_NOT_LINKED_TO_CYCLE_2_LEG_2");
+  if (fwd && !close(amount(fwd.output_amount), amount(input.settlement.forward_nbb_amount))) failed.add("FORWARD_NBB_AMOUNT_DOES_NOT_MATCH_SETTLEMENT");
+  if (ret && !close(amount(ret.output_amount), amount(input.settlement.return_nbd_amount))) failed.add("RETURN_NBD_AMOUNT_DOES_NOT_MATCH_SETTLEMENT");
+  return { verified: failed.size === 0, failedChecks: [...failed] };
+}

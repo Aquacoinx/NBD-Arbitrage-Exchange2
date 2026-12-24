@@ -1,7 +1,13 @@
-name: NBD-NBB main build
+name: NBD-NBB backend validation
 
 on:
   push:
+    branches:
+      - main
+      - "repair/**"
+      - "fix/**"
+      - "build/**"
+  pull_request:
     branches:
       - main
   workflow_dispatch:
@@ -9,16 +15,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nbd-nbb-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    name: Linux production build and read-only tests (no deployment)
+  backend-validation:
+    name: Backend build and read-only regression tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - name: Check out main
+      - name: Check out the exact commit being tested
         uses: actions/checkout@v4
-        with:
-          ref: main
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -28,11 +36,66 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Run production build
+      - name: Restore Next.js build cache
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('package.json') }}-
+
+      - name: Build application
         run: npm run build
 
       - name: Set up Deno
         uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
 
-      - name: Run read-only NBD-NBB adapter and receipt tests
-        run: deno test --fail-fast review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts supabase/functions/_shared/nbd-nbb-route-contract.test.ts supabase/functions/_shared/nbd-nbb-evidence-contract.test.ts supabase/functions/_shared/receipt-fee-valuation.test.ts supabase/functions/_shared/receipt-fee-recorder.test.ts supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
+      - name: Run NBD-NBB route, settlement, fee and receipt regression tests
+        run: >-
+          deno test --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,NBD_ADMIN_PASSWORD,RELAY_API_KEY --fail-fast
+          review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts
+          supabase/functions/_shared/nbd-nbb-route-contract.test.ts
+          supabase/functions/_shared/nbd-nbb-evidence-contract.test.ts
+          supabase/functions/_shared/receipt-fee-valuation.test.ts
+          supabase/functions/_shared/receipt-fee-recorder.test.ts
+          supabase/functions/_shared/solana-token-deltas.test.ts
+          supabase/functions/transaction-settlement-evidence-reader/solana-evidence.test.ts
+          supabase/functions/_shared/round-trip-creation-authorization.test.ts
+          supabase/functions/_shared/relay-readonly-step-inspection.test.ts
+          supabase/functions/_shared/round-trip-accounting.test.ts
+          supabase/functions/_shared/leg1-configuration.test.ts
+          supabase/functions/_shared/jupiter-wallet-order-contract.test.ts
+          supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
+
+      - name: Type-check recovered Leg 1 Edge Function sources
+        run: >-
+          deno check --node-modules-dir=auto
+          supabase/functions/nbd-arbitrage-readiness/index.ts
+          supabase/functions/nbd-arbitrage-cycle-evaluator/index.ts
+          supabase/functions/nbd-arbitrage-market-feed/index.ts
+          supabase/functions/nbd-arbitrage-inventory-verifier/index.ts
+          supabase/functions/jupiter-swap-quote/index.ts
+          supabase/functions/nbd-solana-cycle-evaluator/index.ts
+          supabase/functions/round-cycle-route-readiness-gate/index.ts
+          supabase/functions/round-cycle-diagnostic-quote-audit/index.ts
+          supabase/functions/round-cycle-independent-market-reference-collector/index.ts
+          supabase/functions/round-cycle-diagnostic-quote-audit/index.ts
+
+  testnet-smoke:
+    name: Read-only Robinhood Testnet and Solana Devnet smoke check
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact commit being tested
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Verify testnet RPC chain identities and health
+        run: node testnet/network-smoke.mjs

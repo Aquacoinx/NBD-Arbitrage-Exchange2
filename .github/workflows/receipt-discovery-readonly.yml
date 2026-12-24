@@ -1,0 +1,48 @@
+name: Read-only treasury receipt discovery
+
+on:
+  push:
+    branches:
+      - "repair/continuous-backend-validation"
+    paths:
+      - "scripts/receipt-discovery/**"
+      - ".github/workflows/receipt-discovery-readonly.yml"
+  workflow_dispatch:
+    inputs:
+      since_unix:
+        description: "Earliest UTC Unix timestamp to scan (default: 2026-12-01)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: receipt-discovery-readonly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: Public-chain receipt discovery (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SINCE_UNIX: ${{ inputs.since_unix || '1796083200' }}
+    steps:
+      - name: Check out exact commit
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Verify syntax
+        run: node --check scripts/receipt-discovery/discover.mjs
+      - name: Query public chain history and export candidates
+        run: node scripts/receipt-discovery/discover.mjs
+      - name: Upload evidence candidate report
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-only-treasury-receipt-discovery-${{ github.sha }}
+          path: artifacts/receipt-discovery/
+          if-no-files-found: error
+          retention-days: 14

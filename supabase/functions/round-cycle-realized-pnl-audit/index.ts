@@ -1,11 +1,32 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { calculateVerifiedNetPnl, isZeroSponsorshipComponent } from "../_shared/nbd-nbb-evidence-contract.ts";
+import { calculateVerifiedNetPnl, isZeroSponsorshipComponent, verifySixLegRoundTripLinkage } from "../_shared/nbd-nbb-evidence-contract.ts";
 const SUPABASE_URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"";
 const H={"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,apikey,content-type,x-admin-password","access-control-allow-methods":"GET,POST,OPTIONS"};
 const reply=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:H});
 async function rows(path:string){
  const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{headers:{apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"},signal:AbortSignal.timeout(20000)});
  const body=await r.text();if(!r.ok)throw new Error("DB_READ_"+r.status+":"+body.slice(0,300));return body?JSON.parse(body):[];
+}
+
+async function loadSixLegLinkage(trip:any){
+ try{
+  const parents=await rows("round_trip_accounting?round_trip_key=eq."+encodeURIComponent(String(trip.round_trip_key??""))+"&select=id,round_trip_key,cycle_1_id,cycle_2_id,usdg_link_amount&limit=2");
+  if(!Array.isArray(parents)||parents.length!==1)return {verified:false,failedChecks:["UNIQUE_SIX_LEG_ACCOUNTING_PARENT_MISSING_OR_AMBIGUOUS"]};
+  const rt=parents[0];
+  const [c1,c2,l1,l2]=await Promise.all([
+   rows("cycle_accounting?id=eq."+encodeURIComponent(rt.cycle_1_id)+"&select=id,cycle_type,status,start_asset,end_asset,start_amount,end_amount&limit=2"),
+   rows("cycle_accounting?id=eq."+encodeURIComponent(rt.cycle_2_id)+"&select=id,cycle_type,status,start_asset,end_asset,start_amount,end_amount&limit=2"),
+   rows("cycle_leg_accounting?cycle_id=eq."+encodeURIComponent(rt.cycle_1_id)+"&select=cycle_id,leg_number,from_asset,to_asset,input_amount,output_amount,status,tx_hash,source_tx_hash,destination_tx_hash&order=leg_number.asc"),
+   rows("cycle_leg_accounting?cycle_id=eq."+encodeURIComponent(rt.cycle_2_id)+"&select=cycle_id,leg_number,from_asset,to_asset,input_amount,output_amount,status,tx_hash,source_tx_hash,destination_tx_hash&order=leg_number.asc")
+  ]);
+  if(c1.length!==1||c2.length!==1)return {verified:false,failedChecks:["SIX_LEG_CYCLE_PARENT_MISSING_OR_AMBIGUOUS"]};
+  return verifySixLegRoundTripLinkage({cycle1:c1[0],cycle2:c2[0],cycle1Legs:l1,cycle2Legs:l2,roundTrip:rt,settlement:{
+   forward_source_tx_hash:String(trip.forward_source_tx_hash??""),forward_destination_tx_hash:String(trip.forward_destination_tx_hash??""),
+   forward_nbb_amount:String(trip.forward_nbb_amount??""),return_source_tx_hash:String(trip.return_source_tx_hash??""),
+   return_destination_tx_hash:String(trip.return_destination_tx_hash??""),return_nbd_amount:String(trip.return_nbd_amount??""),
+   settlement_evidence_verified:trip.settlement_evidence_verified===true
+  }});
+ }catch{return {verified:false,failedChecks:["SIX_LEG_ACCOUNTING_RECORD_READ_FAILED"]};}
 }
 const num=(v:any)=>{if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)?n:null;};
 const close=(a:number,b:number)=>Math.abs(a-b)<=0.0000001;
@@ -91,6 +112,8 @@ async function submitTwoPersonReview(req:Request,body:any){
  const tripRows=await rows("nbd_nbb_round_trips?id=eq."+encodeURIComponent(roundTripId)+"&select=*&limit=1");
  const trip=Array.isArray(tripRows)?tripRows[0]:null;
  if(!trip)return reply({ok:false,error:"ROUND_TRIP_NOT_FOUND"},404);
+ const sixLegLinkage=await loadSixLegLinkage(trip);
+ if(!sixLegLinkage.verified)return reply({ok:false,error:"SIX_LEG_ACCOUNTING_LINKAGE_NOT_VERIFIED",failed_checks:sixLegLinkage.failedChecks},409);
  if(trip.status==="valued"&&trip.net_pnl_verified===true&&trip.net_pnl_evidence_digest===suppliedDigest)return reply({ok:true,idempotent:true,decision:"ROUND_TRIP_PNL_ALREADY_VERIFIED",round_trip_id:roundTripId,net_pnl_usdc:trip.net_pnl_usdc,net_return_bps:trip.net_return_bps});
  if(trip.status!=="return_settled"||trip.settlement_evidence_verified!==true||trip.forward_linkage_verified!==true||trip.return_linkage_verified!==true||trip.verified_costs_complete!==true)return reply({ok:false,error:"SETTLEMENT_AND_ALL_VERIFIED_COSTS_REQUIRED_BEFORE_REVIEW"},409);
  const events=await rows("nbd_nbb_round_trip_events?round_trip_id=eq."+encodeURIComponent(roundTripId)+"&select=event_type,evidence,observed_at&order=observed_at.asc&limit=1000");
@@ -166,10 +189,14 @@ Deno.serve(async(req:Request)=>{
    rows("nbd_nbb_round_trip_admin_registry?select=user_id,reviewer_role,is_active"),
    rows("nbd_nbb_round_trip_reviews?select=round_trip_id,reviewer_user_id,reviewer_role,decision,evidence_digest,created_at&order=created_at.desc&limit=1000")
   ]);
+  const linkagePairs=await Promise.all(trips.map(async (t:any)=>[t.id,await loadSixLegLinkage(t)] as const));
+  const linkageMap=new Map(linkagePairs);
   const digestPairs=await Promise.all(trips.map(async (t:any)=>[t.id,await digestEvidence(t,events.filter((e:any)=>e.round_trip_id===t.id))] as const));
   const digestMap=new Map(digestPairs);
   const audited=trips.map((t:any)=>{
    const blockers:string[]=[];
+   const sixLeg=linkageMap.get(t.id);
+   if(!sixLeg?.verified)blockers.push("SIX_LEG_ACCOUNTING_LINKAGE_NOT_VERIFIED");
    const initial=num(t.initial_value_usdc),final=num(t.final_nbd_value_usdc),costs=num(t.verified_cost_usdc),storedPnl=num(t.net_pnl_usdc),storedBps=num(t.net_return_bps);
    if(!["valued","payout_eligible","payout_pending","paid"].includes(String(t.status)))blockers.push("ROUND_TRIP_NOT_IN_VERIFIED_VALUED_STATE");
    const bothSettled=!!t.forward_settled_at&&!!t.return_settled_at&&!!t.forward_source_tx_hash&&!!t.forward_destination_tx_hash&&!!t.return_source_tx_hash&&!!t.return_destination_tx_hash;

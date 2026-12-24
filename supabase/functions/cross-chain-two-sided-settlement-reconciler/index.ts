@@ -81,7 +81,7 @@ Deno.serve(async(req:Request)=>{
  try{
   const b=await req.json(),id=String(b?.round_trip_id??""),stage=String(b?.stage??""),sourceHash=String(b?.source_tx_hash??""),destHash=String(b?.destination_tx_hash??"");
   if(!uuid(id)||!["forward","return"].includes(stage)||!sourceHash||!destHash)return out({ok:false,error:"ROUND_TRIP_STAGE_AND_BOTH_TX_HASHES_REQUIRED"},400);
-  const qr=await db("nbd_nbb_round_trips?id=eq."+id+"&select=id,status,initial_nbd_amount,forward_quoted_nbb_amount,forward_nbb_amount,forward_quote_reference,return_quoted_nbd_amount,return_quote_reference,forward_linkage_verified,return_linkage_verified,forward_settled_at,return_settled_at&limit=1");
+  const qr=await db("nbd_nbb_round_trips?id=eq."+id+"&select=id,round_trip_key,status,initial_nbd_amount,forward_quoted_nbb_amount,forward_nbb_amount,forward_quote_reference,return_quoted_nbd_amount,return_quote_reference,forward_source_tx_hash,forward_destination_tx_hash,return_source_tx_hash,return_destination_tx_hash,forward_linkage_verified,return_linkage_verified,forward_settled_at,return_settled_at&limit=1");
   const t=Array.isArray(qr.data)?qr.data[0]:null;if(!qr.ok||!t)return out({ok:false,error:"ROUND_TRIP_NOT_FOUND",status:qr.status},404);
   const forward=stage==="forward";
   const expectedStatus=forward?"forward_quoted":"return_quoted";
@@ -109,6 +109,21 @@ Deno.serve(async(req:Request)=>{
   const verified=settlementGate.verified;
   const evidence={stage,relay_request_id:requestId,source,destination:destinationEvidence,relay,expected:{input_amount:expectedInput,output_amount:expectedOutput,input_token:sourceToken,output_token:destToken},actual:{input_amount:source.amount??null,output_amount:destinationEvidence.amount??null},amount_tolerance_bps:50,both_chain_sides_confirmed:bothChainSides,relay_linkage_verified:relay.ok,verified,observed_at:new Date().toISOString()};
   if(!verified)return out({ok:true,stage,settlement_verified:false,source_confirmed:source.confirmed===true,destination_confirmed:destinationEvidence.confirmed===true,source_amount_matches:sourceAmountMatches,destination_amount_matches:destinationAmountMatches,relay_linkage_verified:relay.ok,failed_checks:[...settlementGate.failedChecks,...(source.ok?[]:["SOURCE_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...(destinationEvidence.ok?[]:["DESTINATION_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...relay.failed_checks],evidence,read_only:true,database_updated:false,cycle_execution_authorized:false,funds_moved:false});
+  
+
+  const ar=await db("round_trip_accounting?round_trip_key=eq."+encodeURIComponent(String(t.round_trip_key))+"&select=cycle_1_id,cycle_2_id&limit=2");
+  if(!ar.ok||!Array.isArray(ar.data)||ar.data.length!==1)return out({ok:false,error:"SIX_LEG_ACCOUNTING_PARENT_MISSING_OR_AMBIGUOUS",read_only:true,database_updated:false,funds_moved:false},409);
+  const cycleId=forward?ar.data[0].cycle_1_id:ar.data[0].cycle_2_id;
+  const expectedFrom=forward?"NBD":"NBB",expectedTo=forward?"NBB":"NBD",outputDecimals=forward?18:6;
+  const lr=await db("cycle_leg_accounting?cycle_id=eq."+encodeURIComponent(String(cycleId))+"&leg_number=eq.2&select=from_asset,to_asset,output_amount,status,source_tx_hash,destination_tx_hash&limit=2");
+  const linkedLeg=Array.isArray(lr.data)&&lr.data.length===1?lr.data[0]:null;
+  if(!lr.ok||!linkedLeg||linkedLeg.status!=="confirmed"||linkedLeg.from_asset!==expectedFrom||linkedLeg.to_asset!==expectedTo||
+    String(linkedLeg.source_tx_hash??"").toLowerCase()!==sourceHash.toLowerCase()||
+    String(linkedLeg.destination_tx_hash??"").toLowerCase()!==destHash.toLowerCase()||
+    !within(raw(String(linkedLeg.output_amount),outputDecimals),destinationAmount,50)){
+   return out({ok:false,error:forward?"FORWARD_SETTLEMENT_DOES_NOT_MATCH_SIX_LEG_CYCLE_1_LEG_2":"RETURN_SETTLEMENT_DOES_NOT_MATCH_SIX_LEG_CYCLE_2_LEG_2",read_only:true,database_updated:false,funds_moved:false},409);
+  }
+
   const patch=forward?{
    status:"waiting_for_return",forward_nbb_amount:destinationEvidence.amount,
    forward_source_tx_hash:sourceHash,forward_destination_tx_hash:destHash,
