@@ -65,7 +65,19 @@ jobs:
           supabase/functions/_shared/round-trip-creation-authorization.test.ts
           supabase/functions/_shared/relay-readonly-step-inspection.test.ts
           supabase/functions/_shared/round-trip-accounting.test.ts
+          supabase/functions/_shared/leg1-configuration.test.ts
           supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
+
+      - name: Type-check recovered Leg 1 Edge Function sources
+        run: >-
+          deno check
+          supabase/functions/nbd-arbitrage-readiness/index.ts
+          supabase/functions/nbd-arbitrage-cycle-evaluator/index.ts
+          supabase/functions/nbd-arbitrage-market-feed/index.ts
+          supabase/functions/nbd-arbitrage-inventory-verifier/index.ts
+          supabase/functions/jupiter-swap-quote/index.ts
+          supabase/functions/nbd-solana-cycle-evaluator/index.ts
+          supabase/functions/round-cycle-route-readiness-gate/index.ts
 
   testnet-smoke:
     name: Read-only Robinhood Testnet and Solana Devnet smoke check
