@@ -50,7 +50,7 @@ export function validateBondingCurveEvidence(
   },
 ): BondingCurveValidation {
   const failed_checks: string[] = [];
-  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const same = (a: unknown, b: string) => typeof a === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
   const positiveRaw = (v: string) => /^\d+$/.test(v) && BigInt(v) > 0n;
   const finitePositive = (v: number) => Number.isFinite(v) && v > 0;
 
@@ -68,13 +68,13 @@ export function validateBondingCurveEvidence(
   if (evidence.independent_reference_verified !== true ||
       !finitePositive(evidence.reference_token_price_usd) ||
       !finitePositive(evidence.quote_token_price_usd) ||
-      !evidence.source_quote_id.trim() || !Number.isInteger(evidence.reference_source_count) || evidence.reference_source_count < 2) failed_checks.push("FRESH_INDEPENDENT_REFERENCE_REQUIRED");
+      typeof evidence.source_quote_id !== "string" || !evidence.source_quote_id.trim() || !Number.isInteger(evidence.reference_source_count) || evidence.reference_source_count < 2) failed_checks.push("FRESH_INDEPENDENT_REFERENCE_REQUIRED");
 
   const observed = Date.parse(evidence.observed_at);
   const now = expected.now_ms ?? Date.now();
   const ageSeconds = Number.isFinite(observed) ? (now - observed) / 1000 : Infinity;
   if (ageSeconds < 0 || ageSeconds > (expected.max_age_seconds ?? 600) ||
-      !evidence.state_slot_or_block.trim()) failed_checks.push("FRESH_CHAIN_STATE_REQUIRED");
+      (typeof evidence.state_slot_or_block !== "string" || !evidence.state_slot_or_block.trim())) failed_checks.push("FRESH_CHAIN_STATE_REQUIRED");
 
   let inputValue: number | null = null;
   let outputValue: number | null = null;
