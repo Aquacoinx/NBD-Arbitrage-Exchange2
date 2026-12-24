@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { fromRawAmount, toRawAmount, withinToleranceBps } from "../_shared/nbd-nbb-route-contract.ts";
-import { verifyTwoSidedSettlement } from "../_shared/nbd-nbb-evidence-contract.ts";
+import { verifySixLegRoundTripLinkage, verifyTwoSidedSettlement } from "../_shared/nbd-nbb-evidence-contract.ts";
 const SUPABASE_URL=Deno.env.get("SUPABASE_URL")??"",KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"",ADMIN=Deno.env.get("NBD_ADMIN_PASSWORD")??"",RELAY_KEY=Deno.env.get("RELAY_API_KEY")??"";
 const SOL_RPC="https://api.mainnet-beta.solana.com",RH_RPC="https://rpc.mainnet.chain.robinhood.com";
 const SOL_WALLET="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RH_WALLET="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
@@ -17,6 +17,21 @@ const raw=(v:string,d:number)=>BigInt(toRawAmount(v,d));
 const within=withinToleranceBps;
 async function rpc(url:string,method:string,params:unknown[]){const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:AbortSignal.timeout(25000)});const j:any=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error("RPC_"+method+":"+(j.error?.message??r.status));return j.result;}
 async function db(path:string,method="GET",body?:unknown){const h:Record<string,string>={apikey:KEY,authorization:"Bearer "+KEY,"accept-profile":"arbitrage"};if(body!==undefined){h["content-type"]="application/json";h["content-profile"]="arbitrage";h.prefer="return=representation";}const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});const t=await r.text();let data:any=null;try{data=t?JSON.parse(t):null;}catch{data=t;}return {ok:r.ok,status:r.status,data};}
+async function loadSixLegLinkage(roundTripKey:string,settlement:any){
+ const ar=await db("round_trip_accounting?round_trip_key=eq."+encodeURIComponent(roundTripKey)+"&select=id,round_trip_key,cycle_1_id,cycle_2_id,usdg_link_amount&limit=2");
+ if(!ar.ok||!Array.isArray(ar.data)||ar.data.length!==1)return {verified:false,failedChecks:["UNIQUE_SIX_LEG_ACCOUNTING_PARENT_MISSING_OR_AMBIGUOUS"]};
+ const rt=ar.data[0];
+ const [c1r,c2r,l1r,l2r]=await Promise.all([
+  db("cycle_accounting?id=eq."+encodeURIComponent(rt.cycle_1_id)+"&select=id,cycle_type,status,start_asset,end_asset,start_amount,end_amount&limit=2"),
+  db("cycle_accounting?id=eq."+encodeURIComponent(rt.cycle_2_id)+"&select=id,cycle_type,status,start_asset,end_asset,start_amount,end_amount&limit=2"),
+  db("cycle_leg_accounting?cycle_id=eq."+encodeURIComponent(rt.cycle_1_id)+"&select=cycle_id,leg_number,from_asset,to_asset,input_amount,output_amount,status,tx_hash,source_tx_hash,destination_tx_hash&order=leg_number.asc"),
+  db("cycle_leg_accounting?cycle_id=eq."+encodeURIComponent(rt.cycle_2_id)+"&select=cycle_id,leg_number,from_asset,to_asset,input_amount,output_amount,status,tx_hash,source_tx_hash,destination_tx_hash&order=leg_number.asc")
+ ]);
+ if([c1r,c2r,l1r,l2r].some(x=>!x.ok)||![c1r,c2r,l1r,l2r].every(x=>Array.isArray(x.data)))return {verified:false,failedChecks:["SIX_LEG_ACCOUNTING_RECORD_READ_FAILED"]};
+ if(c1r.data.length!==1||c2r.data.length!==1)return {verified:false,failedChecks:["SIX_LEG_CYCLE_PARENT_MISSING_OR_AMBIGUOUS"]};
+ return { ...verifySixLegRoundTripLinkage({cycle1:c1r.data[0],cycle2:c2r.data[0],cycle1Legs:l1r.data,cycle2Legs:l2r.data,roundTrip:rt,settlement}), accounting_round_trip_id:rt.id };
+}
+
 async function solSide(hash:string,mint:string,side:"source"|"destination"){
  const tx=await rpc(SOL_RPC,"getTransaction",[hash,{encoding:"jsonParsed",commitment:"finalized",maxSupportedTransactionVersion:0}]);
  if(!tx)return {ok:false,found:false,confirmed:false,error:"SOLANA_TRANSACTION_NOT_FINALIZED"};
@@ -81,7 +96,7 @@ Deno.serve(async(req:Request)=>{
  try{
   const b=await req.json(),id=String(b?.round_trip_id??""),stage=String(b?.stage??""),sourceHash=String(b?.source_tx_hash??""),destHash=String(b?.destination_tx_hash??"");
   if(!uuid(id)||!["forward","return"].includes(stage)||!sourceHash||!destHash)return out({ok:false,error:"ROUND_TRIP_STAGE_AND_BOTH_TX_HASHES_REQUIRED"},400);
-  const qr=await db("nbd_nbb_round_trips?id=eq."+id+"&select=id,status,initial_nbd_amount,forward_quoted_nbb_amount,forward_nbb_amount,forward_quote_reference,return_quoted_nbd_amount,return_quote_reference,forward_linkage_verified,return_linkage_verified,forward_settled_at,return_settled_at&limit=1");
+  const qr=await db("nbd_nbb_round_trips?id=eq."+id+"&select=id,round_trip_key,status,initial_nbd_amount,forward_quoted_nbb_amount,forward_nbb_amount,forward_quote_reference,return_quoted_nbd_amount,return_quote_reference,forward_source_tx_hash,forward_destination_tx_hash,return_source_tx_hash,return_destination_tx_hash,forward_linkage_verified,return_linkage_verified,forward_settled_at,return_settled_at&limit=1");
   const t=Array.isArray(qr.data)?qr.data[0]:null;if(!qr.ok||!t)return out({ok:false,error:"ROUND_TRIP_NOT_FOUND",status:qr.status},404);
   const forward=stage==="forward";
   const expectedStatus=forward?"forward_quoted":"return_quoted";
@@ -109,6 +124,21 @@ Deno.serve(async(req:Request)=>{
   const verified=settlementGate.verified;
   const evidence={stage,relay_request_id:requestId,source,destination:destinationEvidence,relay,expected:{input_amount:expectedInput,output_amount:expectedOutput,input_token:sourceToken,output_token:destToken},actual:{input_amount:source.amount??null,output_amount:destinationEvidence.amount??null},amount_tolerance_bps:50,both_chain_sides_confirmed:bothChainSides,relay_linkage_verified:relay.ok,verified,observed_at:new Date().toISOString()};
   if(!verified)return out({ok:true,stage,settlement_verified:false,source_confirmed:source.confirmed===true,destination_confirmed:destinationEvidence.confirmed===true,source_amount_matches:sourceAmountMatches,destination_amount_matches:destinationAmountMatches,relay_linkage_verified:relay.ok,failed_checks:[...settlementGate.failedChecks,...(source.ok?[]:["SOURCE_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...(destinationEvidence.ok?[]:["DESTINATION_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...relay.failed_checks],evidence,read_only:true,database_updated:false,cycle_execution_authorized:false,funds_moved:false});
+  
+  const sixLegSettlement=forward?null:{
+   forward_source_tx_hash:String(t.forward_source_tx_hash??""),forward_destination_tx_hash:String(t.forward_destination_tx_hash??""),
+   forward_nbb_amount:String(t.forward_nbb_amount??""),return_source_tx_hash:sourceHash,
+   return_destination_tx_hash:destHash,return_nbd_amount:String(destinationEvidence.amount??""),settlement_evidence_verified:true
+  };
+  const sixLeg=await loadSixLegLinkage(String(t.round_trip_key??""),sixLegSettlement);
+  if(!sixLeg.verified)return out({ok:false,error:"SIX_LEG_ACCOUNTING_LINKAGE_NOT_VERIFIED",failed_checks:sixLeg.failedChecks,read_only:true,database_updated:false,funds_moved:false},409);
+  if(forward){
+   const ar=await db("round_trip_accounting?round_trip_key=eq."+encodeURIComponent(String(t.round_trip_key))+"&select=cycle_1_id&limit=2");
+   if(!ar.ok||!Array.isArray(ar.data)||ar.data.length!==1)return out({ok:false,error:"SIX_LEG_ACCOUNTING_PARENT_MISSING_OR_AMBIGUOUS"},409);
+   const lr=await db("cycle_leg_accounting?cycle_id=eq."+encodeURIComponent(String(ar.data[0].cycle_1_id))+"&leg_number=eq.2&select=from_asset,to_asset,output_amount,status,source_tx_hash,destination_tx_hash&limit=2");
+   const leg=Array.isArray(lr.data)&&lr.data.length===1?lr.data[0]:null;
+   if(!lr.ok||!leg||leg.status!=="confirmed"||leg.from_asset!=="NBD"||leg.to_asset!=="NBB"||String(leg.source_tx_hash??"").toLowerCase()!==sourceHash.toLowerCase()||String(leg.destination_tx_hash??"").toLowerCase()!==destHash.toLowerCase()||!within(raw(String(leg.output_amount),18),destinationAmount,50))return out({ok:false,error:"FORWARD_SETTLEMENT_DOES_NOT_MATCH_SIX_LEG_CYCLE_1_LEG_2",read_only:true,database_updated:false,funds_moved:false},409);
+  }
   const patch=forward?{
    status:"waiting_for_return",forward_nbb_amount:destinationEvidence.amount,
    forward_source_tx_hash:sourceHash,forward_destination_tx_hash:destHash,
