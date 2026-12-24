@@ -346,7 +346,7 @@ try {
     const quoteResult = await ethCall(CURVE, quoteData, WALLET, block);
     const quoteOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: quoteResult }));
     assert(quoteOutput > 0n, "Pons V2 sell quote returned no positive output.");
-    const minOut = quoteOutput * (10000n - slippageBps) / 10000n;
+    const minOut = (quoteOutput * (10000n - slippageBps) + 9999n) / 10000n;
     const protectedData = encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellInput, minOut, WALLET] });
     const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET, block), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
     const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: protectedResult }));
@@ -364,7 +364,7 @@ try {
     const quoteResult = await ethCall(CURVE, quoteData, WALLET, block);
     const quoteOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: quoteResult }));
     assert(quoteOutput > 0n, "Pons V2 linked buy quote returned no positive output.");
-    const minOut = quoteOutput * (10000n - slippageBps) / 10000n;
+    const minOut = (quoteOutput * (10000n - slippageBps) + 9999n) / 10000n;
     const protectedData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [linkedBuyInput, minOut, WALLET] });
     const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET, block), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
     const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: protectedResult }));
