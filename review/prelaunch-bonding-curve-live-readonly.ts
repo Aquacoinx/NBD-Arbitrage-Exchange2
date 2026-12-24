@@ -443,7 +443,7 @@ result.jupiter_quote_implied_valuation = {
   passed: impliedPriceDifferenceBps !== null && impliedPriceDifferenceBps <= 100,
   note: "Stablecoin-side quote values provide execution-implied NBD values only; they are not independent spot-price attestations."
 };
-result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true && jupiterLeg1.execution_ready === true && jupiterLeg6.execution_ready === true;
+result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true && jupiterLeg1.execution_ready === true && jupiterLeg6.execution_ready === true && result.jupiter_dbc_same_pool_cross_check.passed === true;
 result.execution_authorized = false;
 result.signing_enabled = false;
 result.broadcasting_enabled = false;
