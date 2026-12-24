@@ -14,7 +14,6 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SOLANA_RPC = "https://api.mainnet-beta.solana.com";
 const CENTRAL_WALLET = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
-const DBC_PROGRAM = "dbcij3LWUppWqq96dh6gJWwBifmcgFLSB5D4DuSMaqN";
 
 const TOKENS = {
   USDC: LEG1_USDC_MINT,
@@ -65,9 +64,7 @@ async function buildAndSimulateDbcExactIn(
   const swapBaseForQuote = direction === "NBD_TO_USDC";
 
   const poolAccount = await connection.getAccountInfo(poolKey, "confirmed");
-  if (!poolAccount || poolAccount.owner.toBase58() !== DBC_PROGRAM) {
-    throw new Error("DBC_POOL_PROGRAM_OWNER_MISMATCH");
-  }
+  if (!poolAccount) throw new Error("DBC_POOL_ACCOUNT_NOT_FOUND");
   const state = await client.state.getPoolWithKind(poolKey);
   if (!state?.virtualPool) throw new Error("DBC_POOL_STATE_NOT_FOUND");
   const virtualPool = state.virtualPool;
@@ -252,6 +249,7 @@ async function buildAndSimulateDbcExactIn(
       activation_type: activationType,
       current_point: currentPoint,
       activation_point: String(virtualPool.poolState.activationPoint),
+      pool_program_owner: poolAccount.owner.toBase58(),
       active: currentPoint >= Number(virtualPool.poolState.activationPoint),
     },
     unsigned_transaction_built: true,
