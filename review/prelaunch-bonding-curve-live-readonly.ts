@@ -1,5 +1,6 @@
-import { Connection, PublicKey, VersionedTransaction } from "npm:@solana/web3.js@1.98.4";
-import { DynamicBondingCurveClient, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import { Connection, PublicKey, VersionedTransaction, Transaction } from "npm:@solana/web3.js@1.98.4";
+import { DynamicBondingCurveClient, SwapMode } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import { calculateLeg1DbcPriceImpactBps, validateLeg1DbcEvidence, LEG1_DBC_POOL, LEG1_NBD_MINT, LEG1_USDC_MINT } from "../supabase/functions/_shared/leg1-dbc-evidence.ts";
 import BN from "npm:bn.js@5.2.1";
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
 import { validatePonsFamilyQuote, calculateNbdBonusByExactDbcQuote } from "../supabase/functions/_shared/six-leg-market-policy.ts";
@@ -19,7 +20,9 @@ const curveAbi = parseAbi([
   "function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)",
   "function pairToken() view returns(address)",
   "function token() view returns(address)",
-  "function isNativeQuote() view returns(bool)"
+  "function isNativeQuote() view returns(bool)",
+  "function feeBps() view returns(uint256)",
+  "function creatorTaxBps() view returns(uint256)"
 ]);
 const erc20Abi = parseAbi([
   "function decimals() view returns(uint8)",
@@ -163,80 +166,116 @@ let dbcBuyQuote: { input_raw: string; output_raw: string; minimum_output_raw: st
 let dbcSellQuote: { input_raw: string; output_raw: string; minimum_output_raw: string; price_impact_bps: number | null } | null = null;
 try {
   const connection = new Connection(SOL_RPC, "confirmed");
-  const client = new DynamicBondingCurveClient(connection);
+  const client = new DynamicBondingCurveClient(connection, "confirmed");
   const poolKey = new PublicKey(DBC_POOL);
+  const owner = new PublicKey(SOL_WALLET);
   const found = await client.state.getPoolWithKind(poolKey);
-  assert(found, "Configured Meteora DBC pool account not found.");
+  assert(found?.virtualPool, "Configured Meteora DBC pool account not found.");
   const virtualPool = found.virtualPool;
-  const config = await client.state.getPoolConfig(virtualPool.poolState.config);
-  assert(config, "Meteora DBC config account not found.");
-  const baseMint = String(virtualPool.poolState.baseMint);
-  const quoteMint = String(config.quoteMint);
-  assert(baseMint === NBD && quoteMint === USDC, "Meteora DBC pool/base/quote mint identity mismatch.");
+  const configState = await client.state.getPoolConfigWithKind(virtualPool.poolState.config);
+  assert(configState?.poolConfig, "Meteora DBC pool config account not found.");
+  const config = configState.poolConfig;
+  const baseMint = new PublicKey(virtualPool.poolState.baseMint).toBase58();
+  const quoteMint = new PublicKey(config.quoteMint).toBase58();
+  assert(baseMint === LEG1_NBD_MINT && quoteMint === LEG1_USDC_MINT && DBC_POOL === LEG1_DBC_POOL,
+    "Meteora DBC pool/base/quote mint identity mismatch.");
+  const [baseMintInfo, quoteMintInfo] = await Promise.all([
+    connection.getParsedAccountInfo(new PublicKey(baseMint), "confirmed"),
+    connection.getParsedAccountInfo(new PublicKey(quoteMint), "confirmed")
+  ]);
+  const baseDecimals = Number((baseMintInfo.value?.data as any)?.parsed?.info?.decimals);
+  const quoteDecimals = Number((quoteMintInfo.value?.data as any)?.parsed?.info?.decimals);
+  assert(baseDecimals === 6 && quoteDecimals === 6, "On-chain NBD/USDC mint decimals mismatch.");
   const slot = await connection.getSlot("confirmed");
   const blockTime = await connection.getBlockTime(slot);
   assert(blockTime !== null && Date.now() / 1000 - blockTime >= 0 && Date.now() / 1000 - blockTime <= 60,
     "Meteora DBC state is older than the 60-second freshness limit.");
   const activationType = Number(config.activationType);
   const currentPoint = activationType === 0 ? slot : activationType === 1 ? blockTime : null;
-  assert(currentPoint !== null && Number.isSafeInteger(currentPoint) && currentPoint > 0, "Unsupported activationType or unavailable current slot/time.");
+  assert(currentPoint !== null && Number.isSafeInteger(currentPoint) && currentPoint > 0,
+    "Unsupported activationType or unavailable current slot/time.");
   const activationPoint = Number(virtualPool.poolState.activationPoint);
-  assert(Number.isSafeInteger(activationPoint) && activationPoint > 0, "Invalid DBC activationPoint.");
-  assert(currentPoint >= activationPoint, "Meteora DBC pool has not reached its activation point.");
-  const transferFees = await getSwapQuoteTransferFees(connection, config, { baseMint: new PublicKey(NBD) });
-  const quoteRaw = (quote: unknown, ...keys: string[]) => {
-    const fields = quote as Record<string, unknown>;
-    const value = keys.map(key => fields[key]).find(candidate => candidate !== undefined && candidate !== null);
-    assert(value !== undefined && value !== null, `Meteora DBC SDK quote field missing: ${keys.join("/")}`);
-    return BigInt(typeof value === "bigint" ? value : String(value));
-  };
-  const quoteExact = (inputRaw: bigint, swapBaseForQuote: boolean) => client.pool.swapQuote({
-    virtualPool, config, swapBaseForQuote, amountIn: new BN(inputRaw.toString()),
-    currentPoint: new BN(String(currentPoint)), slippageBps: 50, ...transferFees
-  });
-  const summarize = (inputRaw: bigint, swapBaseForQuote: boolean) => {
-    const exact = quoteExact(inputRaw, swapBaseForQuote);
-    const outputRaw = quoteRaw(exact, "outputAmount", "output_amount", "amountOut", "amount_out", "outAmount");
-    const minimumRaw = quoteRaw(exact, "minimumAmountOut", "minimum_amount_out", "minAmountOut", "min_amount_out");
-    const actualInputRaw = quoteRaw(exact, "actualInputAmount", "actual_input_amount", "amountIn", "amount_in");
-    const tradingFeeRaw = quoteRaw(exact, "tradingFee");
-    const protocolFeeRaw = quoteRaw(exact, "protocolFee");
-    const referralFeeRaw = quoteRaw(exact, "referralFee");
-    assert(outputRaw > 0n && minimumRaw > 0n && minimumRaw < outputRaw, "Meteora DBC exact-size quote or minimum output is invalid.");
-    const smallInput = inputRaw / 1000n > 0n ? inputRaw / 1000n : 1n;
-    const smallQuote = quoteExact(smallInput, swapBaseForQuote);
-    const smallOutput = quoteRaw(smallQuote, "outputAmount", "output_amount", "amountOut", "amount_out", "outAmount");
-    const exactRate = Number(outputRaw) / Number(inputRaw);
-    const smallRate = Number(smallOutput) / Number(smallInput);
-    const impact = Number.isFinite(exactRate) && Number.isFinite(smallRate) && smallRate > 0 && exactRate <= smallRate
-      ? Math.round((smallRate - exactRate) / smallRate * 10000) : null;
+  assert(Number.isSafeInteger(activationPoint) && activationPoint > 0 && currentPoint >= activationPoint,
+    "Meteora DBC activation point is invalid or not reached.");
+  const preTradeSqrtPrice = String((virtualPool.poolState as any).sqrtPrice ?? "");
+  assert(/^[1-9][0-9]*$/.test(preTradeSqrtPrice), "Meteora DBC state omitted a valid pre-trade sqrtPrice.");
+  const quoteAndSimulate = async (inputRaw: bigint, swapBaseForQuote: boolean) => {
+    const direction = swapBaseForQuote ? "NBD_TO_USDC" as const : "USDC_TO_NBD" as const;
+    const inputMint = swapBaseForQuote ? NBD : USDC;
+    const outputMint = swapBaseForQuote ? USDC : NBD;
+    const quote: any = client.pool.swapQuote2({
+      virtualPool, config, swapBaseForQuote, swapMode: SwapMode.ExactIn,
+      amountIn: new BN(inputRaw.toString()), slippageBps: 50, hasReferral: false,
+      currentPoint: new BN(String(currentPoint))
+    });
+    const outputRaw = String(quote?.outputAmount ?? "");
+    const minimumRaw = String(quote?.minimumAmountOut ?? "");
+    const nextSqrtPrice = String(quote?.nextSqrtPrice ?? "");
+    assert(/^[1-9][0-9]*$/.test(outputRaw) && /^[1-9][0-9]*$/.test(minimumRaw) &&
+      BigInt(minimumRaw) < BigInt(outputRaw) && /^[1-9][0-9]*$/.test(nextSqrtPrice),
+      "Meteora DBC ExactIn quote omitted output, minimum output, or post-trade sqrt price.");
+    assert(BigInt(String(quote.amountLeft ?? "0")) === 0n, "Meteora DBC ExactIn quote left unfilled input.");
+    const priceImpactBps = calculateLeg1DbcPriceImpactBps({
+      direction, pre_trade_sqrt_price: preTradeSqrtPrice, post_trade_sqrt_price: nextSqrtPrice
+    });
+    const built = await client.pool.swap2({
+      pool: poolKey, owner, payer: owner, amountIn: new BN(inputRaw.toString()),
+      minimumAmountOut: quote.minimumAmountOut, swapBaseForQuote, swapMode: SwapMode.ExactIn,
+      referralTokenAccount: null
+    });
+    assert(Array.isArray(built?.instructions) && built.instructions.length > 0,
+      "Meteora DBC swap2 returned no unsigned transaction instructions.");
+    const latest = await connection.getLatestBlockhash("confirmed");
+    const transaction = new Transaction({ feePayer: owner, recentBlockhash: latest.blockhash }).add(...built.instructions);
+    const serialized = transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
+    let binary = ""; for (const byte of serialized) binary += String.fromCharCode(byte);
+    const simulated = await solanaRpc("simulateTransaction", [btoa(binary), {
+      encoding: "base64", commitment: "confirmed", sigVerify: false,
+      replaceRecentBlockhash: true, maxSupportedTransactionVersion: 0, innerInstructions: false
+    }]);
+    const simulationOk = simulated?.value?.err === null;
+    const evidence = {
+      direction, pool_address: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
+      input_mint: inputMint, output_mint: outputMint, input_raw: inputRaw.toString(),
+      output_raw: outputRaw, minimum_output_raw: minimumRaw,
+      input_decimals: swapBaseForQuote ? baseDecimals : quoteDecimals,
+      output_decimals: swapBaseForQuote ? quoteDecimals : baseDecimals,
+      price_impact_bps: priceImpactBps,
+      price_impact_source: "pre_trade_vs_post_trade_sqrt_price_curve_movement",
+      trading_fee_raw: String(quote.tradingFee ?? ""),
+      protocol_fee_raw: String(quote.protocolFee ?? ""),
+      referral_fee_raw: String(quote.referralFee ?? ""),
+      observed_at: new Date(blockTime * 1000).toISOString(), slot,
+      current_point: Number(currentPoint), activation_type: activationType,
+      simulation_ok: simulationOk, unsigned_transaction_built: true, sdk_quote_succeeded: true
+    };
+    const validation = validateLeg1DbcEvidence(evidence, {
+      direction, input_raw: inputRaw.toString(), max_age_seconds: 60, max_slippage_bps: 50
+    });
     return {
-      input_raw: inputRaw.toString(), output_raw: outputRaw.toString(), minimum_output_raw: minimumRaw.toString(),
-      actual_input_raw: actualInputRaw.toString(), trading_fee_raw: tradingFeeRaw.toString(),
-      protocol_fee_raw: protocolFeeRaw.toString(), referral_fee_raw: referralFeeRaw.toString(),
-      price_impact_bps: impact, price_impact_source: "same_meteora_dbc_curve_small_trade_reference",
-      small_reference_input_raw: smallInput.toString(), small_reference_output_raw: smallOutput.toString(),
-      sdk_quote_succeeded: true
+      ok: validation.verified, direction, ...evidence, validation,
+      actual_input_raw: String(quote.actualInputAmount ?? inputRaw),
+      amount_left_raw: String(quote.amountLeft ?? "0"),
+      unsigned_simulation: {
+        ok: simulationOk, error: simulated?.value?.err ?? null,
+        units_consumed: simulated?.value?.unitsConsumed ?? null, logs: simulated?.value?.logs ?? []
+      },
+      signing_enabled: false, broadcasting_enabled: false
     };
   };
-  const buy = summarize(300000n, false); // Leg 1: exact 0.30 USDC input.
+  const buy = await quoteAndSimulate(300000n, false);
   const sellInput = nbdWalletBalance / 100n;
   assert(sellInput > 0n, "Leg 6 DBC sell probe blocked: central NBD inventory is unavailable.");
-  const sell = summarize(sellInput, true); // Leg 6: exact NBD input; same DBC pool, reverse direction.
+  const sell = await quoteAndSimulate(sellInput, true);
   dbcBuyQuote = { input_raw: buy.input_raw, output_raw: buy.output_raw, minimum_output_raw: buy.minimum_output_raw, price_impact_bps: buy.price_impact_bps };
   dbcSellQuote = { input_raw: sell.input_raw, output_raw: sell.output_raw, minimum_output_raw: sell.minimum_output_raw, price_impact_bps: sell.price_impact_bps };
-  const buyOk = buy.price_impact_bps !== null && buy.price_impact_bps <= 10000;
-  const sellOk = sell.price_impact_bps !== null && sell.price_impact_bps <= 10000;
   Object.assign(dbcResult, {
-    ok: buyOk && sellOk,
+    ok: buy.ok === true && sell.ok === true,
     pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
-    slot, block_time: blockTime, observed_at: new Date(blockTime * 1000).toISOString(),
-    state_age_seconds: Math.max(0, Math.floor(Date.now() / 1000 - blockTime)),
+    slot, block_time: blockTime, state_age_seconds: Math.max(0, Math.floor(Date.now() / 1000 - blockTime)),
     activation_type: activationType === 0 ? "slot" : "timestamp",
     activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
     usdc_to_nbd: buy, nbd_to_usdc: sell,
-    transfer_fee_epoch: transferFees.currentEpoch?.toString() ?? null,
-    transfer_hook_pool: found.isTransferHookPool,
     sole_market_source: "Meteora DBC",
     external_nbd_market_reference_required: false,
     reverse_leg_6_amount_is_linked_to_leg_5: false,
