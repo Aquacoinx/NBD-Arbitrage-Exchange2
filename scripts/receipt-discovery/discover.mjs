@@ -9,6 +9,7 @@ import fs from "node:fs/promises";
 const CONFIG = {
   since: Number(process.env.SINCE_UNIX || Math.floor(Date.parse("2026-12-01T00:00:00Z") / 1000)),
   solanaRpc: process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com",
+  solanaSecondaryRpc: process.env.SOLANA_SECONDARY_RPC_URL || "https://solana-rpc.publicnode.com",
   robinhoodRpc: process.env.ROBINHOOD_RPC_URL || "https://rpc.mainnet.chain.robinhood.com",
   blockscout: process.env.ROBINHOOD_EXPLORER_API || "https://robinhoodchain.blockscout.com/api/v2",
   solWallet: "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",
@@ -39,13 +40,16 @@ async function requestJson(url, init = {}, attempts = 4) {
   }
   throw last;
 }
-async function solRpc(method, params) {
-  const j = await requestJson(CONFIG.solanaRpc, {
+async function solRpcAt(endpoint, method, params) {
+  const j = await requestJson(endpoint, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
+  }, 5);
   if (j?.error) throw new Error(`Solana ${method}: ${j.error.message}`);
   return j.result;
+}
+async function solRpc(method, params) {
+  return solRpcAt(CONFIG.solanaRpc, method, params);
 }
 async function rhRpc(method, params) {
   const j = await requestJson(CONFIG.robinhoodRpc, {
@@ -101,9 +105,9 @@ async function scanSolana() {
     }
   }
   const sigs = [...signatures.entries()];
-  const txs = await mapLimit(sigs, 5, async ([signature, signatureInfo]) => {
+  const txs = await mapLimit(sigs, 2, async ([signature, signatureInfo]) => {
     try {
-      const tx = await solRpc("getTransaction", [signature, { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 0 }]);
+      const tx = await solRpc("getTransaction", [signature, { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 1 }]);
       if (!tx?.meta) return { chain: "solana", signature, block_time: signatureInfo.blockTime, found: false };
       const ownerDeltas = {};
       for (const [symbol, token] of Object.entries(CONFIG.solTokens)) {
@@ -124,6 +128,49 @@ async function scanSolana() {
     } catch (e) { return { chain: "solana", signature, block_time: signatureInfo.blockTime, error: e.message }; }
   });
   return { wallet, token_accounts_scanned: uniqueAccounts, signatures_found: sigs.length, transactions: txs, errors: scanErrors };
+}
+
+async function verifySolanaCandidatesSecondSource(transactions) {
+  const candidates = transactions.filter(x => x.success && x.candidate_labels?.length);
+  const checked = await mapLimit(candidates, 1, async (candidate) => {
+    try {
+      const tx = await solRpcAt(CONFIG.solanaSecondaryRpc, "getTransaction", [
+        candidate.signature,
+        { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 1 },
+      ]);
+      if (!tx?.meta) return { signature: candidate.signature, second_source_found: false };
+      const ownerDeltas = {};
+      for (const [symbol, token] of Object.entries(CONFIG.solTokens)) {
+        let pre = 0n, post = 0n, decimals = token.decimals;
+        for (const b of tx.meta.preTokenBalances ?? []) if (b.owner === CONFIG.solWallet && b.mint === token.mint) { pre += BigInt(b.uiTokenAmount?.amount ?? "0"); decimals = b.uiTokenAmount?.decimals ?? decimals; }
+        for (const b of tx.meta.postTokenBalances ?? []) if (b.owner === CONFIG.solWallet && b.mint === token.mint) { post += BigInt(b.uiTokenAmount?.amount ?? "0"); decimals = b.uiTokenAmount?.decimals ?? decimals; }
+        const delta = (post - pre).toString();
+        if (delta !== "0") ownerDeltas[symbol] = { mint: token.mint, raw_delta: delta, amount_delta: formatRaw(delta, decimals), decimals };
+      }
+      const sameDeltas = JSON.stringify(Object.fromEntries(Object.entries(ownerDeltas).sort())) === JSON.stringify(Object.fromEntries(Object.entries(candidate.owner_token_deltas ?? {}).sort()));
+      const sameFee = Number(tx.meta.fee) === Number(candidate.network_fee_lamports);
+      const sameSuccess = (tx.meta.err === null) === candidate.success;
+      return {
+        signature: candidate.signature, second_source_found: true,
+        second_source: "PublicNode Solana mainnet RPC getTransaction finalized",
+        slot: tx.slot, success: tx.meta.err === null, network_fee_lamports: tx.meta.fee,
+        owner_token_deltas: ownerDeltas,
+        cross_source_match: sameDeltas && sameFee && sameSuccess,
+        checks: { token_balance_deltas_match: sameDeltas, network_fee_match: sameFee, success_status_match: sameSuccess },
+      };
+    } catch (e) {
+      return { signature: candidate.signature, second_source_found: false, error: e.message };
+    }
+  });
+  return {
+    endpoint: CONFIG.solanaSecondaryRpc,
+    independent_provider: "PublicNode",
+    candidates_checked: candidates.length,
+    matched: checked.filter(x => x.cross_source_match === true).length,
+    mismatched: checked.filter(x => x.cross_source_match === false).length,
+    unavailable: checked.filter(x => x.second_source_found === false).length,
+    receipts: checked,
+  };
 }
 
 async function pagedExplorer(path) {
@@ -220,6 +267,7 @@ function iso(sec) { return sec ? new Date(sec * 1000).toISOString() : null; }
 
 const [solana, robinhood] = await Promise.all([scanSolana(), scanRobinhood()]);
 for (const tx of solana.transactions) tx.candidate_labels = classifySolana(tx);
+solana.secondary_source_verification = await verifySolanaCandidatesSecondSource(solana.transactions);
 for (const tx of robinhood.receipts) tx.candidate_labels = classifyRobinhood(tx);
 const report = {
   report_type: "read-only treasury receipt discovery",
@@ -261,11 +309,15 @@ const lines = [
   "## Coverage",
   `- Solana signatures discovered: ${solana.signatures_found}`,
   `- Solana token accounts scanned: ${solana.token_accounts_scanned.length}`,
+  `- Solana second-source receipt matches: ${solana.secondary_source_verification.matched}/${solana.secondary_source_verification.candidates_checked}`,
   `- Robinhood explorer transactions indexed: ${robinhood.explorer_transactions_indexed}`,
   `- Robinhood explorer token transfers indexed: ${robinhood.explorer_token_transfers_indexed}`,
   "",
   "## Solana transaction candidates",
   ...solana.transactions.filter(x => x.candidate_labels?.length || x.error).map(x => `- ${x.signature}: ${x.candidate_labels?.join("; ") || x.error} | ${iso(x.block_time)}`),
+  "",
+  "## Independent Solana receipt verification",
+  ...solana.secondary_source_verification.receipts.map(x => `- ${x.signature}: ${x.cross_source_match === true ? "MATCH" : x.error || "NOT VERIFIED"} | fee ${x.network_fee_lamports ?? "n/a"} lamports`),
   "",
   "## Robinhood transaction candidates",
   ...robinhood.receipts.filter(x => x.candidate_labels?.length || x.error).map(x => `- ${x.hash}: ${x.candidate_labels?.join("; ") || x.error} | ${iso(x.block_time)}`),
