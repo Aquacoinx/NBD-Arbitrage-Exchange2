@@ -38,3 +38,12 @@ Deno.test("rejects missing independent reference", () => {
   const r=validateBondingCurveEvidence({...base,independent_reference_verified:false},expected);
   assertEquals(r.failed_checks.includes("FRESH_INDEPENDENT_REFERENCE_REQUIRED"),true);
 });
+
+Deno.test("rejects a single independent reference source", () => {
+  const r=validateBondingCurveEvidence({...base,reference_source_count:1},expected);
+  assertEquals(r.failed_checks.includes("FRESH_INDEPENDENT_REFERENCE_REQUIRED"),true);
+});
+Deno.test("rejects protocol adapter mismatch", () => {
+  const r=validateBondingCurveEvidence({...base,simulation_method:"pons_v2_eth_call"},expected);
+  assertEquals(r.failed_checks.includes("PROTOCOL_NATIVE_SIMULATION_REQUIRED"),true);
+});
