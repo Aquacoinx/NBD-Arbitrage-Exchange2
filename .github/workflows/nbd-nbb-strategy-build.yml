@@ -96,7 +96,7 @@ jobs:
       - name: Verify current Meteora DBC and Pons V2 state with read-only RPC calls
         run: >-
           deno run --node-modules-dir=auto
-          --allow-net=api.mainnet-beta.solana.com,rpc.mainnet.chain.robinhood.com,repo.sourcify.dev,api.dexscreener.com,api.geckoterminal.com,api.jup.ag
+          --allow-net=api.mainnet-beta.solana.com,rpc.mainnet.chain.robinhood.com,repo.sourcify.dev,api.dexscreener.com,api.geckoterminal.com,api.jup.ag,api.crius.sh
           --allow-env=WS_NO_BUFFER_UTIL,WS_NO_UTF_8_VALIDATE,ANCHOR_BROWSER
           review/prelaunch-bonding-curve-live-readonly.ts
 
