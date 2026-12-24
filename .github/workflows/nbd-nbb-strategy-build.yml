@@ -70,6 +70,7 @@ jobs:
           supabase/functions/_shared/leg1-configuration.test.ts
           supabase/functions/_shared/jupiter-wallet-order-contract.test.ts
           supabase/functions/_shared/bonding-curve-evidence.test.ts
+          supabase/functions/_shared/leg1-dbc-evidence.test.ts
           supabase/functions/_shared/market-token-identity.test.ts
           supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
 

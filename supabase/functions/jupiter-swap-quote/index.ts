@@ -1,16 +1,23 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { VersionedTransaction } from "npm:@solana/web3.js@1.98.4";
-import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
+import { Connection, PublicKey, Transaction } from "npm:@solana/web3.js@1.98.4";
+import BN from "npm:bn.js@5.2.1";
+import { DynamicBondingCurveClient, SwapMode } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import {
+  calculateLeg1DbcPriceImpactBps,
+  validateLeg1DbcEvidence,
+  LEG1_DBC_POOL,
+  LEG1_NBD_MINT,
+  LEG1_USDC_MINT,
+} from "../_shared/leg1-dbc-evidence.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-const JUPITER_API_KEY = Deno.env.get("JUPITER_API_KEY") ?? "";
-const TAKER_WALLET = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const SOLANA_RPC = "https://api.mainnet-beta.solana.com";
+const CENTRAL_WALLET = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 
 const TOKENS = {
-  USDC: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-  NBD: "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",
+  USDC: LEG1_USDC_MINT,
+  NBD: LEG1_NBD_MINT,
 } as const;
 
 const corsHeaders = {
@@ -18,56 +25,242 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Content-Type": "application/json",
+  "Cache-Control": "no-store",
 };
 
 function respond(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), { status, headers: corsHeaders });
 }
 
-function isUnsignedInteger(value: unknown): value is string {
-  return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value);
+async function rpc(method: string, params: unknown[]) {
+  const response = await fetch(SOLANA_RPC, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(25000),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.error) {
+    throw new Error(body?.error?.message ?? `SOLANA_${method}_FAILED`);
+  }
+  return body?.result;
 }
 
-function transactionFeePayer(transaction: string): string | null {
-  try {
-    const bytes = Uint8Array.from(atob(transaction), (char) => char.charCodeAt(0));
-    const decoded = VersionedTransaction.deserialize(bytes);
-    return decoded.message.staticAccountKeys[0]?.toBase58() ?? null;
-  } catch {
-    return null;
-  }
+function formatRaw(value: bigint, decimals: number) {
+  const scale = 10n ** BigInt(decimals);
+  const whole = value / scale;
+  const fraction = (value % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
-async function simulateUnsignedOrder(transaction: string) {
-  try {
-    const response = await fetch(SOLANA_RPC, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "simulateTransaction", params: [transaction, { encoding: "base64", commitment: "confirmed", sigVerify: false, replaceRecentBlockhash: true, innerInstructions: false }] }),
-      signal: AbortSignal.timeout(25000),
-    });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || body?.error) return { ok: false, error: body?.error?.message ?? "SOLANA_SIMULATION_RPC_FAILED", units_consumed: null, logs: [] };
-    const value = body?.result?.value;
-    return { ok: value?.err === null, error: value?.err ?? null, units_consumed: value?.unitsConsumed ?? null, logs: value?.logs ?? [] };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error), units_consumed: null, logs: [] };
-  }
-}
+async function buildAndSimulateDbcExactIn(
+  amountRaw: string,
+  direction: "USDC_TO_NBD" | "NBD_TO_USDC",
+) {
+  const connection = new Connection(SOLANA_RPC, "confirmed");
+  const client = new DynamicBondingCurveClient(connection, "confirmed");
+  const poolKey = new PublicKey(LEG1_DBC_POOL);
+  const owner = new PublicKey(CENTRAL_WALLET);
+  const swapBaseForQuote = direction === "NBD_TO_USDC";
 
-async function fetchIndependentNbdReference() {
-  try {
-    const response = await fetch(`${SUPABASE_URL}/functions/v1/nbd-independent-inventory-evaluator`, {
-      headers: { apikey: SUPABASE_ANON_KEY, Accept: "application/json" },
-      signal: AbortSignal.timeout(60000),
-    });
-    const data = await response.json().catch(() => null);
-    const market = data?.market_prices?.solana_nbd;
-    const price = Number(market?.usd);
-    const verified = response.ok && data?.ok === true && market?.ok === true && market?.price_corroboration_gate?.passed === true && Number.isFinite(price) && price > 0;
-    return { verified, price_usd: verified ? price : null, price_source: market?.price_source ?? null, gate: market?.price_corroboration_gate ?? null, http_status: response.status, error: verified ? null : data?.error ?? "INDEPENDENT_NBD_REFERENCE_NOT_VERIFIED" };
-  } catch (error) {
-    return { verified: false, price_usd: null, price_source: null, gate: null, http_status: null, error: error instanceof Error ? error.message : String(error) };
+  const poolAccount = await connection.getAccountInfo(poolKey, "confirmed");
+  if (!poolAccount) throw new Error("DBC_POOL_ACCOUNT_NOT_FOUND");
+  const state = await client.state.getPoolWithKind(poolKey);
+  if (!state?.virtualPool) throw new Error("DBC_POOL_STATE_NOT_FOUND");
+  const virtualPool = state.virtualPool;
+  const configState = await client.state.getPoolConfigWithKind(virtualPool.poolState.config);
+  if (!configState?.poolConfig) throw new Error("DBC_POOL_CONFIG_NOT_FOUND");
+  const config = configState.poolConfig;
+
+  const baseMint = new PublicKey(virtualPool.poolState.baseMint).toBase58();
+  const quoteMint = new PublicKey(config.quoteMint).toBase58();
+  if (baseMint !== TOKENS.NBD || quoteMint !== TOKENS.USDC) {
+    throw new Error("DBC_POOL_TOKEN_IDENTITY_MISMATCH");
   }
+
+  const activationType = Number(config.activationType);
+  if (activationType !== 0 && activationType !== 1) {
+    throw new Error("DBC_ACTIVATION_TYPE_UNSUPPORTED");
+  }
+  const slot = await connection.getSlot("confirmed");
+  const blockTime = activationType === 1 ? await connection.getBlockTime(slot) : null;
+  if (activationType === 1 && (!Number.isSafeInteger(blockTime) || Number(blockTime) <= 0)) {
+    throw new Error("DBC_CURRENT_BLOCK_TIME_UNAVAILABLE");
+  }
+  const currentPoint = activationType === 1 ? Number(blockTime) : slot;
+  const activationPoint = Number(virtualPool.poolState.activationPoint);
+  if (!Number.isSafeInteger(activationPoint) || activationPoint <= 0 || currentPoint < activationPoint) {
+    throw new Error("DBC_POOL_NOT_ACTIVE_AT_CONFIRMED_CURRENT_POINT");
+  }
+  const observedAt = new Date().toISOString();
+
+  const [baseMintInfo, quoteMintInfo] = await Promise.all([
+    connection.getParsedAccountInfo(new PublicKey(baseMint), "confirmed"),
+    connection.getParsedAccountInfo(new PublicKey(quoteMint), "confirmed"),
+  ]);
+  const baseDecimals = Number((baseMintInfo.value?.data as any)?.parsed?.info?.decimals);
+  const quoteDecimals = Number((quoteMintInfo.value?.data as any)?.parsed?.info?.decimals);
+  if (baseDecimals !== 6 || quoteDecimals !== 6) {
+    throw new Error("DBC_ONCHAIN_TOKEN_DECIMALS_MISMATCH");
+  }
+
+  const preTradeSqrtPrice = String((virtualPool.poolState as any).sqrtPrice ?? "");
+  if (!/^[1-9][0-9]*$/.test(preTradeSqrtPrice)) {
+    throw new Error("DBC_PRE_TRADE_SQRT_PRICE_UNAVAILABLE");
+  }
+
+  const quote: any = client.pool.swapQuote2({
+    virtualPool,
+    config,
+    swapBaseForQuote,
+    swapMode: SwapMode.ExactIn,
+    amountIn: new BN(amountRaw),
+    slippageBps: 50,
+    hasReferral: false,
+    currentPoint: new BN(currentPoint),
+  });
+  const outputAmount = quote?.outputAmount;
+  const minimumAmountOut = quote?.minimumAmountOut;
+  const nextSqrtPrice = quote?.nextSqrtPrice;
+  if (outputAmount == null || minimumAmountOut == null || nextSqrtPrice == null) {
+    throw new Error("DBC_EXACT_IN_QUOTE_FIELDS_MISSING");
+  }
+  const outputRaw = BigInt(outputAmount.toString());
+  const minimumOutputRaw = BigInt(minimumAmountOut.toString());
+  if (outputRaw <= 0n || minimumOutputRaw <= 0n || minimumOutputRaw >= outputRaw) {
+    throw new Error("DBC_MINIMUM_OUTPUT_PROTECTION_INVALID");
+  }
+  const amountLeft = BigInt(quote.amountLeft?.toString?.() ?? "0");
+  if (amountLeft !== 0n) throw new Error("DBC_EXACT_IN_INPUT_NOT_FULLY_FILLED");
+
+  const inputMint = direction === "USDC_TO_NBD" ? TOKENS.USDC : TOKENS.NBD;
+  const outputMint = direction === "USDC_TO_NBD" ? TOKENS.NBD : TOKENS.USDC;
+  const priceImpactBps = calculateLeg1DbcPriceImpactBps({
+    direction,
+    pre_trade_sqrt_price: preTradeSqrtPrice,
+    post_trade_sqrt_price: nextSqrtPrice.toString(),
+  });
+
+  const built = await client.pool.swap2({
+    pool: poolKey,
+    owner,
+    payer: owner,
+    amountIn: new BN(amountRaw),
+    minimumAmountOut,
+    swapBaseForQuote,
+    swapMode: SwapMode.ExactIn,
+    referralTokenAccount: null,
+  });
+  if (!Array.isArray(built?.instructions) || built.instructions.length === 0) {
+    throw new Error("DBC_UNSIGNED_SWAP_INSTRUCTIONS_MISSING");
+  }
+  const latest = await connection.getLatestBlockhash("confirmed");
+  const transaction = new Transaction({
+    feePayer: owner,
+    recentBlockhash: latest.blockhash,
+  }).add(...built.instructions);
+  const serialized = transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
+  let binary = "";
+  for (const byte of serialized) binary += String.fromCharCode(byte);
+  const simulationResult = await rpc("simulateTransaction", [
+    btoa(binary),
+    {
+      encoding: "base64",
+      commitment: "confirmed",
+      sigVerify: false,
+      replaceRecentBlockhash: true,
+      innerInstructions: false,
+    },
+  ]);
+  const simulation = {
+    ok: simulationResult?.value?.err === null,
+    error: simulationResult?.value?.err ?? null,
+    units_consumed: simulationResult?.value?.unitsConsumed ?? null,
+    logs: simulationResult?.value?.logs ?? [],
+    signature_verification: false,
+  };
+
+  const evidence = {
+    direction,
+    pool_address: LEG1_DBC_POOL,
+    base_mint: baseMint,
+    quote_mint: quoteMint,
+    input_mint: inputMint,
+    output_mint: outputMint,
+    input_raw: amountRaw,
+    output_raw: outputRaw.toString(),
+    minimum_output_raw: minimumOutputRaw.toString(),
+    input_decimals: 6,
+    output_decimals: 6,
+    price_impact_bps: priceImpactBps,
+    price_impact_source: "pre_trade_vs_post_trade_sqrt_price_curve_movement",
+    trading_fee_raw: quote.tradingFee?.toString?.() ?? "",
+    protocol_fee_raw: quote.protocolFee?.toString?.() ?? "",
+    referral_fee_raw: quote.referralFee?.toString?.() ?? "",
+    observed_at: observedAt,
+    slot,
+    current_point: currentPoint,
+    activation_type: activationType,
+    simulation_ok: simulation.ok,
+    unsigned_transaction_built: true,
+    sdk_quote_succeeded: true,
+  };
+  const validation = validateLeg1DbcEvidence(evidence, {
+    direction,
+    input_raw: amountRaw,
+    max_age_seconds: 60,
+    max_slippage_bps: 50,
+  });
+  const feeCollectionMode = Number(config.collectFeeMode);
+  return {
+    provider: "Meteora Dynamic Bonding Curve SDK 2.0.1",
+    direction,
+    pool: LEG1_DBC_POOL,
+    base_mint: baseMint,
+    quote_mint: quoteMint,
+    input_mint: inputMint,
+    output_mint: outputMint,
+    mode: "ExactIn",
+    input_raw: amountRaw,
+    output_raw: outputRaw.toString(),
+    minimum_output_raw: minimumOutputRaw.toString(),
+    input_amount: formatRaw(BigInt(amountRaw), 6),
+    output_amount: formatRaw(outputRaw, 6),
+    minimum_output_amount: formatRaw(minimumOutputRaw, 6),
+    input_decimals: 6,
+    output_decimals: 6,
+    price_impact_bps: priceImpactBps,
+    price_impact_source: evidence.price_impact_source,
+    pre_trade_sqrt_price: preTradeSqrtPrice,
+    next_sqrt_price: nextSqrtPrice.toString(),
+    fee_accounting: {
+      trading_fee_raw: evidence.trading_fee_raw,
+      protocol_fee_raw: evidence.protocol_fee_raw,
+      referral_fee_raw: evidence.referral_fee_raw,
+      fee_collection_mode: feeCollectionMode,
+      fee_token_mint: feeCollectionMode === 0 ? quoteMint : outputMint,
+      included_fee_input_amount: quote.includedFeeInputAmount?.toString?.() ?? null,
+      excluded_fee_input_amount: quote.excludedFeeInputAmount?.toString?.() ?? null,
+      amount_left_raw: amountLeft.toString(),
+    },
+    state: {
+      slot,
+      observed_at: observedAt,
+      activation_type: activationType,
+      current_point: currentPoint,
+      activation_point: String(virtualPool.poolState.activationPoint),
+      pool_program_owner: poolAccount.owner.toBase58(),
+      active: currentPoint >= Number(virtualPool.poolState.activationPoint),
+    },
+    unsigned_transaction_built: true,
+    transaction_instruction_count: built.instructions.length,
+    simulation,
+    validation,
+    verified: validation.verified,
+    execution_enabled: false,
+    signing_enabled: false,
+    broadcasting_enabled: false,
+  };
 }
 
 Deno.serve(async (req: Request) => {
@@ -79,12 +272,12 @@ Deno.serve(async (req: Request) => {
   if (!auth.startsWith("Bearer ") || !apiKey) {
     return respond(401, { ok: false, error: "AUTH_REQUIRED" });
   }
-
   try {
-    const userRes = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+    const userResponse = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
       headers: { Authorization: auth, apikey: SUPABASE_ANON_KEY },
+      signal: AbortSignal.timeout(15000),
     });
-    if (!userRes.ok) return respond(401, { ok: false, error: "INVALID_SESSION" });
+    if (!userResponse.ok) return respond(401, { ok: false, error: "INVALID_SESSION" });
   } catch {
     return respond(503, { ok: false, error: "AUTH_SERVICE_UNAVAILABLE" });
   }
@@ -95,255 +288,66 @@ Deno.serve(async (req: Request) => {
   } catch {
     return respond(400, { ok: false, error: "INVALID_JSON" });
   }
-
   const inputSymbol = String(body.input_symbol ?? "").toUpperCase();
   const outputSymbol = String(body.output_symbol ?? "").toUpperCase();
-  const amount = String(body.amount_raw ?? "");
-  const allowedPair =
+  const amountRaw = String(body.amount_raw ?? "");
+  const allowedDirection =
     (inputSymbol === "USDC" && outputSymbol === "NBD") ||
     (inputSymbol === "NBD" && outputSymbol === "USDC");
+  if (!allowedDirection) {
+    return respond(400, { ok: false, error: "UNSUPPORTED_PAIR", supported_pairs: ["USDC/NBD", "NBD/USDC"] });
+  }
+  if (!/^[1-9][0-9]{0,37}$/.test(amountRaw)) {
+    return respond(400, { ok: false, error: "INVALID_RAW_AMOUNT" });
+  }
 
-  if (!allowedPair) return respond(400, { ok: false, error: "UNSUPPORTED_PAIR", supported_pairs: ["USDC/NBD", "NBD/USDC"] });
-  if (!/^[1-9][0-9]{0,37}$/.test(amount)) return respond(400, { ok: false, error: "INVALID_RAW_AMOUNT" });
-
-  const inputMint = TOKENS[inputSymbol as keyof typeof TOKENS];
-  const outputMint = TOKENS[outputSymbol as keyof typeof TOKENS];
-  const params = new URLSearchParams({ inputMint, outputMint, amount, taker: TAKER_WALLET, slippageBps: "50" });
-
+  const direction = inputSymbol === "USDC" ? "USDC_TO_NBD" : "NBD_TO_USDC";
   try {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (JUPITER_API_KEY) headers["x-api-key"] = JUPITER_API_KEY;
-
-    const upstream = await fetch(`https://api.jup.ag/swap/v2/order?${params.toString()}`, {
-      method: "GET",
-      headers,
-    });
-    const raw = await upstream.text();
-    let quote: Record<string, unknown>;
-    try {
-      const parsed = JSON.parse(raw);
-      quote = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? parsed as Record<string, unknown>
-        : {};
-    } catch {
-      quote = {};
-    }
-
-    if (!upstream.ok) {
-      return respond(upstream.status === 429 ? 429 : 502, {
-        ok: false, provider: "Jupiter Swap API V2", error: "JUPITER_QUOTE_FAILED",
-        provider_status: upstream.status, details: quote,
-      });
-    }
-
-    const outAmount = quote.outAmount;
-    const threshold = quote.otherAmountThreshold;
-    const inAmount = quote.inAmount;
-    const providerInputMint = quote.inputMint;
-    const providerOutputMint = quote.outputMint;
-    const swapMode = quote.swapMode;
-
-    const structuralChecks = {
-      input_amount_matches_request: inAmount === amount,
-      input_mint_matches_request: providerInputMint === inputMint,
-      output_mint_matches_request: providerOutputMint === outputMint,
-      output_amount_is_positive_integer: isUnsignedInteger(outAmount) && outAmount !== "0",
-      threshold_is_positive_integer: isUnsignedInteger(threshold) && threshold !== "0",
-      exact_in_mode: swapMode === "ExactIn",
-    };
-
-    const thresholdWithinOutput =
-      isUnsignedInteger(outAmount) && isUnsignedInteger(threshold) &&
-      BigInt(threshold) <= BigInt(outAmount);
-    const allStructuralChecks = Object.values(structuralChecks).every(Boolean) && thresholdWithinOutput;
-
-    if (!allStructuralChecks) {
-      return respond(502, {
-        ok: false,
-        error: "INVALID_PROVIDER_QUOTE",
-        provider: "Jupiter Swap API V2",
-        quote_validation: {
-          valid: false,
-          checks: structuralChecks,
-          threshold_not_above_output: thresholdWithinOutput,
-        },
-      });
-    }
-
-    const totalFeeBps = typeof quote.feeBps === "number" && Number.isFinite(quote.feeBps)
-      ? quote.feeBps : null;
-    const platformFee = quote.platformFee && typeof quote.platformFee === "object"
-      ? quote.platformFee as Record<string, unknown> : null;
-    const platformFeeBps = platformFee && typeof platformFee.feeBps === "number" &&
-      Number.isFinite(platformFee.feeBps) ? platformFee.feeBps : null;
-    const additionalFeeBps = totalFeeBps !== null && platformFeeBps !== null
-      ? totalFeeBps - platformFeeBps : null;
-
-    // Jupiter documents priceImpact in percentage points. Reject sentinel/extreme
-    // values such as -100 rather than treating any finite number as usable.
-    const priceImpact = typeof quote.priceImpact === "number" &&
-      Number.isFinite(quote.priceImpact) && quote.priceImpact > -100 &&
-      quote.priceImpact <= 100 ? quote.priceImpact : null;
-    const legacyPriceImpactPct = typeof quote.priceImpactPct === "string" &&
-      quote.priceImpactPct !== "-1" && Number.isFinite(Number(quote.priceImpactPct)) &&
-      Number(quote.priceImpactPct) > -1 && Number(quote.priceImpactPct) <= 1
-      ? Number(quote.priceImpactPct) : null;
-    const priceImpactAvailable = priceImpact !== null || legacyPriceImpactPct !== null;
-    const priceImpactRaw = quote.priceImpact ?? quote.priceImpactPct ?? null;
-
-    const expiresAt = quote.expireAt ?? null;
-    const quoteExpiryKnown = expiresAt !== null && expiresAt !== "";
-    const thresholdEqualsOutput = threshold === outAmount;
-    // /order applies RTSE automatically when slippageBps is omitted.
-    // Read the provider's actual selected slippage; do not invent a fixed tolerance.
-    const slippageBps = typeof quote.slippageBps === "number" &&
-      Number.isFinite(quote.slippageBps) && quote.slippageBps >= 0 &&
-      quote.slippageBps <= 50 ? quote.slippageBps : null;
-    const router = typeof quote.router === "string" ? quote.router : null;
-    const orderMode = typeof quote.mode === "string" ? quote.mode : null;
-    const guaranteedPrice = quote.guaranteedPrice === true;
-    const outUsdValue = typeof quote.outUsdValue === "number" &&
-      Number.isFinite(quote.outUsdValue) && quote.outUsdValue > 0
-      ? quote.outUsdValue : null;
-    // A zero slippage value plus an unchanged minimum output is not
-    // evidence of a usable execution buffer for this leg.
-    const rtseEvidenceAvailable = slippageBps !== null && slippageBps > 0;
-    const thresholdConsistentWithSlippage =
-      rtseEvidenceAvailable && BigInt(threshold) < BigInt(outAmount);
-    const requestId = typeof quote.requestId === "string" ? quote.requestId :
-      typeof quote.quoteId === "string" ? quote.quoteId : null;
-    const transaction = typeof quote.transaction === "string" ? quote.transaction : "";
-    const feePayer = transaction ? transactionFeePayer(transaction) : null;
-    const [simulation, marketReference] = await Promise.all([
-      transaction ? simulateUnsignedOrder(transaction) : Promise.resolve({ ok: false, error: "UNSIGNED_TRANSACTION_NOT_RETURNED", units_consumed: null, logs: [] }),
-      fetchIndependentNbdReference(),
-    ]);
-    const nbdAmountRaw = outputSymbol === "NBD" ? String(outAmount) : amount;
-    const providerTradeUsd = outputSymbol === "NBD" ? Number(quote.inUsdValue) : Number(quote.outUsdValue);
-    const nbdReferenceValueUsd = marketReference.verified
-      ? Number(BigInt(nbdAmountRaw)) / 1e6 * Number(marketReference.price_usd) : null;
-    const referenceDifferenceBps = nbdReferenceValueUsd !== null && nbdReferenceValueUsd > 0 && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0
-      ? Math.round(Math.abs(providerTradeUsd - nbdReferenceValueUsd) / nbdReferenceValueUsd * 10000) : null;
-    const independentMarketReferenceVerified = marketReference.verified && referenceDifferenceBps !== null && referenceDifferenceBps <= 100;
-    const validatedOutUsdValue = outUsdValue ?? (outputSymbol === "NBD" && independentMarketReferenceVerified ? nbdReferenceValueUsd : null);
-    const quoteStructureVerified = Object.values(structuralChecks).every(Boolean) && thresholdWithinOutput &&
-      Boolean(requestId) && transaction.length > 0 && feePayer === TAKER_WALLET &&
-      (quote.taker === null || quote.taker === undefined || quote.taker === TAKER_WALLET) &&
-      slippageBps !== null && slippageBps <= 50;
-    const validation = validateJupiterWalletOrder({
-      quote: { ...quote, requestId: requestId ?? "", outUsdValue: validatedOutUsdValue ?? quote.outUsdValue },
-      expectedInputMint: inputMint,
-      expectedOutputMint: outputMint,
-      expectedInputAmount: amount,
-      takerWallet: feePayer === TAKER_WALLET ? feePayer : "",
-      expectedTakerWallet: TAKER_WALLET,
-      simulationOk: simulation.ok,
-      independentMarketReferenceVerified,
-    });
-    const priceImpactUsable = priceImpactAvailable;
-    const quoteValueUsable = validatedOutUsdValue !== null;
-    const acceptedForLeg = validation.verified;
-    const quoteReceivedAt = new Date().toISOString();
-
+    const dbc = await buildAndSimulateDbcExactIn(amountRaw, direction);
+    const verified = dbc.verified === true;
     return respond(200, {
-      ok: true,
+      ok: verified,
       read_only: true,
       execution_enabled: false,
-      provider: "Jupiter Swap API V2",
-      direction: `${inputSymbol}_TO_${outputSymbol}`,
-      input: { symbol: inputSymbol, mint: inputMint, amount_raw: amount },
-      output: { symbol: outputSymbol, mint: outputMint, amount_raw: outAmount },
-      fee_accounting: {
-        total_fee_bps: totalFeeBps,
-        platform_fee_bps: platformFeeBps,
-        additional_fee_bps_over_platform: additionalFeeBps,
-        platform_fee_amount_raw: platformFee?.amount ?? null,
-        platform_fee_mint: platformFee?.feeMint ?? quote.feeMint ?? null,
-        out_amount_already_reflects_jupiter_platform_fee: true,
-        additional_platform_fee_deduction_required: false,
-        note: "Do not subtract feeBps or platformFee again from outAmount. feeBps is the total rate; platformFee.feeBps is the Jupiter platform component.",
+      provider: dbc.provider,
+      direction,
+      input: { symbol: inputSymbol, mint: TOKENS[inputSymbol as keyof typeof TOKENS], amount_raw: amountRaw },
+      output: {
+        symbol: outputSymbol,
+        mint: TOKENS[outputSymbol as keyof typeof TOKENS],
+        amount_raw: dbc.output_raw,
+        minimum_output_raw: dbc.minimum_output_raw,
       },
-      price_impact: priceImpact,
-      price_impact_pct_legacy: legacyPriceImpactPct,
-      price_impact_raw: priceImpactRaw,
-      route_plan: Array.isArray(quote.routePlan) ? quote.routePlan : null,
-      request_id: requestId,
-      taker_wallet: TAKER_WALLET,
-      quote_expires_at: expiresAt,
-      quote_received_at: new Date().toISOString(),
-      transaction_returned: Boolean(transaction),
+      fee_accounting: dbc.fee_accounting,
+      price_impact_bps: dbc.price_impact_bps,
+      pool_state: dbc.state,
+      quote: dbc,
+      quote_validation: {
+        accepted_for_leg: verified,
+        checks: dbc.validation,
+      },
       execution_readiness: {
-        transaction_returned: Boolean(transaction),
-        transaction_fee_payer: feePayer,
-        central_wallet_taker_verified: feePayer === TAKER_WALLET && (quote.taker === null || quote.taker === undefined || quote.taker === TAKER_WALLET),
-        unsigned_simulation: simulation,
-        independent_nbd_reference: {
-          verified: independentMarketReferenceVerified,
-          source_price_usd: marketReference.price_usd,
-          source: marketReference.price_source,
-          provider_trade_value_usd: Number.isFinite(providerTradeUsd) ? providerTradeUsd : null,
-          reference_value_usd: nbdReferenceValueUsd,
-          difference_bps: referenceDifferenceBps,
-          source_gate: marketReference.gate,
-          error: marketReference.error,
-        },
-        ready_for_separate_authorization: validation.verified,
+        unsigned_simulation: dbc.simulation,
+        transaction_returned: false,
+        unsigned_transaction_built: dbc.unsigned_transaction_built,
+        transaction_instruction_count: dbc.transaction_instruction_count,
+        central_wallet_payer: CENTRAL_WALLET,
+        ready_for_separate_authorization: false,
         signing_enabled: false,
         broadcasting_enabled: false,
       },
-      quote_validation: {
-        structural_valid: quoteStructureVerified,
-        slippage_policy_max_bps: 50,
-        provider_output_usd_value: outUsdValue,
-        independently_valued_output_usd: validatedOutUsdValue,
-        accepted_for_leg: acceptedForLeg,
-        checks: {
-          ...structuralChecks,
-          price_impact_usable: priceImpactUsable,
-          output_usd_value_positive: quoteValueUsable,
-          rtse_slippage_within_50_bps_policy: rtseEvidenceAvailable && slippageBps !== null && slippageBps <= 50,
-          minimum_output_below_quote: thresholdConsistentWithSlippage,
-          central_wallet_taker_verified: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET,
-          unsigned_simulation_passed: simulation.ok,
-          independent_market_reference_verified: independentMarketReferenceVerified,
-          failed_checks: validation.failedChecks,
-        },
-        threshold_not_above_output: thresholdWithinOutput,
-        threshold_equals_output_no_slippage_buffer: thresholdEqualsOutput,
-        price_impact_available: priceImpactAvailable,
-        quote_expiry_known: quoteExpiryKnown,
-        response_taker: quote.taker ?? null,
-      },
-      raw_provider_fields: {
-        inputMint: providerInputMint ?? null,
-        outputMint: providerOutputMint ?? null,
-        inAmount: inAmount ?? null,
-        outAmount,
-        otherAmountThreshold: threshold,
-        swapMode,
-        feeBps: quote.feeBps ?? null,
-        platformFee: platformFee,
-        priceImpact: quote.priceImpact ?? null,
-        priceImpactPct: quote.priceImpactPct ?? null,
-        slippageBps: quote.slippageBps ?? null,
-        router: quote.router ?? null,
-        mode: quote.mode ?? null,
-        guaranteedPrice: quote.guaranteedPrice ?? null,
-        taker: quote.taker ?? null,
-        quoteId: quote.quoteId ?? null,
-        inUsdValue: quote.inUsdValue ?? null,
-        outUsdValue: quote.outUsdValue ?? null,
-        feeMint: quote.feeMint ?? null,
-        platformFeeAmount: platformFee?.amount ?? null,
-        signatureFeeLamports: quote.signatureFeeLamports ?? null,
-        signatureFeePayer: quote.signatureFeePayer ?? null,
-      },
-      note: "Quote only. No transaction is signed, submitted, or executed. A separate 2% NBD fee assumption remains unverified and is not deducted here.",
+      note: "Meteora DBC launch pool is the sole USDC/NBD route and valuation source. Unsigned exact-input simulation only; no transaction is signed, submitted, or executed.",
     });
   } catch (error) {
     return respond(502, {
-      ok: false, error: "JUPITER_UNREACHABLE",
-      message: error instanceof Error ? error.message : "Unknown upstream error",
+      ok: false,
+      read_only: true,
+      execution_enabled: false,
+      provider: "Meteora Dynamic Bonding Curve SDK 2.0.1",
+      error: "DBC_EXACT_IN_ROUTE_FAILED",
+      message: error instanceof Error ? error.message : "Unknown DBC error",
+      signing_enabled: false,
+      broadcasting_enabled: false,
     });
   }
 });

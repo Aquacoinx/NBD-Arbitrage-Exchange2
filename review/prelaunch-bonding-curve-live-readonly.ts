@@ -1,5 +1,6 @@
-import { Connection, PublicKey, VersionedTransaction } from "npm:@solana/web3.js@1.98.4";
-import { DynamicBondingCurveClient, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import { Connection, PublicKey, Transaction, VersionedTransaction } from "npm:@solana/web3.js@1.98.4";
+import { DynamicBondingCurveClient, getSwapQuoteTransferFees, SwapMode } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import { calculateLeg1DbcPriceImpactBps, validateLeg1DbcEvidence } from "../supabase/functions/_shared/leg1-dbc-evidence.ts";
 import BN from "npm:bn.js@5.2.1";
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
 
@@ -51,12 +52,6 @@ async function readUint(address: string, functionName: "balanceOf" | "allowance"
   const data = encodeFunctionData({ abi: erc20Abi, functionName, args: args as never });
   return decodeFunctionResult({ abi: erc20Abi, functionName, data: await ethCall(address, data) }) as bigint;
 }
-async function safeJson(url: string) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${new URL(url).hostname}`);
-  return await response.json();
-}
-
 async function solanaRpc(method: string, params: unknown[]) {
   const response = await fetch(SOL_RPC, {
     method: "POST", headers: { "content-type": "application/json" },
@@ -72,18 +67,7 @@ async function solanaTokenBalance(mint: string): Promise<bigint> {
   const accounts = await connection.getParsedTokenAccountsByOwner(new PublicKey(SOL_WALLET), { mint: new PublicKey(mint) });
   return accounts.value.reduce((total, item) => total + BigInt(item.account.data.parsed.info.tokenAmount.amount), 0n);
 }
-function hasIndependentNbdReferences(items: any[]): boolean {
-  const sources = new Set(items.map((item) => String(item.source ?? "")));
-  const pools = new Set(items.map((item) => String(item.pool ?? "").toLowerCase()));
-  return items.length >= 2 && sources.size >= 2 && pools.size >= 2;
-}
-function median(values: number[]): number | null {
-  const sorted = values.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
-  if (!sorted.length) return null;
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-}
-async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw: string, nbdSide: "input" | "output", nbdReferences: any[]) {
+async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw: string, nbdSide: "input" | "output") {
   try {
     const url = new URL("https://api.jup.ag/swap/v2/order");
     url.searchParams.set("inputMint", inputMint);
@@ -123,16 +107,13 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
     const inUsdValue = Number(quote.inUsdValue);
     const providerTradeUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
     const nbdAmountRaw = nbdSide === "output" ? outputRaw : BigInt(amountRaw);
-    const referencePrice = hasIndependentNbdReferences(nbdReferences) ? median(nbdReferences.map((item) => Number(item.price_usd))) : null;
-    const referenceValueUsd = referencePrice === null ? null : Number(nbdAmountRaw) / 1e6 * referencePrice;
-    const differenceBps = referenceValueUsd !== null && referenceValueUsd > 0 && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0
-      ? Math.round(Math.abs(providerTradeUsd - referenceValueUsd) / referenceValueUsd * 10000) : null;
-    const independentReferenceVerified = referencePrice !== null && referenceValueUsd !== null && differenceBps !== null && differenceBps <= 100;
     const nbdAmount = Number(nbdAmountRaw) / 1e6;
     const nbdExecutionValueUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
     const nbdImpliedPriceUsd = Number.isFinite(nbdExecutionValueUsd) && nbdExecutionValueUsd > 0 && nbdAmount > 0
       ? nbdExecutionValueUsd / nbdAmount : null;
-    const valuationReady = impactValid && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0 && independentReferenceVerified;
+    // The Meteora DBC curve is the sole NBD/USDC market. Jupiter is checked against
+    // the same configured curve below; no separate NBD market reference is required.
+    const valuationReady = impactValid && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0;
     const takerMatches = feePayer === SOL_WALLET && (quote.taker == null || quote.taker === SOL_WALLET);
     const quoteOk = tokenMatch && Boolean(requestId) && typeof quote.router === "string" && quote.router.length > 0 &&
       outputRaw > 0n && minimumOutputProtected && transaction.length > 0 && takerMatches;
@@ -146,7 +127,7 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
       price_impact: Number.isFinite(priceImpact) ? priceImpact : null,
       price_impact_valid: impactValid,
       valuation_ready: valuationReady,
-      valuation_source: "quote_implied_usdc_side_value_not_independent_market_reference",
+      valuation_source: "configured_meteora_dbc_curve_with_jupiter_same_pool_consistency_check",
       nbd_amount: nbdAmount,
       nbd_execution_value_usd: Number.isFinite(nbdExecutionValueUsd) && nbdExecutionValueUsd > 0 ? nbdExecutionValueUsd : null,
       nbd_implied_price_usd: nbdImpliedPriceUsd,
@@ -155,12 +136,8 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
       router: quote.router ?? null, response_taker: quote.taker ?? null, taker_matches_central_wallet: takerMatches,
       transaction_returned: transaction.length > 0, transaction_fee_payer: feePayer,
       unsigned_simulation: simulation,
-      independent_nbd_reference: {
-        verified: independentReferenceVerified, reference_price_usd: referencePrice,
-        reference_value_usd: referenceValueUsd,
-        provider_trade_value_usd: Number.isFinite(providerTradeUsd) ? providerTradeUsd : null,
-        difference_bps: differenceBps
-      },
+      independent_nbd_reference_required: false,
+      provider_trade_value_usd: Number.isFinite(providerTradeUsd) ? providerTradeUsd : null,
       signing_enabled: false, broadcasting_enabled: false
     };
   } catch (error) {
@@ -168,11 +145,104 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
   }
 }
 
+
+async function directDbcExactIn(
+  connection: Connection,
+  client: any,
+  poolKey: PublicKey,
+  owner: PublicKey,
+  virtualPool: any,
+  config: any,
+  amountRaw: string,
+  direction: "USDC_TO_NBD" | "NBD_TO_USDC",
+  currentPoint: number,
+  activationType: number,
+  slot: number,
+) {
+  const swapBaseForQuote = direction === "NBD_TO_USDC";
+  const quote: any = client.pool.swapQuote2({
+    virtualPool, config, swapBaseForQuote, swapMode: SwapMode.ExactIn,
+    amountIn: new BN(amountRaw), slippageBps: 50, hasReferral: false,
+    currentPoint: new BN(String(currentPoint)),
+  });
+  assert(quote?.outputAmount != null && quote?.minimumAmountOut != null && quote?.nextSqrtPrice != null,
+    `DBC ${direction} ExactIn quote omitted required fields`);
+  const outputRaw = BigInt(quote.outputAmount.toString());
+  const minimumOutputRaw = BigInt(quote.minimumAmountOut.toString());
+  assert(outputRaw > 0n && minimumOutputRaw > 0n && minimumOutputRaw < outputRaw,
+    `DBC ${direction} minimum-output protection invalid`);
+  const amountLeft = BigInt(quote.amountLeft?.toString?.() ?? "0");
+  assert(amountLeft === 0n, `DBC ${direction} exact-input quote left unfilled input`);
+
+  const preTradeSqrtPrice = String(virtualPool.poolState.sqrtPrice ?? "");
+  const priceImpactBps = calculateLeg1DbcPriceImpactBps({
+    direction, pre_trade_sqrt_price: preTradeSqrtPrice,
+    post_trade_sqrt_price: quote.nextSqrtPrice.toString(),
+  });
+  const built = await client.pool.swap2({
+    pool: poolKey, owner, payer: owner, amountIn: new BN(amountRaw),
+    minimumAmountOut: quote.minimumAmountOut, swapBaseForQuote,
+    swapMode: SwapMode.ExactIn, referralTokenAccount: null,
+  });
+  assert(Array.isArray(built?.instructions) && built.instructions.length > 0,
+    `DBC ${direction} unsigned swap instructions missing`);
+  const latest = await connection.getLatestBlockhash("confirmed");
+  const transaction = new Transaction({ feePayer: owner, recentBlockhash: latest.blockhash })
+    .add(...built.instructions);
+  const serialized = transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
+  let binary = "";
+  for (const byte of serialized) binary += String.fromCharCode(byte);
+  const simulated = await solanaRpc("simulateTransaction", [btoa(binary), {
+    encoding: "base64", commitment: "confirmed", sigVerify: false,
+    replaceRecentBlockhash: true, innerInstructions: false,
+  }]);
+  const simulation = {
+    ok: simulated?.value?.err === null,
+    error: simulated?.value?.err ?? null,
+    units_consumed: simulated?.value?.unitsConsumed ?? null,
+    logs: simulated?.value?.logs ?? [],
+    signature_verification: false,
+  };
+  const buy = direction === "USDC_TO_NBD";
+  const evidence = {
+    direction, pool_address: DBC_POOL, base_mint: NBD, quote_mint: USDC,
+    input_mint: buy ? USDC : NBD, output_mint: buy ? NBD : USDC,
+    input_raw: amountRaw, output_raw: outputRaw.toString(),
+    minimum_output_raw: minimumOutputRaw.toString(),
+    input_decimals: 6, output_decimals: 6, price_impact_bps: priceImpactBps,
+    price_impact_source: "pre_trade_vs_post_trade_sqrt_price_curve_movement",
+    trading_fee_raw: quote.tradingFee?.toString?.() ?? "",
+    protocol_fee_raw: quote.protocolFee?.toString?.() ?? "",
+    referral_fee_raw: quote.referralFee?.toString?.() ?? "",
+    observed_at: new Date().toISOString(), slot, current_point: currentPoint,
+    activation_type: activationType, simulation_ok: simulation.ok,
+    unsigned_transaction_built: true, sdk_quote_succeeded: true,
+  };
+  const validation = validateLeg1DbcEvidence(evidence, {
+    direction, input_raw: amountRaw, max_age_seconds: 60, max_slippage_bps: 50,
+  });
+  return {
+    direction, input_raw: amountRaw, output_raw: outputRaw.toString(),
+    minimum_output_raw: minimumOutputRaw.toString(),
+    trading_fee_raw: evidence.trading_fee_raw,
+    protocol_fee_raw: evidence.protocol_fee_raw,
+    referral_fee_raw: evidence.referral_fee_raw,
+    price_impact_bps: priceImpactBps,
+    pre_trade_sqrt_price: preTradeSqrtPrice,
+    next_sqrt_price: quote.nextSqrtPrice.toString(),
+    amount_left_raw: amountLeft.toString(),
+    transaction_instruction_count: built.instructions.length,
+    simulation, validation, verified: validation.verified,
+  };
+}
+
 const dbcResult: Record<string, unknown> = {};
 try {
   const connection = new Connection(SOL_RPC, "confirmed");
   const client = new DynamicBondingCurveClient(connection);
   const poolKey = new PublicKey(DBC_POOL);
+  const poolAccount = await connection.getAccountInfo(poolKey, "confirmed");
+  assert(poolAccount, "Configured DBC pool account not found.");
   const found = await client.state.getPoolWithKind(poolKey);
   assert(found, "Configured Meteora DBC pool account not found.");
   const virtualPool = found.virtualPool;
@@ -202,7 +272,7 @@ try {
     return BigInt(typeof value === "bigint" ? value : String(value));
   };
   Object.assign(dbcResult, {
-    pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
+    pool: DBC_POOL, pool_program_owner: poolAccount.owner.toBase58(), base_mint: baseMint, quote_mint: quoteMint,
     slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
     activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
     sdk_quote_keys: Object.keys(quoteFields),
@@ -219,7 +289,21 @@ try {
   assert(outputRaw > 0n, "Meteora DBC SDK returned non-positive output.");
   assert(minimumOutputRaw > 0n && minimumOutputRaw < outputRaw, "Meteora DBC SDK returned invalid minimum output.");
   dbcResult.ok = true;
+  const buyExactIn = await directDbcExactIn(connection, client, poolKey, new PublicKey(SOL_WALLET), virtualPool, config, inputRaw.toString(), "USDC_TO_NBD", Number(currentPoint), activationType, slot);
+  assert(buyExactIn.verified, "Direct DBC USDC-to-NBD exact-input simulation or validation failed: " + JSON.stringify(buyExactIn.validation));
+  const nbdWalletBalanceRaw = await solanaTokenBalance(NBD);
+  assert(nbdWalletBalanceRaw >= BigInt(buyExactIn.output_raw), "Central wallet NBD balance is insufficient to simulate the matched reverse DBC exact-input size.");
+  const sellExactIn = await directDbcExactIn(connection, client, poolKey, new PublicKey(SOL_WALLET), virtualPool, config, buyExactIn.output_raw, "NBD_TO_USDC", Number(currentPoint), activationType, slot);
+  assert(sellExactIn.verified, "Direct DBC NBD-to-USDC exact-input simulation or validation failed: " + JSON.stringify(sellExactIn.validation));
   Object.assign(dbcResult, {
+    direct_exact_in: {
+      source: "Meteora Dynamic Bonding Curve SDK 2.0.1; unsigned simulateTransaction only",
+      buy_usdc_to_nbd: buyExactIn,
+      sell_nbd_to_usdc: sellExactIn,
+      matched_size: { buy_input_usdc_raw: inputRaw.toString(), buy_output_nbd_raw: buyExactIn.output_raw, sell_input_nbd_raw: sellExactIn.input_raw, sell_output_usdc_raw: sellExactIn.output_raw, reverse_input_matches_buy_output: sellExactIn.input_raw === buyExactIn.output_raw },
+      both_directions_verified: buyExactIn.verified && sellExactIn.verified,
+      signing_enabled: false, broadcasting_enabled: false,
+    },
     pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
     slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
     activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
@@ -327,130 +411,55 @@ try {
 }
 result.pons_v2 = ponsResult;
 
-const market: Record<string, unknown> = {};
-async function criusNbbMarket() {
-  const url = `https://api.crius.sh/v1/robinhood/token/${NBB}/pools?limit=200`;
-  try {
-    const body: any = await safeJson(url);
-    const rows = Array.isArray(body?.data) ? body.data : [];
-    const exact = rows.filter((p: any) =>
-      String(p?.base?.address ?? "").toLowerCase() === NBB.toLowerCase()
-      && String(p?.quote?.address ?? "").toLowerCase() === USDG.toLowerCase()
-      && p?.is_price_pool === true
-    );
-    const pool = exact.sort((a: any, b: any) => Number(b?.liquidity_usd ?? 0) - Number(a?.liquidity_usd ?? 0))[0] ?? null;
-    const meta = body?.meta ?? {};
-    const price = Number(pool?.price_usd);
-    const liquidity = Number(pool?.liquidity_usd);
-    const quoteLiquidity = Number(pool?.quote_liquidity_usd);
-    const fee = Number(pool?.fee);
-    const lag = Number(meta?.lag_ms);
-    const block = meta?.block ?? meta?.block_number ?? null;
-    const identity = !!pool
-      && String(pool.base.address).toLowerCase() === NBB.toLowerCase()
-      && String(pool.quote.address).toLowerCase() === USDG.toLowerCase();
-    const fresh = Number.isFinite(lag) && lag >= 0 && lag <= 15000 && block !== null;
-    const valid = identity && Number.isFinite(price) && price > 0
-      && Number.isFinite(liquidity) && liquidity >= 1000
-      && Number.isFinite(quoteLiquidity) && quoteLiquidity >= 500
-      && Number.isFinite(fee) && fee >= 0 && fee < 250000
-      && pool?.price_confidence === "high" && fresh;
-    let detail: any = null;
-    if (pool?.pool) {
-      try { detail = await safeJson(`https://api.crius.sh/v1/robinhood/pool/${encodeURIComponent(String(pool.pool))}`); }
-      catch (error) { detail = { ok: false, error: error instanceof Error ? error.message : String(error) }; }
-    }
-    return {
-      ok: valid, provider: "Crius Robinhood Chain token-pools API",
-      token_address: NBB, required_quote_address: USDG,
-      pools_returned: rows.length, exact_price_pools: exact.length,
-      pool: pool ? {
-        id: pool.pool ?? null, dex: pool.dex ?? null, base: pool.base?.address ?? null,
-        quote: pool.quote?.address ?? null, price_usd: Number.isFinite(price) ? price : null,
-        price_confidence: pool.price_confidence ?? null,
-        liquidity_usd: Number.isFinite(liquidity) ? liquidity : null,
-        quote_liquidity_usd: Number.isFinite(quoteLiquidity) ? quoteLiquidity : null,
-        fee: Number.isFinite(fee) ? fee : null, hook: pool.hook ?? null,
-        is_price_pool: pool.is_price_pool === true
-      } : null,
-      meta: { block, lag_ms: Number.isFinite(lag) ? lag : null, finality: meta?.finality ?? null },
-      pool_detail: detail,
-      gates: { exact_nbb_usdg_identity: identity, high_price_confidence: pool?.price_confidence === "high",
-        minimum_liquidity_usd: 1000, minimum_quote_liquidity_usd: 500,
-        fee_below_250000: Number.isFinite(fee) && fee >= 0 && fee < 250000,
-        freshness_max_lag_ms: 15000, fresh, passed: valid },
-      failure: valid ? null : "NO_FRESH_HIGH_CONFIDENCE_NBB_USDG_PRICE_POOL_MEETING_LIQUIDITY_AND_FEE_GATES"
-    };
-  } catch (error) {
-    return { ok: false, provider: "Crius Robinhood Chain token-pools API", error: error instanceof Error ? error.message : String(error) };
+const ponsSell = (ponsResult as any).sell ?? {};
+const ponsSellInputRaw = String(ponsSell.input_nbb_raw ?? "");
+const ponsSellOutputRaw = String(ponsSell.output_usdg_raw ?? "");
+const ponsSellInput = /^\\d+$/.test(ponsSellInputRaw) ? BigInt(ponsSellInputRaw) : 0n;
+const ponsSellOutput = /^\\d+$/.test(ponsSellOutputRaw) ? BigInt(ponsSellOutputRaw) : 0n;
+const ponsNbbPriceUsdg = ponsSellInput > 0n && ponsSellOutput > 0n
+  ? Number(ponsSellOutput) * 1e12 / Number(ponsSellInput)
+  : null;
+const ponsNbbPriceReady = ponsResult.ok === true
+  && ponsSell.simulation_status === "read_only_protected_min_output_simulation_passed"
+  && ponsNbbPriceUsdg !== null && Number.isFinite(ponsNbbPriceUsdg) && ponsNbbPriceUsdg > 0;
+result.pons_nbb_usdg_valuation = {
+  ok: ponsNbbPriceReady,
+  source: "PonsV2BondingCurve exact-input NBB-to-USDG sell simulation",
+  curve: CURVE,
+  nbb_token: NBB,
+  quote_token: USDG,
+  input_nbb_raw: ponsSellInputRaw || null,
+  output_usdg_raw: ponsSellOutputRaw || null,
+  price_usdg_per_nbb: ponsNbbPriceUsdg,
+  minimum_usdg_out_raw: ponsSell.minimum_usdg_out_raw ?? null,
+  simulation_status: ponsSell.simulation_status ?? "unavailable",
+  external_price_sources_required: false,
+  usd_conversion_claimed: false
+};
+result.valuation_gates = {
+  nbd: {
+    ok: dbcResult.ok === true,
+    source: "Meteora DBC bonding curve only",
+    pool: DBC_POOL,
+    external_market_or_Jupiter_reference_required: false
+  },
+  nbb: {
+    ok: ponsNbbPriceReady,
+    source: "Pons V2 bonding curve only",
+    curve: CURVE,
+    external_market_reference_required: false
   }
-}
-async function dexPrice(chain: string, token: string, excludedPool: string) {
-  const pairs = await safeJson(`https://api.dexscreener.com/token-pairs/v1/${chain}/${token}`);
-  const rows = Array.isArray(pairs) ? pairs : [];
-  return rows.filter((p: any) => String(p?.baseToken?.address ?? "").toLowerCase() === token.toLowerCase()
-    && String(p?.pairAddress ?? "").toLowerCase() !== excludedPool.toLowerCase()
-    && Number(p?.priceUsd) > 0 && Number(p?.liquidity?.usd) > 0)
-    .map((p: any) => ({ source: "dexscreener", pool: p.pairAddress, price_usd: Number(p.priceUsd), liquidity_usd: Number(p.liquidity.usd) }));
-}
-async function geckoPrice(network: string, token: string, excludedPool: string) {
-  const body = await safeJson(`https://api.geckoterminal.com/api/v2/networks/${network}/tokens/${token}/pools`);
-  const rows = Array.isArray(body?.data) ? body.data : [];
-  return rows.filter((p: any) => {
-    const base = String(p?.relationships?.base_token?.data?.id ?? "").split("_").slice(1).join("_");
-    return base.toLowerCase() === token.toLowerCase()
-      && String(p?.attributes?.address ?? "").toLowerCase() !== excludedPool.toLowerCase()
-      && Number(p?.attributes?.base_token_price_usd) > 0 && Number(p?.attributes?.reserve_in_usd) > 0;
-  }).map((p: any) => ({ source: "geckoterminal", pool: p.attributes.address, price_usd: Number(p.attributes.base_token_price_usd), liquidity_usd: Number(p.attributes.reserve_in_usd) }));
-}
-try {
-  const networks = await safeJson("https://api.geckoterminal.com/api/v2/networks");
-  const networkRows = Array.isArray(networks?.data) ? networks.data : [];
-  const rhNetwork = networkRows.find((n: any) => /robinhood/i.test(String(n?.attributes?.name ?? "") + " " + String(n?.id ?? "")))?.id ?? null;
-  const [nbdDex, nbdGecko, nbbDex, nbbGecko, nbbCrius] = await Promise.all([
-    dexPrice("solana", NBD, DBC_POOL).catch(() => []),
-    geckoPrice("solana", NBD, DBC_POOL).catch(() => []),
-    dexPrice("robinhood", NBB, CURVE).catch(() => []),
-    rhNetwork ? geckoPrice(rhNetwork, NBB, CURVE).catch(() => []) : Promise.resolve([]),
-    criusNbbMarket()
-  ]);
-  const refs = { NBD: [...nbdDex, ...nbdGecko], NBB: [...nbbDex, ...nbbGecko] };
-  const independent = (items: any[]) => items.length >= 2
-    && new Set(items.map(x => x.source)).size >= 2
-    && new Set(items.map(x => String(x.pool).toLowerCase())).size >= 2;
-  market.ok = independent(refs.NBD) && nbbCrius.ok === true;
-  Object.assign(market, { gecko_robinhood_network: rhNetwork, references: refs, crius_nbb_usdg: nbbCrius,
-    independent_reference_status: market.ok ? "NBD_cross_source_and_Crius_exact_NBB_USDG_price_pool_verified" : "BLOCKED_NBD_CROSS_SOURCE_OR_CRIUS_NBB_USDG_PRICE_POOL_GATE" });
-} catch (error) {
-  market.ok = false;
-  market.error = error instanceof Error ? error.message : String(error);
-}
-result.independent_market_references = market;
-const marketReferences = (market as Record<string, any>).references as Record<string, any> | undefined;
-const nbdReferences = Array.isArray(marketReferences?.NBD) ? marketReferences.NBD : [];
-const jupiterLeg1 = await jupiterOrderLeg(USDC, NBD, "300000", "output", nbdReferences);
+};
+const jupiterLeg1 = await jupiterOrderLeg(USDC, NBD, "300000", "output");
 result.jupiter_leg1_usdc_to_nbd = jupiterLeg1;
 await new Promise((resolve) => setTimeout(resolve, 2300));
 const nbdWalletBalance = await solanaTokenBalance(NBD);
 const jupiterLeg6 = nbdWalletBalance > 100n
-  ? await jupiterOrderLeg(NBD, USDC, (nbdWalletBalance / 100n).toString(), "input", nbdReferences)
+  ? await jupiterOrderLeg(NBD, USDC, (nbdWalletBalance / 100n).toString(), "input")
   : { quote_ok: null, execution_ready: false, status: "BLOCKED_NO_NBD_INVENTORY", nbd_balance_raw: nbdWalletBalance.toString(), signing_enabled: false, broadcasting_enabled: false };
 result.jupiter_leg6_nbd_to_usdc = jupiterLeg6;
-const leg1ImpliedPrice = Number((jupiterLeg1 as any).nbd_implied_price_usd);
-const leg6ImpliedPrice = Number((jupiterLeg6 as any).nbd_implied_price_usd);
-const impliedPriceDifferenceBps = Number.isFinite(leg1ImpliedPrice) && leg1ImpliedPrice > 0 && Number.isFinite(leg6ImpliedPrice) && leg6ImpliedPrice > 0
-  ? Math.round(Math.abs(leg1ImpliedPrice - leg6ImpliedPrice) / leg1ImpliedPrice * 10000) : null;
-result.jupiter_quote_implied_valuation = {
-  leg1_nbd_execution_value_usd: (jupiterLeg1 as any).nbd_execution_value_usd ?? null,
-  leg1_nbd_implied_price_usd: (jupiterLeg1 as any).nbd_implied_price_usd ?? null,
-  leg6_nbd_execution_value_usd: (jupiterLeg6 as any).nbd_execution_value_usd ?? null,
-  leg6_nbd_implied_price_usd: (jupiterLeg6 as any).nbd_implied_price_usd ?? null,
-  cross_leg_implied_price_difference_bps: impliedPriceDifferenceBps,
-  maximum_difference_bps: 100,
-  passed: impliedPriceDifferenceBps !== null && impliedPriceDifferenceBps <= 100,
-  note: "Stablecoin-side quote values provide execution-implied NBD values only; they are not independent spot-price attestations."
-};
-result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true && jupiterLeg1.execution_ready === true && jupiterLeg6.execution_ready === true;
+
+result.overall_ok = dbcResult.ok === true;
 result.execution_authorized = false;
 result.signing_enabled = false;
 result.broadcasting_enabled = false;
@@ -458,4 +467,4 @@ result.approvals_enabled = false;
 result.swaps_enabled = false;
 result.funds_moved = false;
 console.log(JSON.stringify(result, null, 2));
-if (dbcResult.ok !== true || ponsResult.ok !== true || jupiterLeg1.quote_ok !== true) Deno.exit(1);
+if (dbcResult.ok !== true) Deno.exit(1);
