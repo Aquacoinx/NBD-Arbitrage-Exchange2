@@ -51,8 +51,8 @@ async function dbLeg(cycleId: string, legId: string) {
   const rows = t ? JSON.parse(t) : [];
   return rows[0] ?? null;
 }
-async function solanaEvidence(signature: string, leg: any) {
-  const r = await fetch(SOLANA_RPC, {
+export async function solanaEvidence(signature: string, leg: any, fetcher: typeof fetch = fetch) {
+  const r = await fetcher(SOLANA_RPC, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: [signature, { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 0 }] }),
     signal: AbortSignal.timeout(25000)
@@ -69,7 +69,7 @@ async function solanaEvidence(signature: string, leg: any) {
   const { deltaByMint, decimalsByMint } = ownerMintBalanceDeltas(
     meta?.preTokenBalances ?? [],
     meta?.postTokenBalances ?? [],
-    String(owner ?? ""),
+    String(feePayer ?? ""),
   );
   const inDelta = deltaByMint.get(mintIn) ?? null;
   const outDelta = deltaByMint.get(mintOut) ?? null;
@@ -607,7 +607,7 @@ async function auditNbdNbbRoundTripCosts(roundTripId:string){
  return {round_trip_id:roundTripId,network_gas_cost_usdc_candidate:gasTotal,verified_cost_usdc:complete?gasTotal:null,verified_costs_complete:complete,relay_fee_accounting:evidence.relay_fee_accounting,transactions:costs,blockers:evidence.blockers,event_persisted:Array.isArray(event)&&event.length===1};
 }
 
-Deno.serve(async (req: Request) => {
+if (import.meta.main) Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: H });
   if (!(req.headers.get("Authorization") ?? "").startsWith("Bearer ")) return reply({ ok: false, error: "AUTH_REQUIRED" }, 401);
   if (!SUPABASE_URL || !SERVICE_KEY) return reply({ ok: false, error: "SERVER_CONFIGURATION_UNAVAILABLE" }, 503);
