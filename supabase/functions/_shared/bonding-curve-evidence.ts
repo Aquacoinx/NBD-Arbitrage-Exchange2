@@ -9,8 +9,8 @@ export interface BondingCurveSimulationEvidence {
   output_raw: string;
   input_decimals: number;
   output_decimals: number;
-  reference_token_price_usd: number;
-  quote_token_price_usd: number;
+  reference_token_price_usd?: number;
+  quote_token_price_usd?: number;
   observed_at: string;
   state_slot_or_block: string;
   simulation_method: "meteora_dbc_sdk" | "pons_v2_eth_call";
@@ -18,9 +18,9 @@ export interface BondingCurveSimulationEvidence {
   token_identity_verified: boolean;
   pool_identity_verified: boolean;
   quote_identity_verified: boolean;
-  independent_reference_verified: boolean;
-  source_quote_id: string;
-  reference_source_count: number;
+  independent_reference_verified?: boolean;
+  source_quote_id?: string;
+  reference_source_count?: number;
 }
 
 export interface BondingCurveValidation {
@@ -30,6 +30,7 @@ export interface BondingCurveValidation {
   output_value_usd: number | null;
   effective_output_price_usd: number | null;
   price_impact_pct: number | null;
+  effective_price_quote_per_token: number | null;
   failed_checks: string[];
 }
 
@@ -65,10 +66,16 @@ export function validateBondingCurveEvidence(
   }
   const expectedMethod = expected.protocol === "meteora_dbc" ? "meteora_dbc_sdk" : "pons_v2_eth_call";
   if (evidence.simulation_method !== expectedMethod || evidence.simulation_succeeded !== true) failed_checks.push("PROTOCOL_NATIVE_SIMULATION_REQUIRED");
-  if (evidence.independent_reference_verified !== true ||
-      !finitePositive(evidence.reference_token_price_usd) ||
-      !finitePositive(evidence.quote_token_price_usd) ||
-      typeof evidence.source_quote_id !== "string" || !evidence.source_quote_id.trim() || !Number.isInteger(evidence.reference_source_count) || evidence.reference_source_count < 2) failed_checks.push("FRESH_INDEPENDENT_REFERENCE_REQUIRED");
+  // Pons V2's own per-token bonding curve is the sole NBB/quote valuation
+  // source. Its exact-input eth_call output is already denominated in the
+  // configured quote asset (USDG here); do not require an external NBB market.
+  if (evidence.protocol === "meteora_dbc" && (
+      evidence.independent_reference_verified !== true ||
+      !finitePositive(evidence.reference_token_price_usd ?? Number.NaN) ||
+      !finitePositive(evidence.quote_token_price_usd ?? Number.NaN) ||
+      typeof evidence.source_quote_id !== "string" || !evidence.source_quote_id.trim() ||
+      !Number.isInteger(evidence.reference_source_count) || evidence.reference_source_count < 2
+  )) failed_checks.push("FRESH_INDEPENDENT_REFERENCE_REQUIRED");
 
   const observed = Date.parse(evidence.observed_at);
   const now = expected.now_ms ?? Date.now();
@@ -80,14 +87,31 @@ export function validateBondingCurveEvidence(
   let outputValue: number | null = null;
   let effectivePrice: number | null = null;
   let impact: number | null = null;
-  if (positiveRaw(evidence.input_raw) && positiveRaw(evidence.output_raw) &&
-      Number.isInteger(evidence.input_decimals) && evidence.input_decimals >= 0 && evidence.input_decimals <= 36 &&
-      Number.isInteger(evidence.output_decimals) && evidence.output_decimals >= 0 && evidence.output_decimals <= 36 &&
-      finitePositive(evidence.reference_token_price_usd) && finitePositive(evidence.quote_token_price_usd)) {
+  let effectiveQuotePrice: number | null = null;
+  const amountsValid = positiveRaw(evidence.input_raw) && positiveRaw(evidence.output_raw) &&
+    Number.isInteger(evidence.input_decimals) && evidence.input_decimals >= 0 && evidence.input_decimals <= 36 &&
+    Number.isInteger(evidence.output_decimals) && evidence.output_decimals >= 0 && evidence.output_decimals <= 36;
+  if (evidence.protocol === "pons_v2" && amountsValid) {
     const input = Number(evidence.input_raw) / (10 ** evidence.input_decimals);
     const output = Number(evidence.output_raw) / (10 ** evidence.output_decimals);
-    inputValue = input * evidence.quote_token_price_usd;
-    outputValue = output * evidence.reference_token_price_usd;
+    // Pons curve quote: either NBB -> USDG (output / input), or
+    // USDG -> NBB (input / output). This is USDG per NBB, not USD.
+    effectiveQuotePrice = evidence.input_decimals === 18 && evidence.output_decimals === 6
+      ? output / input
+      : evidence.input_decimals === 6 && evidence.output_decimals === 18
+        ? input / output
+        : null;
+    if (effectiveQuotePrice === null || !finitePositive(effectiveQuotePrice)) {
+      failed_checks.push("PONS_QUOTE_PER_TOKEN_PRICE_UNAVAILABLE");
+      effectiveQuotePrice = null;
+    }
+  } else if (amountsValid &&
+      finitePositive(evidence.reference_token_price_usd ?? Number.NaN) &&
+      finitePositive(evidence.quote_token_price_usd ?? Number.NaN)) {
+    const input = Number(evidence.input_raw) / (10 ** evidence.input_decimals);
+    const output = Number(evidence.output_raw) / (10 ** evidence.output_decimals);
+    inputValue = input * evidence.quote_token_price_usd!;
+    outputValue = output * evidence.reference_token_price_usd!;
     effectivePrice = output > 0 ? inputValue / output : null;
     impact = inputValue > 0 ? ((inputValue - outputValue) / inputValue) * 100 : null;
     if (![inputValue, outputValue, effectivePrice, impact].every(Number.isFinite) ||
@@ -106,6 +130,7 @@ export function validateBondingCurveEvidence(
     output_value_usd: outputValue,
     effective_output_price_usd: effectivePrice,
     price_impact_pct: impact,
+    effective_price_quote_per_token: effectiveQuotePrice,
     failed_checks,
   };
 }
