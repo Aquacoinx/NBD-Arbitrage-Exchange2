@@ -74,7 +74,7 @@ export function validateBondingCurveEvidence(
       !finitePositive(evidence.reference_token_price_usd ?? Number.NaN) ||
       !finitePositive(evidence.quote_token_price_usd ?? Number.NaN) ||
       typeof evidence.source_quote_id !== "string" || !evidence.source_quote_id.trim() ||
-      !Number.isInteger(evidence.reference_source_count) || evidence.reference_source_count < 2
+      !Number.isInteger(evidence.reference_source_count) || (evidence.reference_source_count ?? 0) < 2
   )) failed_checks.push("FRESH_INDEPENDENT_REFERENCE_REQUIRED");
 
   const observed = Date.parse(evidence.observed_at);
