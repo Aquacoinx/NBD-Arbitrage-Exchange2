@@ -46,7 +46,7 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     if (kind === "transaction") {
       transactions++;
       if (chain_id === null || !SUPPORTED_CHAINS.has(chain_id)) reason ??= "RELAY_TRANSACTION_CHAIN_UNSUPPORTED";
-      if (chain_id === 4663 && (!recipient || !/^0x(?:[a-fA-F0-9]{2})*$/.test(String(data.data ?? "")) || typeof data.value !== "string" || !/^\\d+$/.test(data.value))) {
+      if (chain_id === 4663 && (!recipient || !/^0x(?:[a-fA-F0-9]{2})*$/.test(String(data.data ?? "")) || typeof data.value !== "string" || !/^\d+$/.test(data.value))) {
         reason ??= "RELAY_EVM_TRANSACTION_PAYLOAD_INVALID";
       }
       if (chain_id === 792703809 && !calldata) reason ??= "RELAY_SOLANA_TRANSACTION_PAYLOAD_MISSING";
