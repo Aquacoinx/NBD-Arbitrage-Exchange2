@@ -20,6 +20,7 @@ export interface BondingCurveSimulationEvidence {
   quote_identity_verified: boolean;
   independent_reference_verified: boolean;
   source_quote_id: string;
+  reference_source_count: number;
 }
 
 export interface BondingCurveValidation {
@@ -67,7 +68,7 @@ export function validateBondingCurveEvidence(
   if (evidence.independent_reference_verified !== true ||
       !finitePositive(evidence.reference_token_price_usd) ||
       !finitePositive(evidence.quote_token_price_usd) ||
-      !evidence.source_quote_id.trim()) failed_checks.push("FRESH_INDEPENDENT_REFERENCE_REQUIRED");
+      !evidence.source_quote_id.trim() || !Number.isInteger(evidence.reference_source_count) || evidence.reference_source_count < 2) failed_checks.push("FRESH_INDEPENDENT_REFERENCE_REQUIRED");
 
   const observed = Date.parse(evidence.observed_at);
   const now = expected.now_ms ?? Date.now();
