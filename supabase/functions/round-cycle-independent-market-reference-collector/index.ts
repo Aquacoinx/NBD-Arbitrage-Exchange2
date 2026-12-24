@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { providerTokenIdMatches, tokenAddressMatches } from "../_shared/market-token-identity.ts";
 
 const BASE = Deno.env.get("SUPABASE_URL") ?? "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -46,8 +47,8 @@ async function inspectDex(token:any,retrievedAt:string){
  try{
   const pairs=await fetchPairs(token);
   const matches=pairs.filter((p:any)=>{
-   const chain=String(p?.chainId??"").toLowerCase(), base=String(p?.baseToken?.address??"").toLowerCase(), quote=String(p?.quoteToken?.address??"").toLowerCase();
-   return chain===token.network&&(base===token.address.toLowerCase()||quote===token.address.toLowerCase())&&num(p?.priceUsd)!==null;
+   const chain=String(p?.chainId??"").toLowerCase(), base=String(p?.baseToken?.address??""), quote=String(p?.quoteToken?.address??"");
+   return chain===token.network&&(tokenAddressMatches(base,token.address,token.network)||tokenAddressMatches(quote,token.address,token.network))&&num(p?.priceUsd)!==null;
   }).map((p:any)=>({pair_address:p.pairAddress??null,dex:p.dexId??null,price_usd:num(p.priceUsd),liquidity_usd:num(p?.liquidity?.usd)??0,volume_24h_usd:num(p?.volume?.h24)??0,base_token_address:p?.baseToken?.address??null,quote_token_address:p?.quoteToken?.address??null,pair_url:p.url??null})).sort((a:any,b:any)=>b.liquidity_usd-a.liquidity_usd);
   const best=matches[0]??null;
   if(!best)return {token:token.symbol,ok:false,status:"no_matching_market_pair",provider:"DexScreener",pairs_returned:pairs.length,reason:"No pair matched the exact chain and token address with a positive USD price."};
@@ -62,12 +63,9 @@ async function inspectDex(token:any,retrievedAt:string){
  }catch(e){return {token:token.symbol,ok:false,status:"provider_or_registry_error",provider:"DexScreener",error:e instanceof Error?e.message:String(e)};}
 }
 function relationshipTokenId(pool:any, side:string){
- return String(pool?.relationships?.[side]?.data?.id??"").toLowerCase();
+ return String(pool?.relationships?.[side]?.data?.id??"");
 }
-function matchesTokenId(id:string,address:string){
- const clean=id.replace(/^robinhood_/,"").replace(/^robinhood-/,"");
- return clean===address.toLowerCase() || clean.endsWith("_"+address.toLowerCase()) || clean.endsWith("-"+address.toLowerCase());
-}
+function matchesTokenId(id:string,address:string,network:string){ return providerTokenIdMatches(id,address,network); }
 async function inspectNbbGecko(retrievedAt:string){
  const token=TOKENS[1];
  try{
@@ -96,8 +94,8 @@ async function inspectNbbGecko(retrievedAt:string){
   const attrs=pool?.attributes??{};
   const poolAddress=String(attrs.address??"").toLowerCase();
   const baseId=relationshipTokenId(pool,"base_token"), quoteId=relationshipTokenId(pool,"quote_token");
-  const baseIsNbb=matchesTokenId(baseId,NBB), quoteIsNbb=matchesTokenId(quoteId,NBB);
-  const baseIsUsdg=matchesTokenId(baseId,USDG), quoteIsUsdg=matchesTokenId(quoteId,USDG);
+  const baseIsNbb=matchesTokenId(baseId,NBB,"robinhood"), quoteIsNbb=matchesTokenId(quoteId,NBB,"robinhood");
+  const baseIsUsdg=matchesTokenId(baseId,USDG,"robinhood"), quoteIsUsdg=matchesTokenId(quoteId,USDG,"robinhood");
   if(poolAddress!==NBB_POOL || !((baseIsNbb&&quoteIsUsdg)||(quoteIsNbb&&baseIsUsdg))){
    return {token:"NBB",ok:false,status:"pool_identity_mismatch",provider:"GeckoTerminal",pool_address:attrs.address??null,base_token_id:baseId||null,quote_token_id:quoteId||null,reason:"The returned pool address and exact NBB/USDG token identities did not all match. No valuation was saved."};
   }
@@ -123,7 +121,7 @@ async function inspectNbdGecko(retrievedAt:string){
   const pool=body?.data, attrs=pool?.attributes??{};
   const poolAddress=String(attrs.address??"");
   const baseId=relationshipTokenId(pool,"base_token"), quoteTokenId=relationshipTokenId(pool,"quote_token");
-  const baseIsNbd=matchesTokenId(baseId,token.address), quoteIsNbd=matchesTokenId(quoteTokenId,token.address);
+  const baseIsNbd=matchesTokenId(baseId,token.address,"solana"), quoteIsNbd=matchesTokenId(quoteTokenId,token.address,"solana");
   if(poolAddress!==poolAddressExpected || !(baseIsNbd||quoteIsNbd)){
    return {token:"NBD",ok:false,status:"pool_identity_mismatch",provider:"GeckoTerminal",pool_address:poolAddress||null,base_token_id:baseId||null,quote_token_id:quoteTokenId||null,expected_nbd_mint:token.address,reason:"The returned pool address and exact NBD mint did not both match. No valuation was saved."};
   }
