@@ -272,12 +272,35 @@ Deno.serve(async(req:Request)=>{
   const relayDiag=relayFeeDiagnostics(legs);
   const costAudit=buildCostAudit(legs,raw,f.output_raw,relayDiag.legs,market?.observations??[],market?.status??"unknown");
   const dbcEntry=legs.find((x:any)=>x.id==="entry_usdc_to_nbd"),dbcExit=legs.find((x:any)=>x.id==="return_nbd_to_usdc");
+  const relayEntry=legs.find((x:any)=>x.id==="entry_nbd_to_nbb"),relayReturn=legs.find((x:any)=>x.id==="return_nbb_to_nbd");
   const ponsSell=legs.find((x:any)=>x.id==="entry_nbb_to_usdg"),ponsBuy=legs.find((x:any)=>x.id==="return_usdg_to_nbb");
+  const leg2Evidence={
+   verified:dbcEntry?.quote_verified===true&&relayEntry?.quote_verified===true&&ponsSell?.quote_verified===true&&
+    String(dbcEntry?.output_raw??"")===String(relayEntry?.input_raw??"")&&String(relayEntry?.output_raw??"")===String(ponsSell?.input_raw??""),
+   input_asset:"NBD",input_price_source:"Meteora DBC",input_curve_leg_id:"entry_usdc_to_nbd",
+   output_asset:"NBB",output_price_source:"PonsFamily launchpad",output_curve_leg_id:"entry_nbb_to_usdg",
+   dbc_nbd_output_raw:dbcEntry?.output_raw??null,relay_nbd_input_raw:relayEntry?.input_raw??null,
+   relay_nbb_output_raw:relayEntry?.output_raw??null,pons_nbb_input_raw:ponsSell?.input_raw??null,
+   external_market_reference_required:false
+  };
+  const leg5Evidence={
+   verified:ponsBuy?.quote_verified===true&&relayReturn?.quote_verified===true&&dbcExit?.quote_verified===true&&
+    String(ponsBuy?.output_raw??"")===String(relayReturn?.input_raw??"")&&String(relayReturn?.output_raw??"")===String(dbcExit?.input_raw??""),
+   input_asset:"NBB",input_price_source:"PonsFamily launchpad",input_curve_leg_id:"return_usdg_to_nbb",
+   output_asset:"NBD",output_price_source:"Meteora DBC",output_curve_leg_id:"return_nbd_to_usdc",
+   pons_nbb_output_raw:ponsBuy?.output_raw??null,relay_nbb_input_raw:relayReturn?.input_raw??null,
+   relay_nbd_output_raw:relayReturn?.output_raw??null,dbc_nbd_input_raw:dbcExit?.input_raw??null,
+   external_market_reference_required:false
+  };
+  if(relayEntry)relayEntry.market_price_evidence=leg2Evidence;
+  if(relayReturn)relayReturn.market_price_evidence=leg5Evidence;
   const valuationGates={
    nbd:{ok:dbcEntry?.quote_verified===true&&dbcExit?.quote_verified===true,source:"Meteora DBC bonding curve only",pool:DBC_POOL,entry_direction:"USDC_TO_NBD",exit_direction:"NBD_TO_USDC",external_market_reference_required:false},
-   nbb_usdg:{ok:ponsSell?.quote_verified===true&&ponsBuy?.quote_verified===true,source:"PonsFamily launchpad only",curve:CURVE,sell_direction:"NBB_TO_USDG",buy_direction:"USDG_TO_NBB",external_market_reference_required:false}
+   nbb_usdg:{ok:ponsSell?.quote_verified===true&&ponsBuy?.quote_verified===true,source:"PonsFamily launchpad only",curve:CURVE,sell_direction:"NBB_TO_USDG",buy_direction:"USDG_TO_NBB",external_market_reference_required:false},
+   leg2_nbd_to_nbb:leg2Evidence,
+   leg5_nbb_to_nbd:leg5Evidence
   };
-  const marketValuationOk=valuationGates.nbd.ok&&valuationGates.nbb_usdg.ok;
+  const marketValuationOk=valuationGates.nbd.ok&&valuationGates.nbb_usdg.ok&&leg2Evidence.verified&&leg5Evidence.verified;
   const quoteReturn=Number(BigInt(f.output_raw))/1e6;
   const bonus={verified:false,status:"BLOCKED_UNTIL_FINALIZED_LEG5_RECEIPT_AND_VERIFIED_COSTS",separate_from_arbitrage_pnl:true,funded_from_verified_inventory:false,exact_dbc_bonus_quote_verified:false,target_return_bps_range:[200,500],required_bonus_nbd_raw:null,verified_cost_usdc_raw:null,final_usdc_after_bonus_raw:null,sizing_method:"shared exact-size DBC bonus-sizing engine; minimum NBD amount is searched against Meteora DBC NBD_TO_USDC quotes, never unit parity or arbitrary top-up",failed_checks:["Leg 5 finalized NBD receipt is not attached to this quote-only diagnostic.","All-in gas, Relay and provider costs are not yet fully verified and valued in USDC.","Central-wallet NBD inventory must be checked against the exact-size DBC bonus quote."]};
   const diagnosticCycle={starting_usdc:usd,indicative_final_usdc:quoteReturn,final_usdc_after_bonus:null,system_net_after_subsidy_usdc:null,participant_profit_is_platform_subsidized:true,system_result_label:"PARTICIPANT_BONUS_NOT_YET_SIZED"};
