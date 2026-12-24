@@ -10,9 +10,10 @@ import BN from "npm:bn.js@5.2.1";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
 const DBC_POOL="3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
-const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168",NBB="0xfc786a3d29753aea901020c628e57354a1361690",CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b",RPC="https://rpc.mainnet.chain.robinhood.com";
+const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168",NBB="0xfc786a3d29753aea901020c628e57354a1361690",PONS_V2_FACTORY="0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e",CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b",RPC="https://rpc.mainnet.chain.robinhood.com";
 const H={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, OPTIONS","Content-Type":"application/json","Cache-Control":"no-store"};
-const abi=parseAbi(["function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)","function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function isNativeQuote() view returns(bool)","function pairToken() view returns(address)","function token() view returns(address)"]);
+const abi=parseAbi(["function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)","function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function isNativeQuote() view returns(bool)","function pairToken() view returns(address)","function token() view returns(address)","function factory() view returns(address)","function getReserves() view returns(uint256 quoteReserve,uint256 tokenReserve)","function realQuoteReserve() view returns(uint256)","function sellableTokens() view returns(uint256)","function graduated() view returns(bool)","function readyToGraduate() view returns(bool)","function feeBps() view returns(uint256)","function creatorTaxBps() view returns(uint256)"]);
+const ponsFactoryAbi=parseAbi(["function getLaunchedToken(address token) view returns ((address token,address curve,address deployer,address creatorFeeRecipient,address pairToken,uint256 graduationThreshold,uint24 poolFee,int24 tickSpacing,uint16 creatorTaxBps,bool buybackEnabled,uint8 phase,uint256 sweptQuote,uint256 sweptTokens,uint256 sweptAt,bool exists))"]);
 const erc=parseAbi(["function decimals() view returns(uint8)","function allowance(address owner,address spender) view returns(uint256)","function balanceOf(address account) view returns(uint256)"]);
 
 function fees(v:any){return Array.isArray(v)?v:(v==null?[]:[v]);}
@@ -106,6 +107,20 @@ async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,
 }
 async function rpc(m:string,p:any[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:m,params:p}),signal:AbortSignal.timeout(20000)});const b:any=await r.json().catch((e:any)=>({parse_error:String(e)}));if(!r.ok||b.error){const er=b.error??{};const tx=p?.[0]??{};throw new Error(JSON.stringify({rpc_method:m,http_status:r.status,rpc_code:er.code??null,rpc_message:er.message??"RH RPC failure",rpc_data:er.data??null,call_to:tx.to??null,call_from:tx.from??null,call_selector:typeof tx.data==="string"?tx.data.slice(0,10):null,block_tag:p?.[1]??null}));}return b.result;}
 async function call(to:string,data:string,from?:string){return rpc("eth_call",[from?{to,data,from}:{to,data},"latest"]);}
+async function verifyPonsV2Launch(){
+ const factoryRaw=await call(CURVE,encodeFunctionData({abi,functionName:"factory"}));
+ const curveFactory="0x"+String(factoryRaw).slice(-40);
+ if(curveFactory.toLowerCase()!==PONS_V2_FACTORY.toLowerCase())throw new Error("Configured NBB curve is not wired to the official Pons V2 factory.");
+ const data=encodeFunctionData({abi:ponsFactoryAbi,functionName:"getLaunchedToken",args:[NBB]});
+ const decoded:any=decodeFunctionResult({abi:ponsFactoryAbi,functionName:"getLaunchedToken",data:await call(PONS_V2_FACTORY,data)});
+ const record=Array.isArray(decoded)&&decoded.length===1?decoded[0]:decoded;
+ const field=(name:string,index:number)=>record?.[name]??record?.[index];
+ const exists=field("exists",14)===true||BigInt(field("exists",14)??0)===1n;
+ const token=String(field("token",0)??""),curve=String(field("curve",1)??""),pair=String(field("pairToken",4)??"");
+ const phase=Number(BigInt(field("phase",10)??255));
+ if(!exists||token.toLowerCase()!==NBB.toLowerCase()||curve.toLowerCase()!==CURVE.toLowerCase()||pair.toLowerCase()!==USDG.toLowerCase()||phase!==0)throw new Error("Pons V2 factory launch record does not prove NBB belongs to the configured live USDG curve.");
+ return {factory:curveFactory,token,curve,pair_token:pair,phase,exists};
+}
 async function dec(a:string){return Number(BigInt(await call(a,encodeFunctionData({abi:erc,functionName:"decimals"}))));}
 function response(x:any,status=200){return new Response(JSON.stringify(x),{status,headers:H});}
 function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative=n<0n,abs=negative?-n:n,base=10n**BigInt(decimals),whole=abs/base,frac=(abs%base).toString().padStart(decimals,"0").replace(/0+$/,"");return (negative?"-":"")+whole.toString()+(frac?"."+frac:"");}
@@ -152,7 +167,7 @@ async function collectBondingCurveSimulations(observations:any[]){
   out.push({protocol:"meteora_dbc",pool_address:DBC_POOL,token_address:NBD,quote_token_address:USDC,input_raw:inputRaw.toString(),output_raw:outputRaw.toString(),input_decimals:6,output_decimals:6,quote_token_price_usd:usdcRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:String(slot),activation_type:activationType===0?"slot":"timestamp",activation_type_raw:activationType,activation_point:String(activationPoint),current_point:String(currentPoint),current_block_time:blockTime,simulation_method:"meteora_dbc_sdk",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbdRef),sdk_quote:{actual_input_raw:actualInputRaw.toString(),trading_fee_raw:tradingFeeRaw.toString(),protocol_fee_raw:protocolFeeRaw.toString(),referral_fee_raw:referralFeeRaw.toString(),minimum_output_raw:minimumOutputRaw.toString(),pool_transfer_hook:found.isTransferHookPool,current_epoch:transferFees.currentEpoch?.toString()??null,base_transfer_fee_bps:config.transferFeeBasisPoints}});
  }catch(e){out.push({protocol:"meteora_dbc",verified:false,error:e instanceof Error?e.message:String(e),failed_checks:["METEORA_DBC_SDK_SIMULATION_FAILED"]});}
  try{
-  const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB)]);
+  const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td,launchRecord]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB),verifyPonsV2Launch()]);
   const pair="0x"+String(pairRaw).slice(-40),token="0x"+String(tokenRaw).slice(-40),blockNo=BigInt(block).toString();
   if(Number(BigInt(chain))!==RH||pair.toLowerCase()!==USDG.toLowerCase()||token.toLowerCase()!==NBB.toLowerCase()||BigInt(nativeRaw)!==0n||qd!==6||td!==18)throw new Error("Pons V2 chain, curve, quote, token or decimals identity check failed.");
   const amountIn=1000000n;
@@ -163,7 +178,21 @@ async function collectBondingCurveSimulations(observations:any[]){
   const buyHex=await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[amountIn,0n,RW]}),RW);
   const output=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
   if(output<=0n)throw new Error("Pons V2 eth_call returned zero NBB output.");
-  out.push({protocol:"pons_v2",pool_address:CURVE,token_address:NBB,quote_token_address:USDG,input_raw:amountIn.toString(),output_raw:output.toString(),input_decimals:6,output_decimals:18,quote_token_price_usd:usdgRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:blockNo,simulation_method:"pons_v2_eth_call",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbbRef),sdk_quote:{central_wallet_balance_usdg:balance.toString(),central_wallet_allowance_usdg:allowance.toString(),minimum_output_raw:"0",call_type:"eth_call",state_mutation:false}});
+  const minimumOutput=output*9950n/10000n;
+  const protectedData=encodeFunctionData({abi,functionName:"buy",args:[amountIn,minimumOutput,RW]});
+  const protectedOutput=BigInt(decodeFunctionResult({abi,functionName:"buy",data:await call(CURVE,protectedData,RW)}));
+  if(minimumOutput<=0n||protectedOutput<minimumOutput)throw new Error("Pons V2 protected buy simulation failed its 50 bps minimum output.");
+  const [reservesRaw,realQuoteRaw,sellableRaw,graduatedRaw,readyRaw,feeRaw,taxRaw]=await Promise.all([call(CURVE,encodeFunctionData({abi,functionName:"getReserves"})),call(CURVE,encodeFunctionData({abi,functionName:"realQuoteReserve"})),call(CURVE,encodeFunctionData({abi,functionName:"sellableTokens"})),call(CURVE,encodeFunctionData({abi,functionName:"graduated"})),call(CURVE,encodeFunctionData({abi,functionName:"readyToGraduate"})),call(CURVE,encodeFunctionData({abi,functionName:"feeBps"})),call(CURVE,encodeFunctionData({abi,functionName:"creatorTaxBps"}))]);
+  const reserves=decodeFunctionResult({abi,functionName:"getReserves",data:reservesRaw}) as readonly [bigint,bigint];
+  const quoteReserve=BigInt(reserves[0]),tokenReserve=BigInt(reserves[1]);
+  const realQuote=BigInt(decodeFunctionResult({abi,functionName:"realQuoteReserve",data:realQuoteRaw}) as bigint);
+  const sellable=BigInt(decodeFunctionResult({abi,functionName:"sellableTokens",data:sellableRaw}) as bigint);
+  const graduated=decodeFunctionResult({abi,functionName:"graduated",data:graduatedRaw}) as boolean;
+  const ready=decodeFunctionResult({abi,functionName:"readyToGraduate",data:readyRaw}) as boolean;
+  const feeBps=BigInt(decodeFunctionResult({abi,functionName:"feeBps",data:feeRaw}) as bigint);
+  const creatorTaxBps=BigInt(decodeFunctionResult({abi,functionName:"creatorTaxBps",data:taxRaw}) as bigint);
+  if(quoteReserve<=0n||tokenReserve<=0n||realQuote<=0n||sellable<=0n||graduated||ready||feeBps+creatorTaxBps>=10000n)throw new Error("Pons V2 curve is graduated, exhausted, or has invalid reserves/fees.");
+  out.push({protocol:"pons_v2",pool_address:CURVE,token_address:NBB,quote_token_address:USDG,input_raw:amountIn.toString(),output_raw:output.toString(),input_decimals:6,output_decimals:18,observed_at:new Date().toISOString(),state_slot_or_block:blockNo,simulation_method:"pons_v2_eth_call",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,independent_reference_verified:false,reference_source_count:0,source_quote_id:"pons-v2-factory-launch-record:"+NBB,sdk_quote:{central_wallet_balance_usdg:balance.toString(),central_wallet_allowance_usdg:allowance.toString(),minimum_output_raw:minimumOutput.toString(),protected_output_raw:protectedOutput.toString(),protected_minimum_output_passed:true,curve_launch_record:launchRecord,quote_reserve_raw:quoteReserve.toString(),real_quote_reserve_raw:realQuote.toString(),token_reserve_raw:tokenReserve.toString(),sellable_tokens_raw:sellable.toString(),spot_price_usdg_per_nbb:(Number(quoteReserve)/1e6)/(Number(tokenReserve)/1e18),base_curve_fee_bps:feeBps.toString(),creator_tax_bps:creatorTaxBps.toString(),external_market_reference_required:false,call_type:"eth_call",state_mutation:false}});
  }catch(e){out.push({protocol:"pons_v2",verified:false,error:e instanceof Error?e.message:String(e),failed_checks:["PONS_V2_ETH_CALL_SIMULATION_FAILED"]});}
  return out;
 }
@@ -177,7 +206,6 @@ async function loadMarketReferenceSnapshot(){
  if(!r.ok||!Array.isArray(rows))return {ok:false,status:"unavailable",http_status:r.status,response_detail:String(typeof rows==="string"?rows:JSON.stringify(rows??rawBody)).slice(0,500),read_only:true};
  const expected=[
   {symbol:"NBD",chain:SOL,address:NBD.toLowerCase()},
-  {symbol:"NBB",chain:RH,address:NBB.toLowerCase()},
   {symbol:"USDG",chain:RH,address:USDG.toLowerCase()},
    {symbol:"USDC",chain:SOL,address:USDC.toLowerCase()}
  ];
@@ -294,6 +322,6 @@ Deno.serve(async(req:Request)=>{
   const continuity=legs.length===6&&legs.slice(0,5).every((q,i)=>q.output_raw===legs[i+1].input_raw);
   const relayDiag=relayFeeDiagnostics(legs);
   const costAudit=buildCostAudit(legs,raw,f.output_raw,relayDiag.legs,market?.observations??[],market?.status??"unknown");
-  return response({ok:identity&&continuity,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:identity&&continuity?"SIX_QUOTES_COLLECTED_DIAGNOSTIC_ONLY":"QUOTE_OR_CONTINUITY_FAILED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,legs,cost_audit:costAudit,relay_fee_diagnostics:relayDiag,allowance_readiness:allowanceReadiness,checks:{all_six_quotes_present:legs.length===6,all_asset_identities_verified:identity,amount_continuity_verified:continuity},execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false,warning:"Quotes are diagnostic-only and may be unavailable or non-executable. Market activity gate is not bypassed for trading; this endpoint cannot execute transactions. Pons calls are eth_call simulations with zero min output. Token tax assumptions are estimates, not verified fee deductions."});
+  return response({ok:identity&&continuity,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:identity&&continuity?"SIX_QUOTES_COLLECTED_DIAGNOSTIC_ONLY":"QUOTE_OR_CONTINUITY_FAILED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,legs,cost_audit:costAudit,relay_fee_diagnostics:relayDiag,allowance_readiness:allowanceReadiness,checks:{all_six_quotes_present:legs.length===6,all_asset_identities_verified:identity,amount_continuity_verified:continuity},execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false,warning:"Quotes are diagnostic-only and may be unavailable or non-executable. NBB valuation comes only from its PonsFamily Pons V2 curve in USDG; no external NBB market reference is required. Pons eth_call simulations are protected by a 50 bps minimum output; no transaction is signed or broadcast."});
  }catch(e){return response({ok:false,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:"PARTIAL_DIAGNOSTIC",read_only:true,diagnostic_only:true,market_reference_snapshot:market,failed_stage:stage,partial_legs:legs,allowance_readiness:allowanceReadiness,error:e instanceof Error?e.message:String(e),execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});}
 });
