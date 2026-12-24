@@ -20,6 +20,10 @@ create table if not exists arbitrage.provider_circuit_breakers (
 );
 
 alter table arbitrage.provider_circuit_breakers enable row level security;
+alter table arbitrage.provider_circuit_breakers
+  add column if not exists probe_lease_key text,
+  add column if not exists probe_lease_until timestamptz;
+
 revoke all on arbitrage.provider_circuit_breakers from public, anon, authenticated, service_role;
 
 insert into arbitrage.provider_circuit_breakers(provider_name,state,failure_threshold,success_max_age_seconds,cooldown_seconds,last_success_at,last_error)
@@ -132,6 +136,53 @@ revoke all on function arbitrage.provider_admission_gate() from public, anon, au
 revoke all on function arbitrage.record_provider_circuit_result(text,boolean,text) from public, anon, authenticated;
 grant execute on function arbitrage.provider_admission_gate() to service_role;
 grant execute on function arbitrage.record_provider_circuit_result(text,boolean,text) to service_role;
+
+create or replace function arbitrage.claim_provider_health_probe(p_probe_key text,p_ttl_seconds integer default 120)
+returns jsonb
+language plpgsql
+security definer
+set search_path = arbitrage, pg_catalog
+as $
+begin
+  if nullif(trim(coalesce(p_probe_key,'')),'') is null or p_ttl_seconds<15 or p_ttl_seconds>180 then
+    return jsonb_build_object('ok',false,'claimed',false,'reason','invalid_probe_lease_parameters');
+  end if;
+  perform pg_advisory_xact_lock(hashtext('provider-health-probe-lease'));
+  if exists(select 1 from arbitrage.provider_circuit_breakers
+    where enabled and probe_lease_until>now() and probe_lease_key is distinct from p_probe_key) then
+    return jsonb_build_object('ok',true,'claimed',false,'reason','another_provider_probe_holds_lease');
+  end if;
+  update arbitrage.provider_circuit_breakers
+     set probe_lease_key=p_probe_key,
+         probe_lease_until=now()+make_interval(secs=>p_ttl_seconds),
+         updated_at=now()
+   where enabled;
+  return jsonb_build_object('ok',true,'claimed',true,'probe_lease_key',p_probe_key,
+    'probe_lease_until',now()+make_interval(secs=>p_ttl_seconds));
+end;
+$;
+
+create or replace function arbitrage.release_provider_health_probe(p_probe_key text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = arbitrage, pg_catalog
+as $
+declare v_released integer;
+begin
+  update arbitrage.provider_circuit_breakers
+     set probe_lease_key=null,probe_lease_until=null,updated_at=now()
+   where probe_lease_key=p_probe_key;
+  get diagnostics v_released=row_count;
+  return jsonb_build_object('ok',true,'released_rows',v_released);
+end;
+$;
+
+revoke all on function arbitrage.claim_provider_health_probe(text,integer) from public, anon, authenticated;
+revoke all on function arbitrage.release_provider_health_probe(text) from public, anon, authenticated;
+grant execute on function arbitrage.claim_provider_health_probe(text,integer) to service_role;
+grant execute on function arbitrage.release_provider_health_probe(text) to service_role;
+
 
 create or replace function arbitrage.guard_queue_admission_circuit()
 returns trigger
