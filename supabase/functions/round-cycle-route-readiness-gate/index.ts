@@ -50,8 +50,10 @@ function evaluate(p: any, targetBps: number) {
     valuation?.nbd?.ok === true &&
     valuation?.nbd?.source === "Meteora DBC bonding curve only" &&
     valuation?.nbb_usdg?.ok === true &&
-    valuation?.nbb_usdg?.source === "PonsFamily launchpad only";
-  if (!checks.approved_curve_sources_verified) blockers.push("Approved native curve evidence is missing: USDC/NBD must use Meteora DBC and NBB/USDG must use PonsFamily only. Independent market references and pre-launch volume are not required.");
+    valuation?.nbb_usdg?.source === "PonsFamily launchpad only" &&
+    valuation?.leg2_nbd_to_nbb?.verified === true &&
+    valuation?.leg5_nbb_to_nbd?.verified === true;
+  if (!checks.approved_curve_sources_verified) blockers.push("Approved curve evidence or cross-market amount linkage is missing: USDC/NBD must use Meteora DBC, NBB/USDG must use PonsFamily, and Legs 2 and 5 must match both adjacent curve quotes in exact raw units. Independent market references and pre-launch volume are not required.");
 
   checks.pons_minimum_outputs_protected = ["entry_nbb_to_usdg", "return_usdg_to_nbb"].every(id => {
     const q: any = legMap.get(id);
