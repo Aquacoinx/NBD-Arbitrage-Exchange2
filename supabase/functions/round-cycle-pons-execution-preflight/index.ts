@@ -45,7 +45,7 @@ async function readToken(token: string, method: "balanceOf" | "allowance") {
   return BigInt(decodeFunctionResult({ abi: ERC20, functionName: method, data: result as `0x${string}` }));
 }
 function floorBps(raw: string, bps: number) {
-  return (BigInt(raw) * BigInt(10000 - bps) / 10000n).toString();
+  return ((BigInt(raw) * BigInt(10000 - bps) + 9999n) / 10000n).toString();
 }
 function validRaw(value: unknown): value is string {
   return typeof value === "string" && /^[1-9][0-9]*$/.test(value);
