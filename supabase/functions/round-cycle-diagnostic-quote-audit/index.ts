@@ -14,10 +14,23 @@ const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2
 const H={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, OPTIONS","Content-Type":"application/json","Cache-Control":"no-store"};
 const abi=parseAbi(["function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)","function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function isNativeQuote() view returns(bool)","function pairToken() view returns(address)","function token() view returns(address)","function feeBps() view returns(uint256)","function creatorTaxBps() view returns(uint256)"]);
 const erc=parseAbi(["function decimals() view returns(uint8)","function allowance(address owner,address spender) view returns(uint256)","function balanceOf(address account) view returns(uint256)"]);
-async function rpc(m:string,p:any[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:m,params:p}),signal:AbortSignal.timeout(20000)});const b:any=await r.json().catch((e:any)=>({parse_error:String(e)}));if(!r.ok||b.error){const er=b.error??{};const tx=p?.[0]??{};throw new Error(JSON.stringify({rpc_method:m,http_status:r.status,rpc_code:er.code??null,rpc_message:er.message??"RH RPC failure",rpc_data:er.data??null,call_to:tx.to??null,call_from:tx.from??null,call_selector:typeof tx.data==="string"?tx.data.slice(0,10):null,block_tag:p?.[1]??null}));}return b.result;}
+async function rpc(m:string,p:any[]){try{const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:m,params:p}),signal:AbortSignal.timeout(20000)});const b:any=await r.json().catch((e:any)=>({parse_error:String(e)}));if(!r.ok||b.error){const er=b.error??{};const tx=p?.[0]??{};const message=JSON.stringify({rpc_method:m,http_status:r.status,rpc_code:er.code??null,rpc_message:er.message??"RH RPC failure",rpc_data:er.data??null,call_to:tx.to??null,call_from:tx.from??null,call_selector:typeof tx.data==="string"?tx.data.slice(0,10):null,block_tag:p?.[1]??null});await recordProviderCircuitResult("robinhood_rpc",false,message);throw new Error(message);}await recordProviderCircuitResult("robinhood_rpc",true);return b.result;}catch(e){if(!(e instanceof Error&&e.message.startsWith("{\\"rpc_method\\"")))await recordProviderCircuitResult("robinhood_rpc",false,e instanceof Error?e.message:String(e));throw e;}}}
 async function call(to:string,data:string,from?:string,blockTag:string="latest"){return rpc("eth_call",[from?{to,data,from}:{to,data},blockTag]);}
 async function dec(a:string){return Number(BigInt(await call(a,encodeFunctionData({abi:erc,functionName:"decimals"}))));}
 function response(x:any,status=200){return new Response(JSON.stringify(x),{status,headers:H});}
+async function recordProviderCircuitResult(provider:string,success:boolean,error?:string){
+ const base=Deno.env.get("SUPABASE_URL")?.replace(/\/$/,"")??"";
+ const key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
+ if(!base||!key)return false;
+ try{
+  const r=await fetch(base+"/rest/v1/rpc/record_provider_circuit_result",{
+   method:"POST",headers:{apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json"},
+   body:JSON.stringify({p_provider_name:provider,p_success:success,p_error_message:error??null}),
+   signal:AbortSignal.timeout(5000),cache:"no-store"
+  });
+  return r.ok;
+ }catch{return false;}
+}
 function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative=n<0n,abs=negative?-n:n,base=10n**BigInt(decimals),whole=abs/base,frac=(abs%base).toString().padStart(decimals,"0").replace(/0+$/,"");return (negative?"-":"")+whole.toString()+(frac?"."+frac:"");}
 async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,oa:string,amount:string,key:string,id:string){
  if(!key)throw new Error("RELAY_API_KEY secret missing");
@@ -32,6 +45,7 @@ async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,
  else if(!directionCheck.valid)q.error="Relay v3 returned a mismatched chain, token, or input amount: "+directionCheck.mismatches.join(",");
  else if(!stepInspection.valid)q.error="Relay v3 transaction payload inspection failed: "+String(stepInspection.reason);
  else if(!outputValid)q.error="Relay v3 output amount is missing or invalid.";
+ await recordProviderCircuitResult("relay",q.quote_verified===true,q.error);
  return q;
 }
 
@@ -43,11 +57,12 @@ async function simulateUnsignedOrder(transaction:string){
  try{
   const r=await fetch(SOL_RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:"six-leg-read-only-simulation",method:"simulateTransaction",params:[transaction,{encoding:"base64",commitment:"confirmed",sigVerify:false,replaceRecentBlockhash:true,innerInstructions:false}]}),signal:AbortSignal.timeout(15000)});
   const b:any=await r.json().catch(()=>({}));
-  if(!r.ok||b?.error)return {attempted:true,ok:false,http_status:r.status,error:b?.error?.message??"Solana simulation RPC failed",units_consumed:null,logs:[]};
+  if(!r.ok||b?.error){const error=b?.error?.message??"Solana simulation RPC failed";await recordProviderCircuitResult("solana_rpc",false,error);return {attempted:true,ok:false,http_status:r.status,error,units_consumed:null,logs:[]};}
   const value=b?.result?.value;
-  if(!value)return {attempted:true,ok:false,http_status:r.status,error:"Solana simulation returned no result value",units_consumed:null,logs:[]};
+  if(!value){await recordProviderCircuitResult("solana_rpc",false,"Solana simulation returned no result value");return {attempted:true,ok:false,http_status:r.status,error:"Solana simulation returned no result value",units_consumed:null,logs:[]};}
+  await recordProviderCircuitResult("solana_rpc",value.err===null,value.err===null?undefined:JSON.stringify(value.err));
   return {attempted:true,ok:value.err===null,http_status:r.status,error:value.err??null,units_consumed:value.unitsConsumed??null,logs:Array.isArray(value.logs)?value.logs.slice(0,8).map((line:string)=>String(line).slice(0,240)):[],context_slot:b?.result?.context?.slot??null,signature_verification_performed:false,recent_blockhash_replaced:true,note:"Unsigned transaction simulated only; no signing, broadcast, approval, or swap submission."};
- }catch(e){return {attempted:true,ok:false,error:e instanceof Error?e.message:String(e),units_consumed:null,logs:[]};}
+ }catch(e){await recordProviderCircuitResult("solana_rpc",false,e instanceof Error?e.message:String(e));return {attempted:true,ok:false,error:e instanceof Error?e.message:String(e),units_consumed:null,logs:[]};}
 }
 async function loadMarketReferenceSnapshot(){
  return {
@@ -111,8 +126,9 @@ async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean)
    simulation_ok:simulationOk,unsigned_transaction_built:true,sdk_quote_succeeded:true
   };
   const validation=validateLeg1DbcEvidence(evidence,{direction,input_raw:amountRaw,max_age_seconds:60,max_slippage_bps:50});
+  await recordProviderCircuitResult("meteora_dbc",validation.verified,validation.verified?undefined:JSON.stringify(validation));
   return {ok:validation.verified,...evidence,validation,actual_input_raw:String(quote.actualInputAmount??amountRaw),amount_left_raw:String(quote.amountLeft??"0"),unsigned_simulation:simulated,sole_market_source:"Meteora DBC",external_market_reference_required:false,signing_enabled:false,broadcasting_enabled:false};
- }catch(e){return {ok:false,error:e instanceof Error?e.message:String(e),sole_market_source:"Meteora DBC"};}
+ }catch(e){await recordProviderCircuitResult("meteora_dbc",false,e instanceof Error?e.message:String(e));return {ok:false,error:e instanceof Error?e.message:String(e),sole_market_source:"Meteora DBC"};}
 }
 async function jup(input:string,output:string,amount:string,key:string,id:string){
  const u=new URL("https://api.jup.ag/swap/v2/order");
@@ -154,6 +170,7 @@ async function jup(input:string,output:string,amount:string,key:string,id:string
   transaction_created:transactionReady,read_only_simulation:simulation,wallet_order_validation:validation
  });
  q.quote_verified=validation.verified&&curveConsistency;
+ await recordProviderCircuitResult("jupiter",q.quote_verified===true,q.quote_verified?undefined:"Jupiter order or Meteora DBC consistency check failed");
  q.wallet_bound_order=true;q.taker_wallet=SW;q.wallet_order_constructed=transactionReady;q.read_only_simulation=simulation;q.wallet_order_validation=validation;
  if(!q.quote_verified)q.error="Jupiter order failed DBC same-pool consistency or wallet-order validation: "+validation.failedChecks.join(",");
  return q;
@@ -240,6 +257,7 @@ Deno.serve(async(req:Request)=>{
    const sellImpactBps=Number.isFinite(sellRate)&&Number.isFinite(sellSmallRate)&&sellSmallRate>0&&sellRate<=sellSmallRate?Math.round((sellSmallRate-sellRate)/sellSmallRate*10000):null;
    const sellLeg=normalize(stage,"PonsFamily eth_call",RH,RH,NBB,USDG,bRaw.toString(),cRaw.toString(),"pons-family:"+CURVE+":block:"+blockNo+":sell",[],{observed_block:blockNo,observed_at:new Date(ponsBlockTime*1000).toISOString(),state_age_seconds:ponsAge,minimum_output_raw:sellMin.toString(),min_output_raw:sellMin.toString(),protected_output_raw:sellProtected.toString(),protected_simulation_passed:sellProtected>=sellMin,price_impact_bps:sellImpactBps,price_impact_source:"same_pons_curve_small_trade_reference",fee_schedule:{verified:true,base_fee_bps:feeBaseBps,creator_tax_bps:feeCreatorBps,total_fee_bps:feeTotalBps,source:"PonsFamily on-chain feeBps()/creatorTaxBps() getters",fees_already_included_in_curve_quote_output:true,additional_fee_deduction_required:false},market_price_source:"PonsFamily launchpad only",curve:CURVE});
    sellLeg.quote_verified=sellLeg.quote_verified&&sellProtected>=sellMin&&sellImpactBps!==null&&ponsAge<=60;
+   await recordProviderCircuitResult("pons_family",sellLeg.quote_verified===true,sellLeg.quote_verified?undefined:"PonsFamily sell quote, protection or impact check failed");
    legs.push(sellLeg);
    stage="return_usdg_to_nbb";
    const [usdgBalanceHex,usdgAllowanceHex]=await Promise.all([
@@ -260,6 +278,7 @@ Deno.serve(async(req:Request)=>{
    const buyImpactBps=Number.isFinite(buyRate)&&Number.isFinite(buySmallRate)&&buySmallRate>0&&buyRate<=buySmallRate?Math.round((buySmallRate-buyRate)/buySmallRate*10000):null;
    const buyLeg=normalize(stage,"PonsFamily eth_call",RH,RH,USDG,NBB,cRaw.toString(),dRaw.toString(),"pons-family:"+CURVE+":block:"+blockNo+":buy",[],{observed_block:blockNo,observed_at:new Date(ponsBlockTime*1000).toISOString(),state_age_seconds:ponsAge,minimum_output_raw:buyMin.toString(),min_output_raw:buyMin.toString(),protected_output_raw:buyProtected.toString(),protected_simulation_passed:buyProtected>=buyMin,price_impact_bps:buyImpactBps,price_impact_source:"same_pons_curve_small_trade_reference",fee_schedule:{verified:true,base_fee_bps:feeBaseBps,creator_tax_bps:feeCreatorBps,total_fee_bps:feeTotalBps,source:"PonsFamily on-chain feeBps()/creatorTaxBps() getters",fees_already_included_in_curve_quote_output:true,additional_fee_deduction_required:false},market_price_source:"PonsFamily launchpad only",curve:CURVE});
    buyLeg.quote_verified=buyLeg.quote_verified&&buyProtected>=buyMin&&buyImpactBps!==null&&ponsAge<=60;
+   await recordProviderCircuitResult("pons_family",buyLeg.quote_verified===true,buyLeg.quote_verified?undefined:"PonsFamily buy quote, protection or impact check failed");
    legs.push(buyLeg);
    stage="return_nbb_to_nbd";const e=await relay(RH,SOL,RW,SW,NBB,NBD,dRaw.toString(),rk,stage);legs.push(e);
   if(!e.quote_verified)throw new Error("Relay return quote unavailable or wallet identity unverified.");
@@ -306,5 +325,5 @@ Deno.serve(async(req:Request)=>{
   const diagnosticCycle={starting_usdc:usd,indicative_final_usdc:quoteReturn,final_usdc_after_bonus:null,system_net_after_subsidy_usdc:null,participant_profit_is_platform_subsidized:true,system_result_label:"PARTICIPANT_BONUS_NOT_YET_SIZED"};
   const sixLegQuoteLinkageReady=identity&&continuity&&legs.length===6;
   return response({ok:identity&&continuity,evaluator:"round_cycle_diagnostic_quote_audit",version:7,status:identity&&continuity?"SIX_QUOTES_COLLECTED_DIAGNOSTIC_ONLY":"QUOTE_OR_CONTINUITY_FAILED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,valuation_gates:valuationGates,market_valuation_ok:marketValuationOk,legs,cost_audit:costAudit,relay_fee_diagnostics:relayDiag,allowance_readiness:allowanceReadiness,diagnostic_cycle:diagnosticCycle,central_wallet_nbd_bonus:bonus,six_leg_quote_linkage_ready:sixLegQuoteLinkageReady,six_leg_settlement_receipts_verified:false,checks:{all_six_quotes_present:legs.length===6,all_asset_identities_verified:identity,amount_continuity_verified:continuity,all_curve_valuations_verified:marketValuationOk},execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false,warning:"This is quote-only evidence. Meteora DBC is the sole USDC/NBD source; PonsFamily is the sole NBB/USDG source. Relay route quotes do not prove finalized cross-chain settlement. Central-wallet bonus remains separate and blocked until actual Leg 5 receipts and verified costs exist."});
- }catch(e){return response({ok:false,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:"PARTIAL_DIAGNOSTIC",read_only:true,diagnostic_only:true,market_reference_snapshot:market,failed_stage:stage,partial_legs:legs,allowance_readiness:allowanceReadiness,error:e instanceof Error?e.message:String(e),execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});}
+ }catch(e){const message=e instanceof Error?e.message:String(e);if(stage==="entry_usdc_to_nbd"||stage==="return_nbd_to_usdc")await recordProviderCircuitResult("jupiter",false,message);if(stage==="entry_nbd_to_nbb"||stage==="return_nbb_to_nbd")await recordProviderCircuitResult("relay",false,message);if(stage.startsWith("pons_")||stage==="entry_nbb_to_usdg"||stage==="return_usdg_to_nbb")await recordProviderCircuitResult("pons_family",false,message);return response({ok:false,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:"PARTIAL_DIAGNOSTIC",read_only:true,diagnostic_only:true,market_reference_snapshot:market,failed_stage:stage,partial_legs:legs,allowance_readiness:allowanceReadiness,error:message,execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});}
 });
