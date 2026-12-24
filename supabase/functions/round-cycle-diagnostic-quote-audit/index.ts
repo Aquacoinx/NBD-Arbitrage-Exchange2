@@ -149,7 +149,7 @@ async function loadMarketReferenceSnapshot(){
   for(const x of bySource.values()){
    const e=x.verification_evidence??{},observed=Date.parse(x.observed_at??""),expires=Date.parse(x.expires_at??"");
    const age=Number.isFinite(observed)?Math.max(0,Math.floor((Date.now()-observed)/1000)):null;
-   const fresh=Number.isFinite(expires)&&expires>Date.now();
+   const fresh=Number.isFinite(expires)&&expires>Date.now()&&Number.isFinite(observed)&&observed<=Date.now()&&(Date.now()-observed)<=600000;
    selected.push({token:t.symbol,chain_id:Number(x.chain_id),token_address:x.token_address,price_usd:x.price_usd,liquidity_usd:x.liquidity_usd??e.liquidity_usd??e.reserve_in_usd??null,volume_24h_usd:e.volume_24h_usd??null,source:x.source,source_quote_id:x.source_quote_id,observed_at:x.observed_at,expires_at:x.expires_at,age_seconds:age,is_fresh:fresh,status:x.status,verification_method:x.verification_method,is_independently_verified:x.status==="verified"&&x.verification_method==="independent_market_quote_verifier",quality_classification:e.quality_classification??"UNKNOWN",eligible_for_cross_check:e.eligible_for_cross_check===true,transactions_24h:e.transactions_24h??null,source_independent:e.source_independent===true,token_identity_verified:e.token_identity_verified===true});
   }
  }
@@ -171,7 +171,7 @@ async function loadMarketReferenceSnapshot(){
  });
  if(curveChecks.some(x=>!x.verified))blockers.push("One or more bonding-curve executable-size simulations are missing or failed.");
 
- return {ok:true,status:"reference_snapshot_only",read_only:true,independent_attestation:false,executable_quotes:false,checked_at:new Date().toISOString(),minimum_liquidity_usd:null,minimum_volume_24h_usd:null,prelaunch_policy:"BONDING_CURVE_SIMULATION_REQUIRED_VOLUME_DEFERRED_UNTIL_POST_LAUNCH",observations:selected,bonding_curve_checks:curveChecks,blockers};
+ return {ok:true,status:"reference_snapshot_only",read_only:true,independent_attestation:false,executable_quotes:false,checked_at:new Date().toISOString(),minimum_liquidity_usd:null,minimum_volume_24h_usd:null,prelaunch_policy:"BONDING_CURVE_SIMULATION_REQUIRED_VOLUME_DEFERRED_UNTIL_POST_LAUNCH",observations:selected,bonding_curve_checks:curveChecks,post_launch_volume_monitoring:{enabled:true,applies_when:"POST_LAUNCH",minimum_volume_24h_usd:100,volume_is_not_a_prelaunch_swap_eligibility_requirement:true,observations:selected.map((x:any)=>({token:x.token,source:x.source,volume_24h_usd:x.volume_24h_usd,transactions_24h:x.transactions_24h}))},blockers};
 }
 function relayFeeDiagnostics(legs:any[]){
  const categories=["gas","relayer","relayerGas","relayerService","app","subsidized"];
