@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54";
 import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
+import { validateBondingCurveEvidence, type BondingCurveSimulationEvidence } from "../_shared/bonding-curve-evidence.ts";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
 const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168",NBB="0xfc786a3d29753aea901020c628e57354a1361690",CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b",RPC="https://rpc.mainnet.chain.robinhood.com";
@@ -29,7 +30,7 @@ function deriveNbdMarketReference(snapshot:any){
   x?.verification_method==="independent_market_quote_verifier"&&
   x?.is_independently_verified===true&&x?.source_independent===true&&
   x?.token_identity_verified===true&&x?.eligible_for_cross_check===true&&
-  Number(x?.liquidity_usd)>=1000&&Number(x?.volume_24h_usd)>=100&&
+  
   Number.isFinite(Number(x?.price_usd))&&Number(x.price_usd)>0&&
   typeof x?.source==="string"&&x.source.trim()!==""&&
   typeof x?.source_quote_id==="string"&&x.source_quote_id.trim()!==""
@@ -37,7 +38,7 @@ function deriveNbdMarketReference(snapshot:any){
  const bySource=new Map<string,any>();
  for(const row of eligible)if(!bySource.has(row.source))bySource.set(row.source,row);
  const refs=[...bySource.values()];
- if(refs.length<2)return {verified:false,price_usd:null,source_count:refs.length,sources:refs.map((x:any)=>x.source),reason:"At least two fresh, distinct, independently verified NBD market sources meeting liquidity and volume thresholds are required."};
+ if(refs.length<2)return {verified:false,price_usd:null,source_count:refs.length,sources:refs.map((x:any)=>x.source),reason:"At least two fresh, distinct, independently verified NBD market-price sources are required; pre-launch volume and conventional pool-liquidity thresholds are not applicable to bonding-curve assets."};
  const prices=refs.map((x:any)=>Number(x.price_usd)).sort((a:number,b:number)=>a-b);
  const mid=prices.length%2?prices[(prices.length-1)/2]:(prices[prices.length/2-1]+prices[prices.length/2])/2;
  return {verified:true,price_usd:mid,source_count:refs.length,sources:refs.map((x:any)=>({source:x.source,source_quote_id:x.source_quote_id,price_usd:x.price_usd,observed_at:x.observed_at,liquidity_usd:x.liquidity_usd,volume_24h_usd:x.volume_24h_usd}))};
@@ -112,8 +113,21 @@ async function loadMarketReferenceSnapshot(){
  const blockers:string[]=[];
  if(!selected.length)blockers.push("No market-reference registry rows were returned for configured route tokens.");
  for(const t of expected){if(!selected.some(x=>x.token===t.symbol&&x.is_fresh))blockers.push(t.symbol+" has no fresh market-reference observation.");}
- if(selected.some(x=>x.token==="NBD"&&!x.eligible_for_cross_check))blockers.push("NBD market reference is below cross-check activity thresholds.");if(selected.some(x=>x.token==="NBB"&&Number(x.volume_24h_usd??0)<=0))blockers.push("NBB reference pool reports zero 24h volume; displayed price is not evidence of executable liquidity.");
- return {ok:true,status:"reference_snapshot_only",read_only:true,independent_attestation:false,executable_quotes:false,checked_at:new Date().toISOString(),minimum_liquidity_usd:1000,minimum_volume_24h_usd:100,observations:selected,blockers};
+ const curveEvidence = Array.isArray((rows as any).bonding_curve_simulations) ? (rows as any).bonding_curve_simulations : [];
+ const curveChecks = [
+  { protocol:"meteora_dbc" as const, pool:"3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3", token:NBD, quote:USDC },
+  { protocol:"pons_v2" as const, pool:CURVE, token:NBB, quote:USDG }
+ ].map((expected:any) => {
+  const item = curveEvidence.find((x:any) => x?.protocol === expected.protocol);
+  if (!item) return { protocol:expected.protocol, verified:false, failed_checks:["PROTOCOL_NATIVE_SIMULATION_EVIDENCE_MISSING"] };
+  return validateBondingCurveEvidence(item as BondingCurveSimulationEvidence, {
+   protocol:expected.protocol, pool_address:expected.pool, token_address:expected.token,
+   quote_token_address:expected.quote, max_age_seconds:600
+  });
+ });
+ if(curveChecks.some(x=>!x.verified))blockers.push("One or more bonding-curve executable-size simulations are missing or failed.");
+
+ return {ok:true,status:"reference_snapshot_only",read_only:true,independent_attestation:false,executable_quotes:false,checked_at:new Date().toISOString(),minimum_liquidity_usd:null,minimum_volume_24h_usd:null,prelaunch_policy:"BONDING_CURVE_SIMULATION_REQUIRED_VOLUME_DEFERRED_UNTIL_POST_LAUNCH",observations:selected,bonding_curve_checks:curveChecks,blockers};
 }
 function relayFeeDiagnostics(legs:any[]){
  const categories=["gas","relayer","relayerGas","relayerService","app","subsidized"];
