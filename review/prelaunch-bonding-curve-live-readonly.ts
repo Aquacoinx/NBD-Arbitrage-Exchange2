@@ -1,4 +1,4 @@
-import { Connection, PublicKey } from "npm:@solana/web3.js@1.98.4";
+import { Connection, PublicKey, VersionedTransaction } from "npm:@solana/web3.js@1.98.4";
 import { DynamicBondingCurveClient, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
 import BN from "npm:bn.js@5.2.1";
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
@@ -12,6 +12,7 @@ const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
 const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
 const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
 const WALLET = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
+const SOL_WALLET = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const curveAbi = parseAbi([
   "function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)",
   "function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)",
@@ -54,6 +55,105 @@ async function safeJson(url: string) {
   const response = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
   if (!response.ok) throw new Error(`HTTP ${response.status} for ${new URL(url).hostname}`);
   return await response.json();
+}
+
+async function solanaRpc(method: string, params: unknown[]) {
+  const response = await fetch(SOL_RPC, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(25000)
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.error) throw new Error(JSON.stringify({ method, status: response.status, error: body.error ?? null }));
+  return body.result;
+}
+async function solanaTokenBalance(mint: string): Promise<bigint> {
+  const connection = new Connection(SOL_RPC, "confirmed");
+  const accounts = await connection.getParsedTokenAccountsByOwner(new PublicKey(SOL_WALLET), { mint: new PublicKey(mint) });
+  return accounts.value.reduce((total, item) => total + BigInt(item.account.data.parsed.info.tokenAmount.amount), 0n);
+}
+function hasIndependentNbdReferences(items: any[]): boolean {
+  const sources = new Set(items.map((item) => String(item.source ?? "")));
+  const pools = new Set(items.map((item) => String(item.pool ?? "").toLowerCase()));
+  return items.length >= 2 && sources.size >= 2 && pools.size >= 2;
+}
+function median(values: number[]): number | null {
+  const sorted = values.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw: string, nbdSide: "input" | "output", nbdReferences: any[]) {
+  try {
+    const url = new URL("https://api.jup.ag/swap/v2/order");
+    url.searchParams.set("inputMint", inputMint);
+    url.searchParams.set("outputMint", outputMint);
+    url.searchParams.set("amount", amountRaw);
+    url.searchParams.set("taker", SOL_WALLET);
+    const response = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(25000) });
+    const quote = await response.json().catch(() => null);
+    if (!response.ok || !quote) return { quote_ok: false, execution_ready: false, http_status: response.status, error: quote?.error ?? "JUPITER_ORDER_FAILED" };
+    const inputAmount = String(quote.inAmount ?? "");
+    const outputAmount = String(quote.outAmount ?? "0");
+    const minimumOutput = String(quote.otherAmountThreshold ?? "0");
+    const outputRaw = BigInt(outputAmount);
+    const minimumRaw = BigInt(minimumOutput);
+    const slippageBps = Number(quote.slippageBps);
+    const impactRaw = quote.priceImpact ?? quote.priceImpactPct;
+    const priceImpact = impactRaw == null ? Number.NaN : Number(impactRaw);
+    const transaction = typeof quote.transaction === "string" ? quote.transaction : "";
+    let feePayer: string | null = null;
+    let simulation: any = { ok: false, error: "UNSIGNED_TRANSACTION_NOT_RETURNED", units_consumed: null };
+    if (transaction) {
+      const bytes = Uint8Array.from(atob(transaction), (character) => character.charCodeAt(0));
+      const decoded = VersionedTransaction.deserialize(bytes);
+      feePayer = decoded.message.staticAccountKeys[0]?.toBase58() ?? null;
+      const simulated = await solanaRpc("simulateTransaction", [transaction, {
+        encoding: "base64", commitment: "confirmed", sigVerify: false,
+        replaceRecentBlockhash: true, maxSupportedTransactionVersion: 0, innerInstructions: false
+      }]);
+      simulation = { ok: simulated?.value?.err === null, error: simulated?.value?.err ?? null, units_consumed: simulated?.value?.unitsConsumed ?? null, logs: simulated?.value?.logs ?? [] };
+    }
+    const requestId = quote.requestId ?? quote.quoteId ?? null;
+    const tokenMatch = quote.inputMint === inputMint && quote.outputMint === outputMint && inputAmount === amountRaw;
+    const minimumOutputProtected = minimumRaw > 0n && minimumRaw < outputRaw && slippageBps > 0 && slippageBps <= 10000;
+    const impactValid = Number.isFinite(priceImpact) && priceImpact >= 0 && priceImpact <= 100;
+    const outUsdValue = Number(quote.outUsdValue);
+    const inUsdValue = Number(quote.inUsdValue);
+    const providerNbdUsd = nbdSide === "output" ? outUsdValue : inUsdValue;
+    const nbdAmountRaw = nbdSide === "output" ? outputRaw : BigInt(amountRaw);
+    const referencePrice = hasIndependentNbdReferences(nbdReferences) ? median(nbdReferences.map((item) => Number(item.price_usd))) : null;
+    const referenceValueUsd = referencePrice === null ? null : Number(nbdAmountRaw) / 1e6 * referencePrice;
+    const differenceBps = referenceValueUsd !== null && referenceValueUsd > 0 && Number.isFinite(providerNbdUsd)
+      ? Math.round(Math.abs(providerNbdUsd - referenceValueUsd) / referenceValueUsd * 10000) : null;
+    const independentReferenceVerified = referencePrice !== null && referenceValueUsd !== null && differenceBps !== null && differenceBps <= 100;
+    const takerMatches = feePayer === SOL_WALLET && (quote.taker == null || quote.taker === SOL_WALLET);
+    const quoteOk = tokenMatch && Boolean(requestId) && typeof quote.router === "string" && quote.router.length > 0 &&
+      outputRaw > 0n && minimumOutputProtected && impactValid && outUsdValue > 0 && transaction.length > 0 && takerMatches;
+    return {
+      quote_ok: quoteOk,
+      execution_ready: quoteOk && simulation.ok && independentReferenceVerified,
+      http_status: response.status, request_id: requestId,
+      input_mint: quote.inputMint ?? null, output_mint: quote.outputMint ?? null,
+      input_amount_raw: inputAmount, output_amount_raw: outputAmount, minimum_output_raw: minimumOutput,
+      slippage_bps: Number.isFinite(slippageBps) ? slippageBps : null,
+      price_impact: Number.isFinite(priceImpact) ? priceImpact : null,
+      out_usd_value: Number.isFinite(outUsdValue) ? outUsdValue : null,
+      in_usd_value: Number.isFinite(inUsdValue) ? inUsdValue : null,
+      router: quote.router ?? null, taker_matches_central_wallet: takerMatches,
+      transaction_returned: transaction.length > 0, transaction_fee_payer: feePayer,
+      unsigned_simulation: simulation,
+      independent_nbd_reference: {
+        verified: independentReferenceVerified, reference_price_usd: referencePrice,
+        reference_value_usd: referenceValueUsd,
+        provider_value_usd: Number.isFinite(providerNbdUsd) ? providerNbdUsd : null,
+        difference_bps: differenceBps
+      },
+      signing_enabled: false, broadcasting_enabled: false
+    };
+  } catch (error) {
+    return { quote_ok: false, execution_ready: false, error: error instanceof Error ? error.message : String(error), signing_enabled: false, broadcasting_enabled: false };
+  }
 }
 
 const dbcResult: Record<string, unknown> = {};
@@ -254,7 +354,16 @@ try {
   market.error = error instanceof Error ? error.message : String(error);
 }
 result.independent_market_references = market;
-result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true;
+const nbdReferences = Array.isArray(market.references?.NBD) ? market.references.NBD : [];
+const jupiterLeg1 = await jupiterOrderLeg(USDC, NBD, "300000", "output", nbdReferences);
+result.jupiter_leg1_usdc_to_nbd = jupiterLeg1;
+await new Promise((resolve) => setTimeout(resolve, 2300));
+const nbdWalletBalance = await solanaTokenBalance(NBD);
+const jupiterLeg6 = nbdWalletBalance > 100n
+  ? await jupiterOrderLeg(NBD, USDC, (nbdWalletBalance / 100n).toString(), "input", nbdReferences)
+  : { quote_ok: null, execution_ready: false, status: "BLOCKED_NO_NBD_INVENTORY", nbd_balance_raw: nbdWalletBalance.toString(), signing_enabled: false, broadcasting_enabled: false };
+result.jupiter_leg6_nbd_to_usdc = jupiterLeg6;
+result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true && jupiterLeg1.execution_ready === true && jupiterLeg6.execution_ready === true;
 result.execution_authorized = false;
 result.signing_enabled = false;
 result.broadcasting_enabled = false;
@@ -262,4 +371,4 @@ result.approvals_enabled = false;
 result.swaps_enabled = false;
 result.funds_moved = false;
 console.log(JSON.stringify(result, null, 2));
-if (dbcResult.ok !== true || ponsResult.ok !== true) Deno.exit(1);
+if (dbcResult.ok !== true || ponsResult.ok !== true || jupiterLeg1.quote_ok !== true) Deno.exit(1);
