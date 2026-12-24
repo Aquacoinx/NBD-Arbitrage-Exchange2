@@ -2,6 +2,7 @@ import { Connection, PublicKey, VersionedTransaction } from "npm:@solana/web3.js
 import { DynamicBondingCurveClient, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
 import BN from "npm:bn.js@5.2.1";
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
+import { validatePonsFamilyQuote, calculateNbdBonusByExactDbcQuote } from "../supabase/functions/_shared/six-leg-market-policy.ts";
 
 const SOL_RPC = "https://api.mainnet-beta.solana.com";
 const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
@@ -40,8 +41,8 @@ async function evm(method: string, params: unknown[] = []) {
   if (!response.ok || body.error) throw new Error(`${method}: ${body.error?.message ?? response.status}`);
   return body.result;
 }
-async function ethCall(to: string, data: string, from?: string) {
-  return await evm("eth_call", [from ? { to, data, from } : { to, data }, "latest"]);
+async function ethCall(to: string, data: string, from?: string, blockTag: string = "latest") {
+  return await evm("eth_call", [from ? { to, data, from } : { to, data }, blockTag]);
 }
 async function readDecimals(address: string) {
   const data = encodeFunctionData({ abi: erc20Abi, functionName: "decimals" });
@@ -66,7 +67,7 @@ async function solanaTokenBalance(mint: string): Promise<bigint> {
   const accounts = await connection.getParsedTokenAccountsByOwner(new PublicKey(SOL_WALLET), { mint: new PublicKey(mint) });
   return accounts.value.reduce((total, item) => total + BigInt(item.account.data.parsed.info.tokenAmount.amount), 0n);
 }
-async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw: string, nbdSide: "input" | "output") {
+async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw: string, nbdSide: "input" | "output", curveQuote: { output_raw: string; minimum_output_raw: string; price_impact_bps: number | null }) {
   try {
     const url = new URL("https://api.jup.ag/swap/v2/order");
     url.searchParams.set("inputMint", inputMint);
@@ -83,8 +84,8 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
     const outputRaw = BigInt(outputAmount);
     const minimumRaw = BigInt(minimumOutput);
     const slippageBps = Number(quote.slippageBps);
-    const impactRaw = quote.priceImpact ?? quote.priceImpactPct;
-    const priceImpact = impactRaw == null ? Number.NaN : Number(impactRaw);
+    // DBC, not Jupiter metadata, is the NBD price/impact authority.
+    const priceImpact = curveQuote.price_impact_bps === null ? Number.NaN : curveQuote.price_impact_bps / 100;
     const transaction = typeof quote.transaction === "string" ? quote.transaction : "";
     let feePayer: string | null = null;
     let simulation: any = { ok: false, error: "UNSIGNED_TRANSACTION_NOT_RETURNED", units_consumed: null };
@@ -104,7 +105,7 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
     const impactValid = Number.isFinite(priceImpact) && priceImpact >= 0 && priceImpact <= 100;
     const outUsdValue = Number(quote.outUsdValue);
     const inUsdValue = Number(quote.inUsdValue);
-    const providerTradeUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
+    const providerTradeUsd = null;
     const nbdAmountRaw = nbdSide === "output" ? outputRaw : BigInt(amountRaw);
     const nbdAmount = Number(nbdAmountRaw) / 1e6;
     const nbdExecutionValueUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
@@ -112,7 +113,13 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
       ? nbdExecutionValueUsd / nbdAmount : null;
     // The Meteora DBC curve is the sole NBD/USDC market. Jupiter is checked against
     // the same configured curve below; no separate NBD market reference is required.
-    const valuationReady = impactValid && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0;
+    const curveOutput = BigInt(curveQuote.output_raw);
+    const curveDifferenceBps = curveOutput > 0n
+      ? Number((outputRaw >= curveOutput ? outputRaw - curveOutput : curveOutput - outputRaw) * 10000n / curveOutput)
+      : null;
+    const curveQuoteConsistent = curveDifferenceBps !== null && curveDifferenceBps <= 50 &&
+      BigInt(curveQuote.minimum_output_raw) > 0n && BigInt(curveQuote.minimum_output_raw) < curveOutput;
+    const valuationReady = impactValid && curveQuoteConsistent;
     const takerMatches = feePayer === SOL_WALLET && (quote.taker == null || quote.taker === SOL_WALLET);
     const quoteOk = tokenMatch && Boolean(requestId) && typeof quote.router === "string" && quote.router.length > 0 &&
       outputRaw > 0n && minimumOutputProtected && transaction.length > 0 && takerMatches;
@@ -126,7 +133,12 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
       price_impact: Number.isFinite(priceImpact) ? priceImpact : null,
       price_impact_valid: impactValid,
       valuation_ready: valuationReady,
-      valuation_source: "configured_meteora_dbc_curve_with_jupiter_same_pool_consistency_check",
+      valuation_source: "meteora_dbc_only",
+      dbc_same_pool_output_raw: curveQuote.output_raw,
+      dbc_same_pool_minimum_output_raw: curveQuote.minimum_output_raw,
+      dbc_same_pool_price_impact_bps: curveQuote.price_impact_bps,
+      jupiter_dbc_output_difference_bps: curveDifferenceBps,
+      jupiter_dbc_consistency_verified: curveQuoteConsistent,
       nbd_amount: nbdAmount,
       nbd_execution_value_usd: Number.isFinite(nbdExecutionValueUsd) && nbdExecutionValueUsd > 0 ? nbdExecutionValueUsd : null,
       nbd_implied_price_usd: nbdImpliedPriceUsd,
@@ -136,7 +148,8 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
       transaction_returned: transaction.length > 0, transaction_fee_payer: feePayer,
       unsigned_simulation: simulation,
       independent_nbd_reference_required: false,
-      provider_trade_value_usd: Number.isFinite(providerTradeUsd) ? providerTradeUsd : null,
+      provider_trade_value_usd: null,
+      external_nbd_market_price_used: false,
       signing_enabled: false, broadcasting_enabled: false
     };
   } catch (error) {
@@ -144,7 +157,10 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
   }
 }
 
+const nbdWalletBalance = await solanaTokenBalance(NBD);
 const dbcResult: Record<string, unknown> = {};
+let dbcBuyQuote: { input_raw: string; output_raw: string; minimum_output_raw: string; price_impact_bps: number | null } | null = null;
+let dbcSellQuote: { input_raw: string; output_raw: string; minimum_output_raw: string; price_impact_bps: number | null } | null = null;
 try {
   const connection = new Connection(SOL_RPC, "confirmed");
   const client = new DynamicBondingCurveClient(connection);
@@ -159,6 +175,8 @@ try {
   assert(baseMint === NBD && quoteMint === USDC, "Meteora DBC pool/base/quote mint identity mismatch.");
   const slot = await connection.getSlot("confirmed");
   const blockTime = await connection.getBlockTime(slot);
+  assert(blockTime !== null && Date.now() / 1000 - blockTime >= 0 && Date.now() / 1000 - blockTime <= 60,
+    "Meteora DBC state is older than the 60-second freshness limit.");
   const activationType = Number(config.activationType);
   const currentPoint = activationType === 0 ? slot : activationType === 1 ? blockTime : null;
   assert(currentPoint !== null && Number.isSafeInteger(currentPoint) && currentPoint > 0, "Unsupported activationType or unavailable current slot/time.");
@@ -166,50 +184,71 @@ try {
   assert(Number.isSafeInteger(activationPoint) && activationPoint > 0, "Invalid DBC activationPoint.");
   assert(currentPoint >= activationPoint, "Meteora DBC pool has not reached its activation point.");
   const transferFees = await getSwapQuoteTransferFees(connection, config, { baseMint: new PublicKey(NBD) });
-  const inputRaw = 300000n;
-  const quote = client.pool.swapQuote({
-    virtualPool, config, swapBaseForQuote: false, amountIn: new BN(inputRaw.toString()),
-    currentPoint: new BN(String(currentPoint)), slippageBps: 50, ...transferFees
-  });
-  const quoteFields = quote as unknown as Record<string, unknown>;
-  const quoteRaw = (...keys: string[]) => {
-    const value = keys.map(key => quoteFields[key]).find(candidate => candidate !== undefined && candidate !== null);
-    assert(value !== undefined && value !== null, `Meteora SDK quote field missing: ${keys.join("/")}; returned keys: ${Object.keys(quoteFields).join(",")}`);
+  const quoteRaw = (quote: unknown, ...keys: string[]) => {
+    const fields = quote as Record<string, unknown>;
+    const value = keys.map(key => fields[key]).find(candidate => candidate !== undefined && candidate !== null);
+    assert(value !== undefined && value !== null, `Meteora DBC SDK quote field missing: ${keys.join("/")}`);
     return BigInt(typeof value === "bigint" ? value : String(value));
   };
-  Object.assign(dbcResult, {
-    pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
-    slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
-    activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
-    sdk_quote_keys: Object.keys(quoteFields),
-    sdk_quote_preview: Object.fromEntries(Object.entries(quoteFields).map(([key, value]) => [
-      key, typeof value === "bigint" ? value.toString() : value && typeof value === "object" ? String(value) : value
-    ]))
+  const quoteExact = (inputRaw: bigint, swapBaseForQuote: boolean) => client.pool.swapQuote({
+    virtualPool, config, swapBaseForQuote, amountIn: new BN(inputRaw.toString()),
+    currentPoint: new BN(String(currentPoint)), slippageBps: 50, ...transferFees
   });
-  const outputRaw = quoteRaw("outputAmount", "output_amount", "amountOut", "amount_out", "outAmount");
-  const minimumOutputRaw = quoteRaw("minimumAmountOut", "minimum_amount_out", "minAmountOut", "min_amount_out");
-  const actualInputRaw = quoteRaw("actualInputAmount", "actual_input_amount", "amountIn", "amount_in");
-  const tradingFeeRaw = quoteRaw("tradingFee");
-  const protocolFeeRaw = quoteRaw("protocolFee");
-  const referralFeeRaw = quoteRaw("referralFee");
-  assert(outputRaw > 0n, "Meteora DBC SDK returned non-positive output.");
-  assert(minimumOutputRaw > 0n && minimumOutputRaw < outputRaw, "Meteora DBC SDK returned invalid minimum output.");
-  dbcResult.ok = true;
+  const summarize = (inputRaw: bigint, swapBaseForQuote: boolean) => {
+    const exact = quoteExact(inputRaw, swapBaseForQuote);
+    const outputRaw = quoteRaw(exact, "outputAmount", "output_amount", "amountOut", "amount_out", "outAmount");
+    const minimumRaw = quoteRaw(exact, "minimumAmountOut", "minimum_amount_out", "minAmountOut", "min_amount_out");
+    const actualInputRaw = quoteRaw(exact, "actualInputAmount", "actual_input_amount", "amountIn", "amount_in");
+    const tradingFeeRaw = quoteRaw(exact, "tradingFee");
+    const protocolFeeRaw = quoteRaw(exact, "protocolFee");
+    const referralFeeRaw = quoteRaw(exact, "referralFee");
+    assert(outputRaw > 0n && minimumRaw > 0n && minimumRaw < outputRaw, "Meteora DBC exact-size quote or minimum output is invalid.");
+    const smallInput = inputRaw / 1000n > 0n ? inputRaw / 1000n : 1n;
+    const smallQuote = quoteExact(smallInput, swapBaseForQuote);
+    const smallOutput = quoteRaw(smallQuote, "outputAmount", "output_amount", "amountOut", "amount_out", "outAmount");
+    const exactRate = Number(outputRaw) / Number(inputRaw);
+    const smallRate = Number(smallOutput) / Number(smallInput);
+    const impact = Number.isFinite(exactRate) && Number.isFinite(smallRate) && smallRate > 0 && exactRate <= smallRate
+      ? Math.round((smallRate - exactRate) / smallRate * 10000) : null;
+    return {
+      input_raw: inputRaw.toString(), output_raw: outputRaw.toString(), minimum_output_raw: minimumRaw.toString(),
+      actual_input_raw: actualInputRaw.toString(), trading_fee_raw: tradingFeeRaw.toString(),
+      protocol_fee_raw: protocolFeeRaw.toString(), referral_fee_raw: referralFeeRaw.toString(),
+      price_impact_bps: impact, price_impact_source: "same_meteora_dbc_curve_small_trade_reference",
+      small_reference_input_raw: smallInput.toString(), small_reference_output_raw: smallOutput.toString(),
+      sdk_quote_succeeded: true
+    };
+  };
+  const buy = summarize(300000n, false); // Leg 1: exact 0.30 USDC input.
+  const sellInput = nbdWalletBalance / 100n;
+  assert(sellInput > 0n, "Leg 6 DBC sell probe blocked: central NBD inventory is unavailable.");
+  const sell = summarize(sellInput, true); // Leg 6: exact NBD input; same DBC pool, reverse direction.
+  dbcBuyQuote = { input_raw: buy.input_raw, output_raw: buy.output_raw, minimum_output_raw: buy.minimum_output_raw, price_impact_bps: buy.price_impact_bps };
+  dbcSellQuote = { input_raw: sell.input_raw, output_raw: sell.output_raw, minimum_output_raw: sell.minimum_output_raw, price_impact_bps: sell.price_impact_bps };
+  const buyOk = buy.price_impact_bps !== null && buy.price_impact_bps <= 10000;
+  const sellOk = sell.price_impact_bps !== null && sell.price_impact_bps <= 10000;
   Object.assign(dbcResult, {
+    ok: buyOk && sellOk,
     pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
-    slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
+    slot, block_time: blockTime, observed_at: new Date(blockTime * 1000).toISOString(),
+    state_age_seconds: Math.max(0, Math.floor(Date.now() / 1000 - blockTime)),
+    activation_type: activationType === 0 ? "slot" : "timestamp",
     activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
-    input_raw: inputRaw.toString(), output_raw: outputRaw.toString(),
-    minimum_output_raw: minimumOutputRaw.toString(), actual_input_raw: actualInputRaw.toString(),
-    trading_fee_raw: tradingFeeRaw.toString(), protocol_fee_raw: protocolFeeRaw.toString(),
-    referral_fee_raw: referralFeeRaw.toString(), current_epoch: transferFees.currentEpoch?.toString() ?? null,
-    transfer_hook_pool: found.isTransferHookPool
+    usdc_to_nbd: buy, nbd_to_usdc: sell,
+    transfer_fee_epoch: transferFees.currentEpoch?.toString() ?? null,
+    transfer_hook_pool: found.isTransferHookPool,
+    sole_market_source: "Meteora DBC",
+    external_nbd_market_reference_required: false,
+    reverse_leg_6_amount_is_linked_to_leg_5: false,
+    reverse_leg_6_amount_note: "Uses a bounded central-wallet NBD probe amount; it is not represented as the actual Leg 5 output."
   });
 } catch (error) {
   dbcResult.ok = false;
   dbcResult.error = error instanceof Error ? error.message : String(error);
 }
 result.meteora_dbc = dbcResult;
+result.meteora_dbc_usdc_to_nbd = dbcBuyQuote;
+result.meteora_dbc_nbd_to_usdc = dbcSellQuote;
 
 const ponsResult: Record<string, unknown> = {};
 try {
@@ -217,6 +256,10 @@ try {
     evm("eth_chainId"), evm("eth_blockNumber"), evm("eth_getCode", [CURVE, "latest"]),
     evm("eth_getCode", [NBB, "latest"]), evm("eth_getCode", [USDG, "latest"])
   ]);
+  const blockData = await evm("eth_getBlockByNumber", [block, false]);
+  const ponsBlockTime = Number(BigInt(blockData.timestamp));
+  const ponsStateAgeSeconds = Math.floor(Date.now() / 1000 - ponsBlockTime);
+  assert(ponsStateAgeSeconds >= 0 && ponsStateAgeSeconds <= 60, "PonsFamily curve state is older than the 60-second freshness limit.");
   assert(Number(BigInt(chain)) === 4663, "Robinhood Chain ID mismatch.");
   assert(curveCode !== "0x" && nbbCode !== "0x" && usdgCode !== "0x", "Curve/token contract code missing.");
   const sourceResponse = await fetch(`https://repo.sourcify.dev/4663/${CURVE}/metadata.json`, { signal: AbortSignal.timeout(10000) });
@@ -226,9 +269,9 @@ try {
     verifiedContractName = metadata?.settings?.compilationTarget ? Object.values(metadata.settings.compilationTarget)[0] as string : null;
   }
   const [pairRaw, tokenRaw, nativeRaw, quoteDecimals, tokenDecimals] = await Promise.all([
-    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "pairToken" })),
-    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "token" })),
-    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "isNativeQuote" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "pairToken" }), undefined, block),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "token" }), undefined, block),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "isNativeQuote" }), undefined, block),
     readDecimals(USDG), readDecimals(NBB)
   ]);
   const pairToken = `0x${String(pairRaw).slice(-40)}`;
@@ -253,12 +296,12 @@ try {
   let sellSimulationStatus = "blocked_existing_nbb_balance_or_allowance_insufficient";
   if (sellInput > 0n) {
     const quoteData = encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellInput, 0n, WALLET] });
-    const quoteResult = await ethCall(CURVE, quoteData, WALLET);
+    const quoteResult = await ethCall(CURVE, quoteData, WALLET, block);
     const quoteOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: quoteResult }));
     assert(quoteOutput > 0n, "Pons V2 sell quote returned no positive output.");
     const minOut = quoteOutput * (10000n - slippageBps) / 10000n;
     const protectedData = encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellInput, minOut, WALLET] });
-    const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
+    const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET, block), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
     const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: protectedResult }));
     assert(protectedOutput >= minOut, "Pons V2 protected sell simulation returned less than minQuoteOut.");
     sellOutputRaw = quoteOutput.toString(); sellMinimumOutputRaw = minOut.toString(); sellGasEstimate = String(gas);
@@ -283,16 +326,33 @@ try {
     buySimulationStatus = "read_only_linked_protected_min_output_simulation_passed";
   }
   const handoffExact = sellOutputRaw !== null && linkedBuyInput.toString() === sellOutputRaw;
+  const sellSmallInput = sellInput > 1000n ? sellInput / 1000n : 1n;
+  const sellSmallRaw = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: await ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellSmallInput, 0n, WALLET] }), WALLET, block) }));
+  const buySmallInput = linkedBuyInput > 1000n ? linkedBuyInput / 1000n : 1n;
+  const buySmallRaw = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: await ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [buySmallInput, 0n, WALLET] }), WALLET, block) }));
+  const sellRate = sellOutputRaw && sellInput > 0n ? Number(BigInt(sellOutputRaw)) / Number(sellInput) : NaN;
+  const sellSmallRate = sellSmallInput > 0n ? Number(sellSmallRaw) / Number(sellSmallInput) : NaN;
+  const sellImpactBps = Number.isFinite(sellRate) && Number.isFinite(sellSmallRate) && sellSmallRate > 0 && sellRate <= sellSmallRate
+    ? Math.round((sellSmallRate - sellRate) / sellSmallRate * 10000) : null;
+  const buyRate = buyOutputRaw && linkedBuyInput > 0n ? Number(BigInt(buyOutputRaw)) / Number(linkedBuyInput) : NaN;
+  const buySmallRate = buySmallInput > 0n ? Number(buySmallRaw) / Number(buySmallInput) : NaN;
+  const buyImpactBps = Number.isFinite(buyRate) && Number.isFinite(buySmallRate) && buySmallRate > 0 && buyRate <= buySmallRate
+    ? Math.round((buySmallRate - buyRate) / buySmallRate * 10000) : null;
   ponsResult.ok = true;
   Object.assign(ponsResult, {
     chain_id: Number(BigInt(chain)), block: BigInt(block).toString(), curve: CURVE,
+    block_time: ponsBlockTime, state_age_seconds: ponsStateAgeSeconds,
+    observed_at: new Date(ponsBlockTime * 1000).toISOString(),
     verified_contract_name: verifiedContractName, token: token, pair_token: pairToken,
+    sole_market_source: "PonsFamily launchpad",
+    external_nbb_or_usdg_market_reference_required: false,
+    fee_breakdown: { verified: false, base_fee_raw: null, creator_fee_raw: null, total_fee_raw: null, source: null, status: "PONS_ONCHAIN_FEE_GETTER_NOT_YET_VERIFIED" },
     native_quote_flag: String(nativeRaw), quote_decimals: quoteDecimals, token_decimals: tokenDecimals,
     central_wallet_usdg_balance_raw: balance.toString(), central_wallet_usdg_allowance_raw: allowance.toString(),
     central_wallet_nbb_balance_raw: nbbBalance.toString(), central_wallet_nbb_allowance_raw: nbbAllowance.toString(),
     slippage_tolerance_bps: Number(slippageBps),
-    sell: { input_nbb_raw: sellInput.toString(), output_usdg_raw: sellOutputRaw, minimum_usdg_out_raw: sellMinimumOutputRaw, gas_estimate: sellGasEstimate, simulation_status: sellSimulationStatus },
-    buy: { input_usdg_raw: linkedBuyInput.toString(), output_nbb_raw: buyOutputRaw, minimum_nbb_out_raw: buyMinimumOutputRaw, gas_estimate: buyGasEstimate, simulation_status: buySimulationStatus },
+    sell: { input_nbb_raw: sellInput.toString(), output_usdg_raw: sellOutputRaw, minimum_usdg_out_raw: sellMinimumOutputRaw, gas_estimate: sellGasEstimate, simulation_status: sellSimulationStatus, price_impact_bps: sellImpactBps, price_impact_source: "same_pons_curve_small_trade_reference" },
+    buy: { input_usdg_raw: linkedBuyInput.toString(), output_nbb_raw: buyOutputRaw, minimum_nbb_out_raw: buyMinimumOutputRaw, gas_estimate: buyGasEstimate, simulation_status: buySimulationStatus, price_impact_bps: buyImpactBps, price_impact_source: "same_pons_curve_small_trade_reference" },
     usdg_handoff: { leg3_output_raw: sellOutputRaw, leg4_input_raw: linkedBuyInput.toString(), exact_match: handoffExact },
     execution_ready: sellSimulationStatus === "read_only_protected_min_output_simulation_passed" && buySimulationStatus === "read_only_linked_protected_min_output_simulation_passed" && handoffExact,
     state_mutation: false
@@ -304,54 +364,121 @@ try {
 result.pons_v2 = ponsResult;
 
 const ponsSell = (ponsResult as any).sell ?? {};
+const ponsBuy = (ponsResult as any).buy ?? {};
 const ponsSellInputRaw = String(ponsSell.input_nbb_raw ?? "");
 const ponsSellOutputRaw = String(ponsSell.output_usdg_raw ?? "");
+// Correct decimal-only parsing: ordinary raw integers must match /^\\d+$/.
 const ponsSellInput = /^\\d+$/.test(ponsSellInputRaw) ? BigInt(ponsSellInputRaw) : 0n;
 const ponsSellOutput = /^\\d+$/.test(ponsSellOutputRaw) ? BigInt(ponsSellOutputRaw) : 0n;
 const ponsNbbPriceUsdg = ponsSellInput > 0n && ponsSellOutput > 0n
   ? Number(ponsSellOutput) * 1e12 / Number(ponsSellInput)
   : null;
-const ponsNbbPriceReady = ponsResult.ok === true
-  && ponsSell.simulation_status === "read_only_protected_min_output_simulation_passed"
-  && ponsNbbPriceUsdg !== null && Number.isFinite(ponsNbbPriceUsdg) && ponsNbbPriceUsdg > 0;
+const ponsSellEvidence = {
+  direction: "NBB_TO_USDG" as const, chain_id: Number((ponsResult as any).chain_id ?? 0),
+  curve: String((ponsResult as any).curve ?? ""), base_token: NBB, quote_token: USDG,
+  input_token: NBB, output_token: USDG, input_raw: ponsSellInputRaw, output_raw: ponsSellOutputRaw,
+  minimum_output_raw: String(ponsSell.minimum_usdg_out_raw ?? ""), input_decimals: 18, output_decimals: 6,
+  fee_base_raw: null, fee_creator_raw: null, fee_total_raw: null, fee_schedule_verified: false, fee_source: null,
+  price_impact_bps: ponsSell.price_impact_bps ?? null, price_impact_source: ponsSell.price_impact_source ?? null,
+  observed_at: String((ponsResult as any).observed_at ?? ""), block_number: String((ponsResult as any).block ?? ""),
+  quote_method: "pons_family_eth_call" as const,
+  protected_simulation_succeeded: ponsSell.simulation_status === "read_only_protected_min_output_simulation_passed",
+  quote_id: "pons-family-live-eth-call-sell"
+};
+const ponsBuyEvidence = {
+  direction: "USDG_TO_NBB" as const, chain_id: Number((ponsResult as any).chain_id ?? 0),
+  curve: String((ponsResult as any).curve ?? ""), base_token: NBB, quote_token: USDG,
+  input_token: USDG, output_token: NBB, input_raw: String(ponsBuy.input_usdg_raw ?? ""), output_raw: String(ponsBuy.output_nbb_raw ?? ""),
+  minimum_output_raw: String(ponsBuy.minimum_nbb_out_raw ?? ""), input_decimals: 6, output_decimals: 18,
+  fee_base_raw: null, fee_creator_raw: null, fee_total_raw: null, fee_schedule_verified: false, fee_source: null,
+  price_impact_bps: ponsBuy.price_impact_bps ?? null, price_impact_source: ponsBuy.price_impact_source ?? null,
+  observed_at: String((ponsResult as any).observed_at ?? ""), block_number: String((ponsResult as any).block ?? ""),
+  quote_method: "pons_family_eth_call" as const,
+  protected_simulation_succeeded: ponsBuy.simulation_status === "read_only_linked_protected_min_output_simulation_passed",
+  quote_id: "pons-family-live-eth-call-buy"
+};
+const ponsSellValidation = validatePonsFamilyQuote(ponsSellEvidence, { direction: "NBB_TO_USDG", input_raw: ponsSellInputRaw });
+const ponsBuyValidation = validatePonsFamilyQuote(ponsBuyEvidence, { direction: "USDG_TO_NBB", input_raw: String(ponsBuy.input_usdg_raw ?? "") });
+const ponsNbbPriceReady = (ponsResult as any).ok === true &&
+  ponsSellValidation.verified && ponsBuyValidation.verified && ponsNbbPriceUsdg !== null &&
+  Number.isFinite(ponsNbbPriceUsdg) && ponsNbbPriceUsdg > 0;
 result.pons_nbb_usdg_valuation = {
   ok: ponsNbbPriceReady,
-  source: "PonsV2BondingCurve exact-input NBB-to-USDG sell simulation",
-  curve: CURVE,
-  nbb_token: NBB,
-  quote_token: USDG,
-  input_nbb_raw: ponsSellInputRaw || null,
-  output_usdg_raw: ponsSellOutputRaw || null,
+  source: "PonsFamily launchpad curve only",
+  curve: CURVE, nbb_token: NBB, quote_token: USDG,
+  input_nbb_raw: ponsSellInputRaw || null, output_usdg_raw: ponsSellOutputRaw || null,
   price_usdg_per_nbb: ponsNbbPriceUsdg,
-  minimum_usdg_out_raw: ponsSell.minimum_usdg_out_raw ?? null,
-  simulation_status: ponsSell.simulation_status ?? "unavailable",
+  sell_price_impact_bps: ponsSell.price_impact_bps ?? null,
+  buy_price_impact_bps: ponsBuy.price_impact_bps ?? null,
+  sell_validation: ponsSellValidation,
+  buy_validation: ponsBuyValidation,
   external_price_sources_required: false,
-  usd_conversion_claimed: false
+  usd_conversion_claimed: false,
+  fee_breakdown_verified: false,
+  readiness_note: "PonsFamily exact-size prices and impacts are calculated; valuation remains blocked until on-chain fee getter evidence is verified."
 };
 result.valuation_gates = {
   nbd: {
-    ok: dbcResult.ok === true,
+    ok: dbcResult.ok === true && dbcBuyQuote !== null && dbcSellQuote !== null,
     source: "Meteora DBC bonding curve only",
     pool: DBC_POOL,
-    external_market_or_Jupiter_reference_required: false
+    usdc_to_nbd_exact_size_verified: dbcBuyQuote !== null && dbcBuyQuote.price_impact_bps !== null,
+    nbd_to_usdc_exact_size_verified: dbcSellQuote !== null && dbcSellQuote.price_impact_bps !== null,
+    external_market_reference_required: false
   },
-  nbb: {
+  nbb_usdg: {
     ok: ponsNbbPriceReady,
-    source: "Pons V2 bonding curve only",
+    source: "PonsFamily launchpad only",
     curve: CURVE,
+    nbb_to_usdg_verified: ponsSellValidation.verified,
+    usdg_to_nbb_verified: ponsBuyValidation.verified,
     external_market_reference_required: false
   }
 };
-const jupiterLeg1 = await jupiterOrderLeg(USDC, NBD, "300000", "output");
+const jupiterLeg1 = dbcBuyQuote
+  ? await jupiterOrderLeg(USDC, NBD, dbcBuyQuote.input_raw, "output", dbcBuyQuote)
+  : { quote_ok: false, execution_ready: false, error: "MISSING_METEORA_DBC_ENTRY_QUOTE" };
 result.jupiter_leg1_usdc_to_nbd = jupiterLeg1;
 await new Promise((resolve) => setTimeout(resolve, 2300));
-const nbdWalletBalance = await solanaTokenBalance(NBD);
-const jupiterLeg6 = nbdWalletBalance > 100n
-  ? await jupiterOrderLeg(NBD, USDC, (nbdWalletBalance / 100n).toString(), "input")
-  : { quote_ok: null, execution_ready: false, status: "BLOCKED_NO_NBD_INVENTORY", nbd_balance_raw: nbdWalletBalance.toString(), signing_enabled: false, broadcasting_enabled: false };
+const jupiterLeg6 = dbcSellQuote
+  ? await jupiterOrderLeg(NBD, USDC, dbcSellQuote.input_raw, "input", dbcSellQuote)
+  : { quote_ok: false, execution_ready: false, status: "BLOCKED_NO_DBC_EXIT_QUOTE", nbd_balance_raw: nbdWalletBalance.toString(), signing_enabled: false, broadcasting_enabled: false };
 result.jupiter_leg6_nbd_to_usdc = jupiterLeg6;
 
-result.overall_ok = dbcResult.ok === true;
+// Legs 2 and 5 still require live source/destination settlement routes and receipt linkage.
+// Do not infer either leg from wallet inventory or a stored route description.
+result.cross_chain_legs = {
+  leg2_nbd_to_nbb: { quote_verified: false, settlement_receipts_verified: false, status: "BLOCKED_NO_LIVE_ROUTE_AND_RECEIPT_EVIDENCE" },
+  leg5_nbb_to_nbd: { quote_verified: false, settlement_receipts_verified: false, status: "BLOCKED_NO_LIVE_ROUTE_AND_RECEIPT_EVIDENCE" }
+};
+result.six_leg_linkage_ready = false;
+result.central_wallet_nbd_bonus = {
+  verified: false,
+  status: "BLOCKED_MISSING_LINKED_LEG_5_OUTPUT_AND_VERIFIED_ALL_IN_COSTS",
+  sizing_method: "minimum NBD amount found by binary search using exact-size Meteora DBC NBD_TO_USDC SDK quotes",
+  target_return_bps_range: [200, 500],
+  required_bonus_nbd_raw: null,
+  verified_cost_usdc_raw: null,
+  final_usdc_after_bonus_raw: null,
+  failed_checks: [
+    "Leg 5 finalized NBD output is not yet available.",
+    "Final participant NBD-to-USDC amount must be linked to the actual Leg 5 output.",
+    "Gas and provider costs must be verified and valued in USDC before sizing the subsidy.",
+    "Central-wallet NBD inventory must be checked against the exact DBC bonus quote."
+  ],
+  execution_enabled: false,
+  funds_moved: false
+};
+result.market_valuation_ok = dbcResult.ok === true && ponsNbbPriceReady &&
+  (jupiterLeg1 as any).execution_ready === true && (jupiterLeg6 as any).execution_ready === true;
+result.overall_ok = result.market_valuation_ok && result.six_leg_linkage_ready &&
+  (result.central_wallet_nbd_bonus as any).verified === true;
+result.execution_authorized = false;
+result.signing_enabled = false;
+result.broadcasting_enabled = false;
+result.approvals_enabled = false;
+result.swaps_enabled = false;
+result.funds_moved = false;
 result.execution_authorized = false;
 result.signing_enabled = false;
 result.broadcasting_enabled = false;
@@ -359,4 +486,4 @@ result.approvals_enabled = false;
 result.swaps_enabled = false;
 result.funds_moved = false;
 console.log(JSON.stringify(result, null, 2));
-if (dbcResult.ok !== true) Deno.exit(1);
+if (result.overall_ok !== true) Deno.exit(1);
