@@ -9,6 +9,7 @@ const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
 const DBC_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const NBD = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
+const PONS_V2_FACTORY = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
 const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
 const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
 const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
@@ -19,7 +20,18 @@ const curveAbi = parseAbi([
   "function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)",
   "function pairToken() view returns(address)",
   "function token() view returns(address)",
-  "function isNativeQuote() view returns(bool)"
+  "function isNativeQuote() view returns(bool)",
+  "function factory() view returns(address)",
+  "function getReserves() view returns(uint256 quoteReserve,uint256 tokenReserve)",
+  "function realQuoteReserve() view returns(uint256)",
+  "function sellableTokens() view returns(uint256)",
+  "function graduated() view returns(bool)",
+  "function readyToGraduate() view returns(bool)",
+  "function feeBps() view returns(uint256)",
+  "function creatorTaxBps() view returns(uint256)"
+]);
+const ponsFactoryAbi = parseAbi([
+  "function getLaunchedToken(address token) view returns ((address token,address curve,address deployer,address creatorFeeRecipient,address pairToken,uint256 graduationThreshold,uint24 poolFee,int24 tickSpacing,uint16 creatorTaxBps,bool buybackEnabled,uint8 phase,uint256 sweptQuote,uint256 sweptTokens,uint256 sweptAt,bool exists))"
 ]);
 const erc20Abi = parseAbi([
   "function decimals() view returns(uint8)",
@@ -321,43 +333,88 @@ result.meteora_dbc = dbcResult;
 
 const ponsResult: Record<string, unknown> = {};
 try {
-  const [chain, block, curveCode, nbbCode, usdgCode] = await Promise.all([
+  const [chain, block, curveCode, nbbCode, usdgCode, factoryCode] = await Promise.all([
     evm("eth_chainId"), evm("eth_blockNumber"), evm("eth_getCode", [CURVE, "latest"]),
-    evm("eth_getCode", [NBB, "latest"]), evm("eth_getCode", [USDG, "latest"])
+    evm("eth_getCode", [NBB, "latest"]), evm("eth_getCode", [USDG, "latest"]),
+    evm("eth_getCode", [PONS_V2_FACTORY, "latest"])
   ]);
   assert(Number(BigInt(chain)) === 4663, "Robinhood Chain ID mismatch.");
-  assert(curveCode !== "0x" && nbbCode !== "0x" && usdgCode !== "0x", "Curve/token contract code missing.");
-  const sourceResponse = await fetch(`https://repo.sourcify.dev/4663/${CURVE}/metadata.json`, { signal: AbortSignal.timeout(10000) });
-  let verifiedContractName: string | null = null;
-  if (sourceResponse.ok) {
-    const metadata = await sourceResponse.json();
-    verifiedContractName = metadata?.settings?.compilationTarget ? Object.values(metadata.settings.compilationTarget)[0] as string : null;
-  }
-  const [pairRaw, tokenRaw, nativeRaw, quoteDecimals, tokenDecimals] = await Promise.all([
+  assert(curveCode !== "0x" && nbbCode !== "0x" && usdgCode !== "0x" && factoryCode !== "0x", "Pons V2 curve, factory or token contract code missing.");
+  const [factoryRaw, pairRaw, tokenRaw, nativeRaw, quoteDecimals, tokenDecimals, reservesRaw,
+    realQuoteRaw, sellableRaw, graduatedRaw, readyRaw, feeRaw, creatorTaxRaw] = await Promise.all([
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "factory" })),
     ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "pairToken" })),
     ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "token" })),
     ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "isNativeQuote" })),
-    readDecimals(USDG), readDecimals(NBB)
+    readDecimals(USDG), readDecimals(NBB),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "getReserves" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "realQuoteReserve" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "sellableTokens" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "graduated" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "readyToGraduate" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "feeBps" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "creatorTaxBps" }))
   ]);
-  const pairToken = `0x${String(pairRaw).slice(-40)}`;
-  const token = `0x${String(tokenRaw).slice(-40)}`;
+  const curveFactory = "0x" + String(factoryRaw).slice(-40);
+  const pairToken = "0x" + String(pairRaw).slice(-40);
+  const token = "0x" + String(tokenRaw).slice(-40);
+  assert(curveFactory.toLowerCase() === PONS_V2_FACTORY.toLowerCase(), "NBB curve is not wired to the official Pons V2 launch factory.");
   assert(pairToken.toLowerCase() === USDG.toLowerCase(), "Pons curve pairToken is not the configured USDG token.");
   assert(token.toLowerCase() === NBB.toLowerCase(), "Pons curve token is not the configured NBB token.");
   assert(BigInt(nativeRaw) === 0n, "Pons curve reports native quote; configured USDG quote is incorrect.");
   assert(quoteDecimals === 6 && tokenDecimals === 18, "Pons quote/token decimals mismatch.");
-  assert(!verifiedContractName || verifiedContractName === "PonsV2BondingCurve", "Sourcify contract name is not PonsV2BondingCurve.");
+
+  const launchData = encodeFunctionData({ abi: ponsFactoryAbi, functionName: "getLaunchedToken", args: [NBB] });
+  const launchDecoded: any = decodeFunctionResult({ abi: ponsFactoryAbi, functionName: "getLaunchedToken", data: await ethCall(PONS_V2_FACTORY, launchData) });
+  const launch = Array.isArray(launchDecoded) && launchDecoded.length === 1 ? launchDecoded[0] : launchDecoded;
+  const launchField = (name: string, index: number) => launch?.[name] ?? launch?.[index];
+  const launchExists = launchField("exists", 14) === true || BigInt(launchField("exists", 14) ?? 0) === 1n;
+  const launchCurve = String(launchField("curve", 1) ?? "");
+  const launchToken = String(launchField("token", 0) ?? "");
+  const launchPair = String(launchField("pairToken", 4) ?? "");
+  const launchPhase = Number(BigInt(launchField("phase", 10) ?? 255));
+  assert(launchExists && launchToken.toLowerCase() === NBB.toLowerCase() &&
+    launchCurve.toLowerCase() === CURVE.toLowerCase() && launchPair.toLowerCase() === USDG.toLowerCase(),
+    "Pons V2 factory launch record does not bind this NBB token to the configured curve and USDG quote.");
+  assert(launchPhase === 0, "NBB is no longer in the Pons V2 pre-graduation bonding-curve phase.");
+
   const [balance, allowance, nbbBalance, nbbAllowance] = await Promise.all([
     readUint(USDG, "balanceOf", [WALLET]),
     readUint(USDG, "allowance", [WALLET, CURVE]),
     readUint(NBB, "balanceOf", [WALLET]),
     readUint(NBB, "allowance", [WALLET, CURVE])
   ]);
+  const [reservesDecoded, realQuoteDecoded, sellableDecoded, graduatedDecoded, readyDecoded, feeDecoded, creatorTaxDecoded] = [
+    decodeFunctionResult({ abi: curveAbi, functionName: "getReserves", data: reservesRaw }),
+    decodeFunctionResult({ abi: curveAbi, functionName: "realQuoteReserve", data: realQuoteRaw }),
+    decodeFunctionResult({ abi: curveAbi, functionName: "sellableTokens", data: sellableRaw }),
+    decodeFunctionResult({ abi: curveAbi, functionName: "graduated", data: graduatedRaw }),
+    decodeFunctionResult({ abi: curveAbi, functionName: "readyToGraduate", data: readyRaw }),
+    decodeFunctionResult({ abi: curveAbi, functionName: "feeBps", data: feeRaw }),
+    decodeFunctionResult({ abi: curveAbi, functionName: "creatorTaxBps", data: creatorTaxRaw })
+  ];
+  const quoteReserve = BigInt((reservesDecoded as any)[0]);
+  const tokenReserve = BigInt((reservesDecoded as any)[1]);
+  const realQuoteReserve = BigInt(realQuoteDecoded as any);
+  const sellableTokens = BigInt(sellableDecoded as any);
+  const feeBps = BigInt(feeDecoded as any);
+  const creatorTaxBps = BigInt(creatorTaxDecoded as any);
+  assert(quoteReserve > 0n && tokenReserve > 0n && realQuoteReserve > 0n && sellableTokens > 0n,
+    "Pons V2 curve has no positive executable reserve/depth.");
+  assert(graduatedDecoded === false && readyDecoded === false, "Pons V2 curve is graduated or ready to graduate; curve trading is not eligible.");
+  assert(feeBps >= 0n && creatorTaxBps >= 0n && feeBps + creatorTaxBps < 10000n,
+    "Pons V2 fee policy is invalid or consumes the entire quote amount.");
+  const spotPriceUsdgPerNbb = (Number(quoteReserve) / 1e6) / (Number(tokenReserve) / 1e18);
+  assert(Number.isFinite(spotPriceUsdgPerNbb) && spotPriceUsdgPerNbb > 0,
+    "Pons V2 reserve-derived spot price is unavailable.");
+
   const slippageBps = 50n;
   const sellCapacity = nbbBalance < nbbAllowance ? nbbBalance : nbbAllowance;
   const sellInput = sellCapacity / 100n;
   let sellOutputRaw: string | null = null;
   let sellMinimumOutputRaw: string | null = null;
   let sellGasEstimate: string | null = null;
+  let sellProtectedOutputRaw: string | null = null;
   let sellSimulationStatus = "blocked_existing_nbb_balance_or_allowance_insufficient";
   if (sellInput > 0n) {
     const quoteData = encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellInput, 0n, WALLET] });
@@ -369,13 +426,15 @@ try {
     const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
     const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: protectedResult }));
     assert(protectedOutput >= minOut, "Pons V2 protected sell simulation returned less than minQuoteOut.");
-    sellOutputRaw = quoteOutput.toString(); sellMinimumOutputRaw = minOut.toString(); sellGasEstimate = String(gas);
+    sellOutputRaw = quoteOutput.toString(); sellMinimumOutputRaw = minOut.toString();
+    sellProtectedOutputRaw = protectedOutput.toString(); sellGasEstimate = String(gas);
     sellSimulationStatus = "read_only_protected_min_output_simulation_passed";
   }
   const linkedBuyInput = sellOutputRaw === null ? 0n : BigInt(sellOutputRaw);
   let buyOutputRaw: string | null = null;
   let buyMinimumOutputRaw: string | null = null;
   let buyGasEstimate: string | null = null;
+  let buyProtectedOutputRaw: string | null = null;
   let buySimulationStatus = "blocked_linked_usdg_output_or_balance_or_allowance_unavailable";
   if (linkedBuyInput > 0n && balance >= linkedBuyInput && allowance >= linkedBuyInput) {
     const quoteData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [linkedBuyInput, 0n, WALLET] });
@@ -387,22 +446,53 @@ try {
     const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
     const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: protectedResult }));
     assert(protectedOutput >= minOut, "Pons V2 linked protected buy simulation returned less than minTokensOut.");
-    buyOutputRaw = quoteOutput.toString(); buyMinimumOutputRaw = minOut.toString(); buyGasEstimate = String(gas);
+    buyOutputRaw = quoteOutput.toString(); buyMinimumOutputRaw = minOut.toString();
+    buyProtectedOutputRaw = protectedOutput.toString(); buyGasEstimate = String(gas);
     buySimulationStatus = "read_only_linked_protected_min_output_simulation_passed";
   }
   const handoffExact = sellOutputRaw !== null && linkedBuyInput.toString() === sellOutputRaw;
+  const sellInputUi = Number(sellInput) / 1e18;
+  const sellOutputUi = sellOutputRaw === null ? 0 : Number(sellOutputRaw) / 1e6;
+  const buyInputUi = Number(linkedBuyInput) / 1e6;
+  const buyOutputUi = buyOutputRaw === null ? 0 : Number(buyOutputRaw) / 1e18;
+  const sellExecutionPrice = sellInputUi > 0 && sellOutputUi > 0 ? sellOutputUi / sellInputUi : null;
+  const buyExecutionPrice = buyOutputUi > 0 && buyInputUi > 0 ? buyInputUi / buyOutputUi : null;
+  const sellPriceDeviationPct = sellExecutionPrice !== null ? ((spotPriceUsdgPerNbb - sellExecutionPrice) / spotPriceUsdgPerNbb) * 100 : null;
+  const buyPriceDeviationPct = buyExecutionPrice !== null ? ((buyExecutionPrice - spotPriceUsdgPerNbb) / spotPriceUsdgPerNbb) * 100 : null;
+  const roundTripRecoveryPct = sellInputUi > 0 && buyOutputUi > 0 ? (buyOutputUi / sellInputUi) * 100 : null;
   ponsResult.ok = true;
   Object.assign(ponsResult, {
+    protocol: "PonsFamily Pons V2 per-token bonding curve",
     chain_id: Number(BigInt(chain)), block: BigInt(block).toString(), curve: CURVE,
-    verified_contract_name: verifiedContractName, token: token, pair_token: pairToken,
-    native_quote_flag: String(nativeRaw), quote_decimals: quoteDecimals, token_decimals: tokenDecimals,
+    pons_v2_factory: PONS_V2_FACTORY, curve_factory: curveFactory,
+    pons_family_launch_record_verified: true, launch_phase: launchPhase, launch_exists: launchExists,
+    token: token, pair_token: pairToken, native_quote_flag: String(nativeRaw),
+    quote_decimals: quoteDecimals, token_decimals: tokenDecimals,
+    quote_reserve_raw: quoteReserve.toString(), real_quote_reserve_raw: realQuoteReserve.toString(),
+    token_reserve_raw: tokenReserve.toString(), sellable_tokens_raw: sellableTokens.toString(),
+    spot_price_usdg_per_nbb: spotPriceUsdgPerNbb,
+    base_curve_fee_bps: Number(feeBps), creator_tax_bps: Number(creatorTaxBps),
+    total_configured_quote_fee_bps: Number(feeBps + creatorTaxBps),
     central_wallet_usdg_balance_raw: balance.toString(), central_wallet_usdg_allowance_raw: allowance.toString(),
     central_wallet_nbb_balance_raw: nbbBalance.toString(), central_wallet_nbb_allowance_raw: nbbAllowance.toString(),
     slippage_tolerance_bps: Number(slippageBps),
-    sell: { input_nbb_raw: sellInput.toString(), output_usdg_raw: sellOutputRaw, minimum_usdg_out_raw: sellMinimumOutputRaw, gas_estimate: sellGasEstimate, simulation_status: sellSimulationStatus },
-    buy: { input_usdg_raw: linkedBuyInput.toString(), output_nbb_raw: buyOutputRaw, minimum_nbb_out_raw: buyMinimumOutputRaw, gas_estimate: buyGasEstimate, simulation_status: buySimulationStatus },
+    sell: {
+      input_nbb_raw: sellInput.toString(), output_usdg_raw: sellOutputRaw, minimum_usdg_out_raw: sellMinimumOutputRaw,
+      protected_usdg_raw: sellProtectedOutputRaw, execution_price_usdg_per_nbb: sellExecutionPrice,
+      effective_price_deviation_from_curve_spot_pct: sellPriceDeviationPct,
+      gas_estimate: sellGasEstimate, simulation_status: sellSimulationStatus
+    },
+    buy: {
+      input_usdg_raw: linkedBuyInput.toString(), output_nbb_raw: buyOutputRaw, minimum_nbb_out_raw: buyMinimumOutputRaw,
+      protected_nbb_raw: buyProtectedOutputRaw, execution_price_usdg_per_nbb: buyExecutionPrice,
+      effective_price_deviation_from_curve_spot_pct: buyPriceDeviationPct,
+      gas_estimate: buyGasEstimate, simulation_status: buySimulationStatus
+    },
     usdg_handoff: { leg3_output_raw: sellOutputRaw, leg4_input_raw: linkedBuyInput.toString(), exact_match: handoffExact },
-    execution_ready: sellSimulationStatus === "read_only_protected_min_output_simulation_passed" && buySimulationStatus === "read_only_linked_protected_min_output_simulation_passed" && handoffExact,
+    round_trip_nbb_recovery_pct: roundTripRecoveryPct,
+    round_trip_nbb_loss_pct: roundTripRecoveryPct === null ? null : 100 - roundTripRecoveryPct,
+    protected_simulations_passed: sellSimulationStatus === "read_only_protected_min_output_simulation_passed" && buySimulationStatus === "read_only_linked_protected_min_output_simulation_passed" && handoffExact,
+    execution_ready: false, execution_authorized: false, external_market_reference_required: false,
     state_mutation: false
   });
 } catch (error) {
@@ -414,8 +504,8 @@ result.pons_v2 = ponsResult;
 const ponsSell = (ponsResult as any).sell ?? {};
 const ponsSellInputRaw = String(ponsSell.input_nbb_raw ?? "");
 const ponsSellOutputRaw = String(ponsSell.output_usdg_raw ?? "");
-const ponsSellInput = /^\\d+$/.test(ponsSellInputRaw) ? BigInt(ponsSellInputRaw) : 0n;
-const ponsSellOutput = /^\\d+$/.test(ponsSellOutputRaw) ? BigInt(ponsSellOutputRaw) : 0n;
+const ponsSellInput = /^\d+$/.test(ponsSellInputRaw) ? BigInt(ponsSellInputRaw) : 0n;
+const ponsSellOutput = /^\d+$/.test(ponsSellOutputRaw) ? BigInt(ponsSellOutputRaw) : 0n;
 const ponsNbbPriceUsdg = ponsSellInput > 0n && ponsSellOutput > 0n
   ? Number(ponsSellOutput) * 1e12 / Number(ponsSellInput)
   : null;
@@ -424,7 +514,7 @@ const ponsNbbPriceReady = ponsResult.ok === true
   && ponsNbbPriceUsdg !== null && Number.isFinite(ponsNbbPriceUsdg) && ponsNbbPriceUsdg > 0;
 result.pons_nbb_usdg_valuation = {
   ok: ponsNbbPriceReady,
-  source: "PonsV2BondingCurve exact-input NBB-to-USDG sell simulation",
+  source: "PonsFamily Pons V2 per-token bonding curve exact-input NBB-to-USDG simulation",
   curve: CURVE,
   nbb_token: NBB,
   quote_token: USDG,
@@ -434,7 +524,11 @@ result.pons_nbb_usdg_valuation = {
   minimum_usdg_out_raw: ponsSell.minimum_usdg_out_raw ?? null,
   simulation_status: ponsSell.simulation_status ?? "unavailable",
   external_price_sources_required: false,
-  usd_conversion_claimed: false
+  usd_conversion_claimed: false,
+  external_market_reference_required: false,
+  curve_identity_verified: ponsResult.pons_family_launch_record_verified === true,
+  spot_price_usdg_per_nbb: ponsResult.spot_price_usdg_per_nbb ?? null,
+  execution_price_deviation_from_spot_pct: ponsSell.effective_price_deviation_from_curve_spot_pct ?? null
 };
 result.valuation_gates = {
   nbd: {
@@ -445,7 +539,7 @@ result.valuation_gates = {
   },
   nbb: {
     ok: ponsNbbPriceReady,
-    source: "Pons V2 bonding curve only",
+    source: "PonsFamily Pons V2 per-token bonding curve only",
     curve: CURVE,
     external_market_reference_required: false
   }
@@ -459,7 +553,7 @@ const jupiterLeg6 = nbdWalletBalance > 100n
   : { quote_ok: null, execution_ready: false, status: "BLOCKED_NO_NBD_INVENTORY", nbd_balance_raw: nbdWalletBalance.toString(), signing_enabled: false, broadcasting_enabled: false };
 result.jupiter_leg6_nbd_to_usdc = jupiterLeg6;
 
-result.overall_ok = dbcResult.ok === true;
+result.overall_ok = dbcResult.ok === true && ponsNbbPriceReady;
 result.execution_authorized = false;
 result.signing_enabled = false;
 result.broadcasting_enabled = false;
@@ -467,4 +561,4 @@ result.approvals_enabled = false;
 result.swaps_enabled = false;
 result.funds_moved = false;
 console.log(JSON.stringify(result, null, 2));
-if (dbcResult.ok !== true) Deno.exit(1);
+if (dbcResult.ok !== true || ponsNbbPriceReady !== true) Deno.exit(1);
