@@ -314,30 +314,36 @@ try {
   let buySimulationStatus = "blocked_linked_usdg_output_or_balance_or_allowance_unavailable";
   if (linkedBuyInput > 0n && balance >= linkedBuyInput && allowance >= linkedBuyInput) {
     const quoteData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [linkedBuyInput, 0n, WALLET] });
-    const quoteResult = await ethCall(CURVE, quoteData, WALLET);
+    const quoteResult = await ethCall(CURVE, quoteData, WALLET, block);
     const quoteOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: quoteResult }));
     assert(quoteOutput > 0n, "Pons V2 linked buy quote returned no positive output.");
     const minOut = quoteOutput * (10000n - slippageBps) / 10000n;
     const protectedData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [linkedBuyInput, minOut, WALLET] });
-    const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
+    const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET, block), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
     const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: protectedResult }));
     assert(protectedOutput >= minOut, "Pons V2 linked protected buy simulation returned less than minTokensOut.");
     buyOutputRaw = quoteOutput.toString(); buyMinimumOutputRaw = minOut.toString(); buyGasEstimate = String(gas);
     buySimulationStatus = "read_only_linked_protected_min_output_simulation_passed";
   }
   const handoffExact = sellOutputRaw !== null && linkedBuyInput.toString() === sellOutputRaw;
-  const sellSmallInput = sellInput > 1000n ? sellInput / 1000n : 1n;
-  const sellSmallRaw = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: await ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellSmallInput, 0n, WALLET] }), WALLET, block) }));
-  const buySmallInput = linkedBuyInput > 1000n ? linkedBuyInput / 1000n : 1n;
-  const buySmallRaw = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: await ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [buySmallInput, 0n, WALLET] }), WALLET, block) }));
-  const sellRate = sellOutputRaw && sellInput > 0n ? Number(BigInt(sellOutputRaw)) / Number(sellInput) : NaN;
-  const sellSmallRate = sellSmallInput > 0n ? Number(sellSmallRaw) / Number(sellSmallInput) : NaN;
-  const sellImpactBps = Number.isFinite(sellRate) && Number.isFinite(sellSmallRate) && sellSmallRate > 0 && sellRate <= sellSmallRate
-    ? Math.round((sellSmallRate - sellRate) / sellSmallRate * 10000) : null;
-  const buyRate = buyOutputRaw && linkedBuyInput > 0n ? Number(BigInt(buyOutputRaw)) / Number(linkedBuyInput) : NaN;
-  const buySmallRate = buySmallInput > 0n ? Number(buySmallRaw) / Number(buySmallInput) : NaN;
-  const buyImpactBps = Number.isFinite(buyRate) && Number.isFinite(buySmallRate) && buySmallRate > 0 && buyRate <= buySmallRate
-    ? Math.round((buySmallRate - buyRate) / buySmallRate * 10000) : null;
+  let sellImpactBps: number | null = null;
+  if (sellOutputRaw !== null && sellInput > 0n) {
+    const sellSmallInput = sellInput > 1000n ? sellInput / 1000n : 1n;
+    const sellSmallRaw = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: await ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellSmallInput, 0n, WALLET] }), WALLET, block) }));
+    const sellRate = Number(BigInt(sellOutputRaw)) / Number(sellInput);
+    const sellSmallRate = Number(sellSmallRaw) / Number(sellSmallInput);
+    sellImpactBps = Number.isFinite(sellRate) && Number.isFinite(sellSmallRate) && sellSmallRate > 0 && sellRate <= sellSmallRate
+      ? Math.round((sellSmallRate - sellRate) / sellSmallRate * 10000) : null;
+  }
+  let buyImpactBps: number | null = null;
+  if (buyOutputRaw !== null && linkedBuyInput > 0n) {
+    const buySmallInput = linkedBuyInput > 1000n ? linkedBuyInput / 1000n : 1n;
+    const buySmallRaw = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: await ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [buySmallInput, 0n, WALLET] }), WALLET, block) }));
+    const buyRate = Number(BigInt(buyOutputRaw)) / Number(linkedBuyInput);
+    const buySmallRate = Number(buySmallRaw) / Number(buySmallInput);
+    buyImpactBps = Number.isFinite(buyRate) && Number.isFinite(buySmallRate) && buySmallRate > 0 && buyRate <= buySmallRate
+      ? Math.round((buySmallRate - buyRate) / buySmallRate * 10000) : null;
+  }
   ponsResult.ok = true;
   Object.assign(ponsResult, {
     chain_id: Number(BigInt(chain)), block: BigInt(block).toString(), curve: CURVE,
@@ -368,8 +374,8 @@ const ponsBuy = (ponsResult as any).buy ?? {};
 const ponsSellInputRaw = String(ponsSell.input_nbb_raw ?? "");
 const ponsSellOutputRaw = String(ponsSell.output_usdg_raw ?? "");
 // Correct decimal-only parsing: ordinary raw integers must match /^\\d+$/.
-const ponsSellInput = /^\\d+$/.test(ponsSellInputRaw) ? BigInt(ponsSellInputRaw) : 0n;
-const ponsSellOutput = /^\\d+$/.test(ponsSellOutputRaw) ? BigInt(ponsSellOutputRaw) : 0n;
+const ponsSellInput = /^\d+$/.test(ponsSellInputRaw) ? BigInt(ponsSellInputRaw) : 0n;
+const ponsSellOutput = /^\d+$/.test(ponsSellOutputRaw) ? BigInt(ponsSellOutputRaw) : 0n;
 const ponsNbbPriceUsdg = ponsSellInput > 0n && ponsSellOutput > 0n
   ? Number(ponsSellOutput) * 1e12 / Number(ponsSellInput)
   : null;
@@ -452,7 +458,11 @@ result.cross_chain_legs = {
   leg5_nbb_to_nbd: { quote_verified: false, settlement_receipts_verified: false, status: "BLOCKED_NO_LIVE_ROUTE_AND_RECEIPT_EVIDENCE" }
 };
 result.six_leg_linkage_ready = false;
-result.central_wallet_nbd_bonus = {
+const sizeCentralWalletBonus = (input: Parameters<typeof calculateNbdBonusByExactDbcQuote>[0]) =>
+  calculateNbdBonusByExactDbcQuote(input);
+const bonusInputs = (result as any).central_wallet_bonus_inputs ?? null;
+const calculatedBonus = bonusInputs ? sizeCentralWalletBonus(bonusInputs) : null;
+result.central_wallet_nbd_bonus = calculatedBonus ?? {
   verified: false,
   status: "BLOCKED_MISSING_LINKED_LEG_5_OUTPUT_AND_VERIFIED_ALL_IN_COSTS",
   sizing_method: "minimum NBD amount found by binary search using exact-size Meteora DBC NBD_TO_USDC SDK quotes",
