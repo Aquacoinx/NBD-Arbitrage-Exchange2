@@ -3,6 +3,7 @@ import { isValidRawFee, isZeroSponsorshipComponent, reconcileVerifiedCosts } fro
 import { valueHistoricalGasFeeWithDependencies } from "../_shared/receipt-fee-valuation.ts";
 import { recordReceiptFeeWithDependencies } from "../_shared/receipt-fee-recorder.ts";
 import { TRANSFER_TOPIC } from "../robinhood-transaction-trace-attribution/transfer-attribution.ts";
+import { ownerMintBalanceDeltas } from "../_shared/solana-token-deltas.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -65,32 +66,11 @@ async function solanaEvidence(signature: string, leg: any) {
   const feePayer = keys.find((k: any) => k.signer)?.pubkey ?? (typeof keys[0] === "string" ? keys[0] : keys[0]?.pubkey) ?? null;
   const mintIn = String(leg.from_token_address ?? "");
   const mintOut = String(leg.to_token_address ?? "");
-  const deltaByMint = new Map<string, bigint>();
-  const decimalsByMint = new Map<string, number>();
-  const owner = feePayer;
-  for (const [beforeKey, afterKey] of [["preTokenBalances", "postTokenBalances"]] as const) {
-    const before = new Map<string, bigint>();
-    for (const b of (meta?.[beforeKey] ?? [])) {
-      if (b.owner === owner && b.mint) {
-        const key = String(b.mint);
-        before.set(key, BigInt(b.uiTokenAmount?.amount ?? "0"));
-        decimalsByMint.set(key, Number(b.uiTokenAmount?.decimals ?? 0));
-      }
-    }
-    if (afterKey === "postTokenBalances") {
-      const after = new Map<string, bigint>();
-      for (const b of (meta?.[afterKey] ?? [])) {
-        if (b.owner === owner && b.mint) {
-          const key = String(b.mint);
-          after.set(key, BigInt(b.uiTokenAmount?.amount ?? "0"));
-          decimalsByMint.set(key, Number(b.uiTokenAmount?.decimals ?? 0));
-        }
-      }
-      for (const mint of new Set([...before.keys(), ...after.keys()])) {
-        deltaByMint.set(mint, (after.get(mint) ?? 0n) - (before.get(mint) ?? 0n));
-      }
-    }
-  }
+  const { deltaByMint, decimalsByMint } = ownerMintBalanceDeltas(
+    meta?.preTokenBalances ?? [],
+    meta?.postTokenBalances ?? [],
+    String(owner ?? ""),
+  );
   const inDelta = deltaByMint.get(mintIn) ?? null;
   const outDelta = deltaByMint.get(mintOut) ?? null;
   const actualInputRaw = inDelta !== null && inDelta < 0n ? -inDelta : null;
