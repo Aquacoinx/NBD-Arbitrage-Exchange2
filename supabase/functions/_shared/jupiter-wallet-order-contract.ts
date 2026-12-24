@@ -6,6 +6,7 @@ export interface JupiterWalletOrderInput {
   takerWallet: string;
   expectedTakerWallet: string;
   simulationOk: boolean;
+  independentMarketReferenceVerified: boolean;
 }
 
 export function validateJupiterWalletOrder(input: JupiterWalletOrderInput): {
@@ -33,6 +34,7 @@ export function validateJupiterWalletOrder(input: JupiterWalletOrderInput): {
   if (!Number.isFinite(slippageBps) || slippageBps <= 0 || slippageBps > 10000) {
     failedChecks.push("POSITIVE_SLIPPAGE_BPS_REQUIRED");
   }
+  if (input.independentMarketReferenceVerified !== true) failedChecks.push("INDEPENDENT_MARKET_REFERENCE_REQUIRED");
   const outUsdValue = Number(q.outUsdValue);
   if (!Number.isFinite(outUsdValue) || outUsdValue <= 0) failedChecks.push("POSITIVE_OUTPUT_USD_VALUE_REQUIRED");
 
