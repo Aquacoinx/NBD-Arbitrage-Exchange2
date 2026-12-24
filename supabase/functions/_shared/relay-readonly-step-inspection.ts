@@ -53,7 +53,7 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     } else if (kind === "signature") {
       signatures++;
       const post = isRecord(data.post) ? data.post : null;
-      if (!isRecord(data.sign) || !post || typeof post.endpoint !== "string" || !post.endpoint.startsWith("/execute/permits/v2") || String(post.method ?? "POST").toUpperCase() !== "POST" || !isRecord(post.body)) {
+      if (!isRecord(data.sign) || !post || typeof post.endpoint !== "string" || !/^\\/execute\\/permits\\/v2(?:\\?|$)/.test(post.endpoint) || String(post.method ?? "POST").toUpperCase() !== "POST" || !isRecord(post.body)) {
         reason ??= "RELAY_PERMIT_STEP_INVALID";
       } else {
         permitEndpoint = post.endpoint;
@@ -62,7 +62,7 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
       reason ??= "RELAY_STEP_KIND_UNSUPPORTED";
     }
     const check = isRecord(step.check) && typeof step.check.endpoint === "string" ? step.check.endpoint : null;
-    if (check && requestId && !check.includes(String(requestId))) reason ??= "RELAY_STATUS_REQUEST_ID_MISMATCH";
+    if (kind === "transaction" && (!check || !check.startsWith("/intents/status/v3?requestId=") || !requestId || !check.includes(String(requestId)))) reason ??= "RELAY_STATUS_CHECK_MISSING_OR_MISMATCHED";
     inspected.push({
       index, id: String(step.id ?? ""), kind, status: String(step.status ?? ""),
       chain_id, recipient_present: recipient, calldata_present: calldata,
