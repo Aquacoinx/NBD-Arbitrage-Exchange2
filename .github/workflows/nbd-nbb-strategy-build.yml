@@ -52,6 +52,7 @@ jobs:
         with:
           deno-version: v2.x
 
+      # Includes captured Relay v3 direction and live transaction-payload regression tests.
       - name: Run NBD-NBB route, settlement, fee and receipt regression tests
         run: >-
           deno test --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,NBD_ADMIN_PASSWORD,RELAY_API_KEY --fail-fast
