@@ -68,7 +68,7 @@ Deno.test("mocked full round trip: NBD to NBB to NBD links both receipts and cal
 
 Deno.test("mocked full round trip: broken NBB handoff blocks the cycle even when each leg receipt exists", () => {
   const brokenReturn = verifyTwoSidedSettlement({
-    source: { ...returnSource, raw_amount: "249000000000000000000" },
+    source: { ...returnSource, raw_amount: "248000000000000000000" },
     destination: returnDestination,
     expectedInputRaw: 250000000000000000000n,
     expectedOutputRaw: 103000000n,
