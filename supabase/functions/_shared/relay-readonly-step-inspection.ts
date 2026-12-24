@@ -53,7 +53,7 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     } else if (kind === "signature") {
       signatures++;
       const post = isRecord(data.post) ? data.post : null;
-      if (!isRecord(data.sign) || !post || typeof post.endpoint !== "string" || !/^\\/execute\\/permits\\/v2(?:\\?|$)/.test(post.endpoint) || String(post.method ?? "POST").toUpperCase() !== "POST" || !isRecord(post.body)) {
+      if (!isRecord(data.sign) || !post || typeof post.endpoint !== "string" || !(post.endpoint === "/execute/permits/v2" || post.endpoint.startsWith("/execute/permits/v2?")) || String(post.method ?? "POST").toUpperCase() !== "POST" || !isRecord(post.body)) {
         reason ??= "RELAY_PERMIT_STEP_INVALID";
       } else {
         permitEndpoint = post.endpoint;
