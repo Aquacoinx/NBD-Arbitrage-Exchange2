@@ -375,7 +375,7 @@ try {
   const handoffExact = sellOutputRaw !== null && linkedBuyInput.toString() === sellOutputRaw;
   let sellImpactBps: number | null = null;
   if (sellOutputRaw !== null && sellInput > 0n) {
-    const sellSmallInput = sellInput > 1000n ? sellInput / 100n : 1n;
+    const sellSmallInput = sellInput > 1000n ? sellInput / 20n : 1n;
     const sellSmallRaw = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: await ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellSmallInput, 0n, WALLET] }), WALLET, block) }));
     const sellRate = Number(BigInt(sellOutputRaw)) / Number(sellInput);
     const sellSmallRate = Number(sellSmallRaw) / Number(sellSmallInput);
@@ -384,7 +384,7 @@ try {
   }
   let buyImpactBps: number | null = null;
   if (buyOutputRaw !== null && linkedBuyInput > 0n) {
-    const buySmallInput = linkedBuyInput > 1000n ? linkedBuyInput / 100n : 1n;
+    const buySmallInput = linkedBuyInput > 1000n ? linkedBuyInput / 20n : 1n;
     const buySmallRaw = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: await ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [buySmallInput, 0n, WALLET] }), WALLET, block) }));
     const buyRate = Number(BigInt(buyOutputRaw)) / Number(linkedBuyInput);
     const buySmallRate = Number(buySmallRaw) / Number(buySmallInput);
