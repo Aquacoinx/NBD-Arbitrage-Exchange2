@@ -45,19 +45,13 @@ function evaluate(p: any, targetBps: number) {
     cost.legs.every((x: any) => x?.cost_confirmation === "VERIFIED");
   if (!checks.all_in_costs_verified) blockers.push("All-in costs are not independently confirmed for every leg.");
 
-  const market = p?.market_reference_snapshot;
-  const observations = Array.isArray(market?.observations) ? market.observations : [];
-  const symbols = ["NBD", "NBB", "USDG"];
-  checks.market_data_independently_verified = market?.independent_attestation === true &&
-    symbols.every(symbol => observations.some((x: any) =>
-      x?.token === symbol && x?.is_fresh === true &&
-      x?.is_independently_verified === true &&
-      x?.eligible_for_cross_check === true &&
-      num(x?.liquidity_usd) !== null && num(x?.liquidity_usd)! >= 1000 &&
-      num(x?.volume_24h_usd) !== null && num(x?.volume_24h_usd)! >= 100 &&
-      num(x?.age_seconds) !== null && num(x?.age_seconds)! <= 60
-    ));
-  if (!checks.market_data_independently_verified) blockers.push("NBD, NBB and USDG do not each have fresh, independently verified market data meeting the $1,000 liquidity, $100 24-hour volume and 60-second age thresholds.");
+  const valuation = p?.valuation_gates;
+  checks.approved_curve_sources_verified =
+    valuation?.nbd?.ok === true &&
+    valuation?.nbd?.source === "Meteora DBC bonding curve only" &&
+    valuation?.nbb_usdg?.ok === true &&
+    valuation?.nbb_usdg?.source === "PonsFamily launchpad only";
+  if (!checks.approved_curve_sources_verified) blockers.push("Approved native curve evidence is missing: USDC/NBD must use Meteora DBC and NBB/USDG must use PonsFamily only. Independent market references and pre-launch volume are not required.");
 
   checks.pons_minimum_outputs_protected = ["entry_nbb_to_usdg", "return_usdg_to_nbb"].every(id => {
     const q: any = legMap.get(id);
@@ -77,20 +71,19 @@ function evaluate(p: any, targetBps: number) {
   if (!checks.recovery_route_independently_verified) blockers.push("No independently verified recovery and settlement evidence is attached to the route. A quote or stored recovery-path description is not proof of recovery.");
 
   const cycle = p?.diagnostic_cycle;
+  const bonus = p?.central_wallet_nbd_bonus;
   const start = num(cycle?.starting_usdc);
-  const final = num(cycle?.indicative_final_usdc);
-  const systemNet = num(cycle?.system_net_after_subsidy_usdc);
+  const final = num(cycle?.final_usdc_after_bonus ?? cycle?.indicative_final_usdc);
   const returnBps = start !== null && start > 0 && final !== null ? ((final - start) / start) * 10000 : null;
-  checks.route_return_meets_target = returnBps !== null && returnBps >= targetBps;
-  if (!checks.route_return_meets_target) blockers.push("Quoted final USDC does not meet the requested return threshold before unconfirmed costs.");
+  checks.route_return_meets_target = returnBps !== null && returnBps >= targetBps && returnBps <= 500;
+  if (!checks.route_return_meets_target) blockers.push("Final USDC value after the separately itemized central-wallet NBD bonus and verified costs does not meet the selected 2-5% target.");
 
-  checks.system_net_positive = systemNet !== null && systemNet > 0 &&
-    cycle?.system_result_label === "SYSTEM_DIAGNOSTIC_SURPLUS_BEFORE_OTHER_COSTS";
-  if (!checks.system_net_positive) blockers.push("System net is not independently shown positive after any platform inventory subsidy.");
-
-  checks.no_platform_subsidy = p?.central_wallet_topup?.topup_sizing_performed === false &&
-    p?.diagnostic_cycle?.participant_profit_is_platform_subsidized !== true;
-  if (!checks.no_platform_subsidy) blockers.push("The route depends on a central-wallet subsidy rather than standing on its own economics.");
+  checks.central_wallet_bonus_separately_verified =
+    bonus?.verified === true &&
+    bonus?.separate_from_arbitrage_pnl === true &&
+    bonus?.funded_from_verified_inventory === true &&
+    bonus?.exact_dbc_bonus_quote_verified === true;
+  if (!checks.central_wallet_bonus_separately_verified) blockers.push("Central-wallet NBD bonus is not separately sized, inventory-verified and valued through an exact-size Meteora DBC sell quote.");
 
   checks.preflight_quotes_present = p?.ok === true && p?.checks?.all_six_quotes_present === true;
   if (!checks.preflight_quotes_present) blockers.push("The underlying six-leg preflight did not complete successfully.");
@@ -179,7 +172,7 @@ Deno.serve(async (req: Request) => {
       quoted_return_bps: result.quoted_return_bps,
       requested_minimum_return_bps: result.requested_minimum_return_bps,
       blockers: result.blockers,
-      market_reference_snapshot: preflight.market_reference_snapshot ?? null,
+      valuation_gates: preflight.valuation_gates ?? null,
       cost_audit: preflight.cost_audit ?? null,
       diagnostic_cycle: preflight.diagnostic_cycle ?? null,
       recovery_verification: preflight.recovery_verification ?? null,
