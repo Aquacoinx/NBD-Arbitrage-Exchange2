@@ -320,6 +320,63 @@ try {
 result.pons_v2 = ponsResult;
 
 const market: Record<string, unknown> = {};
+async function criusNbbMarket() {
+  const url = `https://api.crius.sh/v1/robinhood/token/${NBB}/pools?limit=200`;
+  try {
+    const body: any = await safeJson(url);
+    const rows = Array.isArray(body?.data) ? body.data : [];
+    const exact = rows.filter((p: any) =>
+      String(p?.base?.address ?? "").toLowerCase() === NBB.toLowerCase()
+      && String(p?.quote?.address ?? "").toLowerCase() === USDG.toLowerCase()
+      && p?.is_price_pool === true
+    );
+    const pool = exact.sort((a: any, b: any) => Number(b?.liquidity_usd ?? 0) - Number(a?.liquidity_usd ?? 0))[0] ?? null;
+    const meta = body?.meta ?? {};
+    const price = Number(pool?.price_usd);
+    const liquidity = Number(pool?.liquidity_usd);
+    const quoteLiquidity = Number(pool?.quote_liquidity_usd);
+    const fee = Number(pool?.fee);
+    const lag = Number(meta?.lag_ms);
+    const block = meta?.block ?? meta?.block_number ?? null;
+    const identity = !!pool
+      && String(pool.base.address).toLowerCase() === NBB.toLowerCase()
+      && String(pool.quote.address).toLowerCase() === USDG.toLowerCase();
+    const fresh = Number.isFinite(lag) && lag >= 0 && lag <= 15000 && block !== null;
+    const valid = identity && Number.isFinite(price) && price > 0
+      && Number.isFinite(liquidity) && liquidity >= 1000
+      && Number.isFinite(quoteLiquidity) && quoteLiquidity >= 500
+      && Number.isFinite(fee) && fee >= 0 && fee < 250000
+      && pool?.price_confidence === "high" && fresh;
+    let detail: any = null;
+    if (pool?.pool) {
+      try { detail = await safeJson(`https://api.crius.sh/v1/robinhood/pool/${encodeURIComponent(String(pool.pool))}`); }
+      catch (error) { detail = { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+    }
+    return {
+      ok: valid, provider: "Crius Robinhood Chain token-pools API",
+      token_address: NBB, required_quote_address: USDG,
+      pools_returned: rows.length, exact_price_pools: exact.length,
+      pool: pool ? {
+        id: pool.pool ?? null, dex: pool.dex ?? null, base: pool.base?.address ?? null,
+        quote: pool.quote?.address ?? null, price_usd: Number.isFinite(price) ? price : null,
+        price_confidence: pool.price_confidence ?? null,
+        liquidity_usd: Number.isFinite(liquidity) ? liquidity : null,
+        quote_liquidity_usd: Number.isFinite(quoteLiquidity) ? quoteLiquidity : null,
+        fee: Number.isFinite(fee) ? fee : null, hook: pool.hook ?? null,
+        is_price_pool: pool.is_price_pool === true
+      } : null,
+      meta: { block, lag_ms: Number.isFinite(lag) ? lag : null, finality: meta?.finality ?? null },
+      pool_detail: detail,
+      gates: { exact_nbb_usdg_identity: identity, high_price_confidence: pool?.price_confidence === "high",
+        minimum_liquidity_usd: 1000, minimum_quote_liquidity_usd: 500,
+        fee_below_250000: Number.isFinite(fee) && fee >= 0 && fee < 250000,
+        freshness_max_lag_ms: 15000, fresh, passed: valid },
+      failure: valid ? null : "NO_FRESH_HIGH_CONFIDENCE_NBB_USDG_PRICE_POOL_MEETING_LIQUIDITY_AND_FEE_GATES"
+    };
+  } catch (error) {
+    return { ok: false, provider: "Crius Robinhood Chain token-pools API", error: error instanceof Error ? error.message : String(error) };
+  }
+}
 async function dexPrice(chain: string, token: string, excludedPool: string) {
   const pairs = await safeJson(`https://api.dexscreener.com/token-pairs/v1/${chain}/${token}`);
   const rows = Array.isArray(pairs) ? pairs : [];
