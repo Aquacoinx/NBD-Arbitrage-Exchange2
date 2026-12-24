@@ -114,6 +114,7 @@ const thresholdValid=/^[1-9][0-9]*$/.test(threshold)&&!!q.outAmount&&BigInt(thre
 return {ok:!!q.outAmount&&!!q.transaction&&!!q.requestId&&thresholdValid&&q.priceImpactPct!=null&&Number.isFinite(Number(q.priceImpactPct))&&Number(q.priceImpactPct)>=0&&sim?.ok===true,input_amount:amount,output_usdc_raw:q.outAmount??null,output_usdc:q.outAmount?fmt(BigInt(q.outAmount),6):null,minimum_output_raw:threshold||null,slippage_bps:q.slippageBps??null,price_impact_pct:q.priceImpactPct??null,price_impact_valid:q.priceImpactPct!=null&&Number.isFinite(Number(q.priceImpactPct))&&Number(q.priceImpactPct)>=0,route_fee_bps:q.feeBps??null,router:q.router??null,unsigned_transaction_created:!!q.transaction,simulation:sim,solana_fee_lamports:feeLamports,solana_fee_error:feeError,error:q.errorMessage??null};}
 async function ponsSell(amount:bigint):Promise<PonsSellResult>{const data=encodeFunctionData({abi:curveAbi,functionName:"sell",args:[amount,0n,RH_WALLET]});const tx={from:RH_WALLET,to:CURVE,data,value:"0x0"};let out:bigint|null=null,err:string|null=null,gas:string|null=null;try{out=BigInt(await rpc(RH_RPC,"eth_call",[tx,"latest"]));}catch(e){err=String(e)}try{gas=String(await rpc(RH_RPC,"eth_estimateGas",[tx]));}catch{}return {ok:out!==null,amount_nbb:fmt(amount,18),gross_usdg:out===null?null:fmt(out,6),gross_usdg_raw:out?.toString()??null,eth_call_error:err,estimated_gas:gas,minimum_output:"0 diagnostic only"};}
 Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return new Response("ok",{headers});if(req.method!=="GET")return new Response(JSON.stringify({ok:false,error:"GET required",read_only:true}),{status:405,headers});try{
+const leg1BuyRequested=new URL(req.url).searchParams.has("valuation_usdc_raw");
 const [nbbH,usdgH,nbbA,usdgA,resH,feeH,taxH,gasH,blockH,nAccounts,uAccounts,slot]=await Promise.all([
 rpc(RH_RPC,"eth_call",[{to:NBB,data:encodeFunctionData({abi:erc20,functionName:"balanceOf",args:[RH_WALLET]})},"latest"]),
 rpc(RH_RPC,"eth_call",[{to:USDG,data:encodeFunctionData({abi:erc20,functionName:"balanceOf",args:[RH_WALLET]})},"latest"]),
@@ -137,10 +138,10 @@ const solanaNbdSizeTests=await Promise.all([1,5,10].map(async(percent)=>{const a
 const rhOut=rhLiquidation.ok&&rhLiquidation.gross_usdg_raw?BigInt(rhLiquidation.gross_usdg_raw):null;
 const priceFetch=async(address:string)=>{try{const r=await fetch("https://api.crius.sh/v1/robinhood/token/"+address+"/price",{signal:AbortSignal.timeout(12000)});const j:any=await r.json();if(!r.ok||!j.data)return {ok:false,http_status:r.status,error:j?.error?.message??"Crius price unavailable"};return {ok:true,...j.data,meta:j.meta??null};}catch(e){return {ok:false,error:String(e)}}};
 const [usdgPrice,nbbPrice]=await Promise.all([priceFetch(USDG),priceFetch(NBB)]);
-const [nbdSpotPrice,solSpotPrice]=await Promise.all([jupPrice(NBD),jupPrice(WSOL)]);
+const [nbdSpotPrice,solSpotPrice]=await Promise.all([leg1BuyRequested?Promise.resolve({ok:false,usd:null,block_id:null,price_change_24h:null}):jupPrice(NBD),jupPrice(WSOL)]);
 const meteoraPool=await meteoraPoolDiagnostics();
-const nbdDexPrice=await dexPrice(NBD,USDC);
-const geckoNbdPool=await (async()=>{
+const nbdDexPrice=leg1BuyRequested?{ok:false,error:"NOT_USED_SINGLE_MARKET_LEG1"}:await dexPrice(NBD,USDC);
+const geckoNbdPool=leg1BuyRequested?{ok:false,accepted:false,rejection_reason:"NOT_USED_SINGLE_MARKET_LEG1"}:await (async()=>{
  try{
   const response=await fetch("https://api.geckoterminal.com/api/v2/networks/solana/tokens/"+NBD+"/pools?page=1",{headers:{Accept:"application/json;version=20230302","User-Agent":"NBD-two-cycle-valuation/1.0"},signal:AbortSignal.timeout(15000)});
   const body:any=await response.json().catch(()=>null);
