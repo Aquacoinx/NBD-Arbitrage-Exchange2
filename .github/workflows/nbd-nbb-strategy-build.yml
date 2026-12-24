@@ -35,4 +35,4 @@ jobs:
         uses: denoland/setup-deno@v2
 
       - name: Run read-only NBD-NBB adapter and receipt tests
-        run: deno test --fail-fast review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts supabase/functions/_shared/nbd-nbb-route-contract.test.ts supabase/functions/_shared/nbd-nbb-evidence-contract.test.ts supabase/functions/_shared/receipt-fee-valuation.test.ts supabase/functions/_shared/receipt-fee-recorder.test.ts supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
+        run: deno test --fail-fast review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts supabase/functions/_shared/nbd-nbb-route-contract.test.ts supabase/functions/_shared/nbd-nbb-evidence-contract.test.ts supabase/functions/_shared/receipt-fee-valuation.test.ts supabase/functions/_shared/receipt-fee-recorder.test.ts supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts supabase/functions/_shared/leg1-dbc-evidence.test.ts
