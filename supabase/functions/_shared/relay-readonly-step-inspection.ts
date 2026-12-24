@@ -76,10 +76,8 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     const checkObject = isRecord(step.check) ? step.check : null;
     const check = checkObject && typeof checkObject.endpoint === "string" ? checkObject.endpoint : null;
     const checkMethod = checkObject && typeof checkObject.method === "string" ? checkObject.method.toUpperCase() : null;
-    const optionalApprovalCheck = chain_id === 4663 && String(step.id ?? "") === "approve" && step.check == null;
-    if (kind === "transaction" && !check && !optionalApprovalCheck) {
-      reason ??= "RELAY_STATUS_CHECK_MISSING";
-    }
+    // Relay v3 quote responses may omit step.check for deposits as well as approvals.
+    // The root requestId is retained for settlement-time status polling; validate a check only when supplied.
     if (kind === "transaction" && check && (!check.startsWith("/intents/status/v3?requestId=") || checkMethod !== "GET" || !check.includes(requestId))) {
       reason ??= "RELAY_STATUS_CHECK_MISMATCHED";
     }
