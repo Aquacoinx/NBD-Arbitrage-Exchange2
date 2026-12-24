@@ -97,3 +97,52 @@ Deno.test("mocked full round trip: subsidy or missing verified valuation blocks 
   assertFalse(calculateVerifiedNetPnl({ ...base, noPlatformSubsidy: false }).verified);
   assertFalse(calculateVerifiedNetPnl({ ...base, finalValuationVerified: false }).verified);
 });
+
+Deno.test("NBD entry and exit use actual receipt deltas in round-trip P&L without a second 2 percent deduction", async () => {
+  const { ownerMintBalanceDeltas } = await import("./solana-token-deltas.ts");
+  const owner = "CentralWallet111";
+  const nbd = "NbdMint111";
+  const usdc = "UsdcMint111";
+
+  // Entry: the token's embedded fee is already reflected in the 98m NBD actually received.
+  const entry = ownerMintBalanceDeltas(
+    [{ owner, mint: usdc, uiTokenAmount: { amount: "1000000", decimals: 6 } }],
+    [
+      { owner, mint: usdc, uiTokenAmount: { amount: "0", decimals: 6 } },
+      { owner, mint: nbd, uiTokenAmount: { amount: "98000000", decimals: 6 } },
+    ],
+    owner,
+  );
+  assertEquals(entry.deltaByMint.get(nbd), 98000000n);
+
+  // Exit: actual NBD debit and actual net USDC receipt are read from the finalized balances.
+  const exit = ownerMintBalanceDeltas(
+    [
+      { owner, mint: nbd, uiTokenAmount: { amount: "98000000", decimals: 6 } },
+      { owner, mint: usdc, uiTokenAmount: { amount: "0", decimals: 6 } },
+    ],
+    [
+      { owner, mint: nbd, uiTokenAmount: { amount: "0", decimals: 6 } },
+      { owner, mint: usdc, uiTokenAmount: { amount: "960000", decimals: 6 } },
+    ],
+    owner,
+  );
+  assertEquals(exit.deltaByMint.get(nbd), -98000000n);
+  assertEquals(exit.deltaByMint.get(usdc), 960000n);
+
+  // The USD end value is the observed net receipt. P&L subtracts only separately verified costs.
+  const pnl = calculateVerifiedNetPnl({
+    initialValueUsd: 1,
+    finalValueUsd: 0.96,
+    verifiedCostUsd: 0,
+    initialValuationVerified: true,
+    finalValuationVerified: true,
+    settlementEvidenceVerified: true,
+    verifiedCostsComplete: true,
+    noPlatformSubsidy: true,
+    targetReturnBps: 200,
+  });
+  assert(pnl.verified);
+  assertEquals(pnl.netPnlUsd, -0.04);
+  assertFalse(pnl.targetMet);
+});
