@@ -2,8 +2,11 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54";
 import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
 import { validateBondingCurveEvidence, type BondingCurveSimulationEvidence } from "../_shared/bonding-curve-evidence.ts";
+import { createSolanaRpc, address } from "npm:@solana/kit";
+import { DynamicBondingCurveClient, SwapMode } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
+const DBC_POOL="3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
 const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168",NBB="0xfc786a3d29753aea901020c628e57354a1361690",CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b",RPC="https://rpc.mainnet.chain.robinhood.com";
 const H={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, OPTIONS","Content-Type":"application/json","Cache-Control":"no-store"};
 const abi=parseAbi(["function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)","function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function isNativeQuote() view returns(bool)","function pairToken() view returns(address)","function token() view returns(address)"]);
@@ -23,10 +26,10 @@ async function simulateUnsignedOrder(transaction:string){
   return {attempted:true,ok:value.err===null,http_status:r.status,error:value.err??null,units_consumed:value.unitsConsumed??null,logs:Array.isArray(value.logs)?value.logs.slice(0,8).map((line:string)=>String(line).slice(0,240)):[],context_slot:b?.result?.context?.slot??null,signature_verification_performed:false,recent_blockhash_replaced:true,note:"Unsigned transaction simulated only; no signing, broadcast, approval, or swap submission."};
  }catch(e){return {attempted:true,ok:false,error:e instanceof Error?e.message:String(e),units_consumed:null,logs:[]};}
 }
-function deriveNbdMarketReference(snapshot:any){
+function deriveMarketReference(snapshot:any,tokenSymbol:string){
  const rows=Array.isArray(snapshot?.observations)?snapshot.observations:[];
  const eligible=rows.filter((x:any)=>
-  x?.token==="NBD"&&x?.is_fresh===true&&x?.status==="verified"&&
+  x?.token===tokenSymbol&&x?.is_fresh===true&&x?.status==="verified"&&
   x?.verification_method==="independent_market_quote_verifier"&&
   x?.is_independently_verified===true&&x?.source_independent===true&&
   x?.token_identity_verified===true&&x?.eligible_for_cross_check===true&&
@@ -38,7 +41,7 @@ function deriveNbdMarketReference(snapshot:any){
  const bySource=new Map<string,any>();
  for(const row of eligible)if(!bySource.has(row.source))bySource.set(row.source,row);
  const refs=[...bySource.values()];
- if(refs.length<2)return {verified:false,price_usd:null,source_count:refs.length,sources:refs.map((x:any)=>x.source),reason:"At least two fresh, distinct, independently verified NBD market-price sources are required; pre-launch volume and conventional pool-liquidity thresholds are not applicable to bonding-curve assets."};
+ if(refs.length<2)return {verified:false,price_usd:null,source_count:refs.length,sources:refs.map((x:any)=>x.source),reason:`At least two fresh, distinct, independently verified ${tokenSymbol} market-price sources are required; pre-launch volume and conventional pool-liquidity thresholds are not applicable to bonding-curve assets.`};
  const prices=refs.map((x:any)=>Number(x.price_usd)).sort((a:number,b:number)=>a-b);
  const mid=prices.length%2?prices[(prices.length-1)/2]:(prices[prices.length/2-1]+prices[prices.length/2])/2;
  return {verified:true,price_usd:mid,source_count:refs.length,sources:refs.map((x:any)=>({source:x.source,source_quote_id:x.source_quote_id,price_usd:x.price_usd,observed_at:x.observed_at,liquidity_usd:x.liquidity_usd,volume_24h_usd:x.volume_24h_usd}))};
@@ -62,7 +65,7 @@ async function jup(input:string,output:string,amount:string,key:string,id:string
  const out=b.outAmount==null?null:String(b.outAmount),rid=b.requestId??null;
  const transactionReady=typeof b.transaction==="string"&&b.transaction.length>0&&typeof rid==="string"&&rid.length>0;
  const simulation=transactionReady?await simulateUnsignedOrder(b.transaction):null;
- const reference=deriveNbdMarketReference(market);
+ const reference=deriveMarketReference(market,"NBD");
  const inputUi=Number(amount)/1e6,outputUi=Number(out??"0")/1e6;
  const referencePrice:number|null=reference.verified&&typeof reference.price_usd==="number"&&Number.isFinite(reference.price_usd)&&reference.price_usd>0?reference.price_usd:null;
  const inputUsd:number|null=input===USDC?inputUi:input===NBD&&referencePrice!==null?inputUi*referencePrice:null;
@@ -85,6 +88,46 @@ async function dec(a:string){return Number(BigInt(await call(a,encodeFunctionDat
 function response(x:any,status=200){return new Response(JSON.stringify(x),{status,headers:H});}
 function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative=n<0n,abs=negative?-n:n,base=10n**BigInt(decimals),whole=abs/base,frac=(abs%base).toString().padStart(decimals,"0").replace(/0+$/,"");return (negative?"-":"")+whole.toString()+(frac?"."+frac:"");}
 
+async function collectBondingCurveSimulations(observations:any[]){
+ const out:any[]=[];
+ const nbdRef=deriveMarketReference({observations},"NBD");
+ const usdcRef=deriveMarketReference({observations},"USDC");
+ const nbbRef=deriveMarketReference({observations},"NBB");
+ const usdgRef=deriveMarketReference({observations},"USDG");
+ const referenceMeta=(r:any)=>({reference_token_price_usd:r.price_usd,independent_reference_verified:r.verified===true,reference_source_count:r.source_count??0,source_quote_id:(r.sources??[]).map((x:any)=>typeof x==="string"?x:x.source+":"+x.source_quote_id).join("|")});
+ try{
+  const solRpc=createSolanaRpc(SOL_RPC);
+  const dbc=new DynamicBondingCurveClient(solRpc);
+  const poolAddress=address(DBC_POOL);
+  const found=await dbc.state.getPoolWithKind(poolAddress);
+  if(!found)throw new Error("Meteora DBC pool account not found.");
+  const virtualPool=found.virtualPool;
+  const config=await dbc.state.getPoolConfig(virtualPool.poolState.config);
+  if(!config)throw new Error("Meteora DBC pool config not found.");
+  const baseMint=String(virtualPool.poolState.baseMint),quoteMint=String(config.quoteMint);
+  if(baseMint!==NBD||quoteMint!==USDC)throw new Error("Meteora DBC base/quote mint identity mismatch.");
+  const slot=await solRpc.getSlot({commitment:"confirmed"}).send();
+  const inputRaw=300000n;
+  const quote=dbc.pool.swapQuote2({virtualPool,config,swapBaseForQuote:false,amountIn:inputRaw,swapMode:SwapMode.ExactIn,currentPoint:BigInt(slot),slippageBps:50});
+  if(typeof quote.outputAmount!=="bigint"||quote.outputAmount<=0n)throw new Error("Meteora DBC SDK returned no positive executable output.");
+  out.push({protocol:"meteora_dbc",pool_address:DBC_POOL,token_address:NBD,quote_token_address:USDC,input_raw:inputRaw.toString(),output_raw:quote.outputAmount.toString(),input_decimals:6,output_decimals:6,quote_token_price_usd:usdcRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:String(slot),simulation_method:"meteora_dbc_sdk",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbdRef),sdk_quote:{included_fee_input_raw:String(quote.includedFeeInputAmount),excluded_fee_input_raw:String(quote.excludedFeeInputAmount),trading_fee_raw:String(quote.tradingFee),protocol_fee_raw:String(quote.protocolFee),referral_fee_raw:String(quote.referralFee),minimum_output_raw:String(quote.minimumAmountOut??0n),pool_transfer_hook:found.isTransferHookPool}});
+ }catch(e){out.push({protocol:"meteora_dbc",verified:false,error:e instanceof Error?e.message:String(e),failed_checks:["METEORA_DBC_SDK_SIMULATION_FAILED"]});}
+ try{
+  const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB)]);
+  const pair="0x"+String(pairRaw).slice(-40),token="0x"+String(tokenRaw).slice(-40),blockNo=BigInt(block).toString();
+  if(Number(BigInt(chain))!==RH||pair.toLowerCase()!==USDG.toLowerCase()||token.toLowerCase()!==NBB.toLowerCase()||BigInt(nativeRaw)!==0n||qd!==6||td!==18)throw new Error("Pons V2 chain, curve, quote, token or decimals identity check failed.");
+  const amountIn=1000000n;
+  const [balanceHex,allowHex]=await Promise.all([call(USDG,encodeFunctionData({abi:erc,functionName:"balanceOf",args:[RW]})),call(USDG,encodeFunctionData({abi:erc,functionName:"allowance",args:[RW,CURVE]}))]);
+  const balance=decodeFunctionResult({abi:erc,functionName:"balanceOf",data:balanceHex}) as bigint;
+  const allowance=decodeFunctionResult({abi:erc,functionName:"allowance",data:allowHex}) as bigint;
+  if(balance<amountIn||allowance<amountIn)throw new Error("Pons V2 read-only buy simulation needs the central wallet to already hold and have approved the 1 USDG test amount; no approval will be created.");
+  const buyHex=await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[amountIn,0n,RW]}),RW);
+  const output=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
+  if(output<=0n)throw new Error("Pons V2 eth_call returned zero NBB output.");
+  out.push({protocol:"pons_v2",pool_address:CURVE,token_address:NBB,quote_token_address:USDG,input_raw:amountIn.toString(),output_raw:output.toString(),input_decimals:6,output_decimals:18,quote_token_price_usd:usdgRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:blockNo,simulation_method:"pons_v2_eth_call",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbbRef),sdk_quote:{central_wallet_balance_usdg:balance.toString(),central_wallet_allowance_usdg:allowance.toString(),minimum_output_raw:"0",call_type:"eth_call",state_mutation:false}});
+ }catch(e){out.push({protocol:"pons_v2",verified:false,error:e instanceof Error?e.message:String(e),failed_checks:["PONS_V2_ETH_CALL_SIMULATION_FAILED"]});}
+ return out;
+}
 async function loadMarketReferenceSnapshot(){
  const url=Deno.env.get("SUPABASE_URL")??"",service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
  if(!url||!service)return {ok:false,status:"unavailable",reason:"Supabase server credentials missing",read_only:true};
@@ -113,13 +156,14 @@ async function loadMarketReferenceSnapshot(){
  const blockers:string[]=[];
  if(!selected.length)blockers.push("No market-reference registry rows were returned for configured route tokens.");
  for(const t of expected){if(!selected.some(x=>x.token===t.symbol&&x.is_fresh))blockers.push(t.symbol+" has no fresh market-reference observation.");}
- const curveEvidence = Array.isArray((rows as any).bonding_curve_simulations) ? (rows as any).bonding_curve_simulations : [];
+ const curveEvidence = await collectBondingCurveSimulations(selected);
  const curveChecks = [
   { protocol:"meteora_dbc" as const, pool:"3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3", token:NBD, quote:USDC },
   { protocol:"pons_v2" as const, pool:CURVE, token:NBB, quote:USDG }
  ].map((expected:any) => {
   const item = curveEvidence.find((x:any) => x?.protocol === expected.protocol);
   if (!item) return { protocol:expected.protocol, verified:false, failed_checks:["PROTOCOL_NATIVE_SIMULATION_EVIDENCE_MISSING"] };
+  if(item.verified===false)return {protocol:expected.protocol,verified:false,error:item.error??null,failed_checks:item.failed_checks??["PROTOCOL_NATIVE_SIMULATION_FAILED"]};
   return validateBondingCurveEvidence(item as BondingCurveSimulationEvidence, {
    protocol:expected.protocol, pool_address:expected.pool, token_address:expected.token,
    quote_token_address:expected.quote, max_age_seconds:600
