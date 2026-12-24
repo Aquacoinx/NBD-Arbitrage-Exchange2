@@ -423,7 +423,7 @@ const jupiterLeg1Output = /^\d+$/.test(jupiterLeg1OutputRaw) ? BigInt(jupiterLeg
 const samePoolOutputDifferenceBps = dbcSdkOutput > 0n && jupiterLeg1Output > 0n
   ? Number((jupiterLeg1Output > dbcSdkOutput ? jupiterLeg1Output - dbcSdkOutput : dbcSdkOutput - jupiterLeg1Output) * 10000n / dbcSdkOutput)
   : null;
-result.jupiter_dbc_same_pool_cross_check = {
+const samePoolCrossCheck = {
   input_usdc_raw: "300000",
   meteora_dbc_sdk_output_nbd_raw: dbcSdkOutput > 0n ? dbcSdkOutputRaw : null,
   jupiter_order_output_nbd_raw: jupiterLeg1Output > 0n ? jupiterLeg1OutputRaw : null,
@@ -433,6 +433,7 @@ result.jupiter_dbc_same_pool_cross_check = {
   classification: "same_pool_sdk_quote_consistency_check",
   note: "Meteora DBC is the sole NBD/USDC market valuation source. Jupiter is only a consistency check against the same configured DBC pool; on-chain pool identity, exact-size curve simulation, liquidity/depth, fees, freshness, and safety gates remain required."
 };
+result.jupiter_dbc_same_pool_cross_check = samePoolCrossCheck;
 result.jupiter_quote_implied_valuation = {
   leg1_nbd_execution_value_usd: (jupiterLeg1 as any).nbd_execution_value_usd ?? null,
   leg1_nbd_implied_price_usd: (jupiterLeg1 as any).nbd_implied_price_usd ?? null,
@@ -443,7 +444,7 @@ result.jupiter_quote_implied_valuation = {
   passed: impliedPriceDifferenceBps !== null && impliedPriceDifferenceBps <= 100,
   note: "Stablecoin-side quote values provide execution-implied NBD values only; they are not independent spot-price attestations."
 };
-result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true && jupiterLeg1.execution_ready === true && jupiterLeg6.execution_ready === true && result.jupiter_dbc_same_pool_cross_check.passed === true;
+result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true && jupiterLeg1.execution_ready === true && jupiterLeg6.execution_ready === true && samePoolCrossCheck.passed === true;
 result.execution_authorized = false;
 result.signing_enabled = false;
 result.broadcasting_enabled = false;
