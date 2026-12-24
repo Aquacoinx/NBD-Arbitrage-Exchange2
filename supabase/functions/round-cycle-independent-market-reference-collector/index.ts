@@ -51,12 +51,14 @@ async function inspectDex(token:any,retrievedAt:string){
   }).map((p:any)=>({pair_address:p.pairAddress??null,dex:p.dexId??null,price_usd:num(p.priceUsd),liquidity_usd:num(p?.liquidity?.usd)??0,volume_24h_usd:num(p?.volume?.h24)??0,base_token_address:p?.baseToken?.address??null,quote_token_address:p?.quoteToken?.address??null,pair_url:p.url??null})).sort((a:any,b:any)=>b.liquidity_usd-a.liquidity_usd);
   const best=matches[0]??null;
   if(!best)return {token:token.symbol,ok:false,status:"no_matching_market_pair",provider:"DexScreener",pairs_returned:pairs.length,reason:"No pair matched the exact chain and token address with a positive USD price."};
+  const bestPrice=num(best.price_usd);
+  if(bestPrice===null)return {token:token.symbol,ok:false,status:"missing_positive_usd_price",provider:"DexScreener",pairs_returned:pairs.length,reason:"The selected pair did not retain a positive numeric USD price."};
   const quoteId="dexscreener-"+token.network+"-"+String(best.pair_address)+"-"+retrievedAt.replace(/[:.]/g,"-");
   const eligible=best.liquidity_usd>=1000&&best.volume_24h_usd>=100;
   const quality=qualityClass(best.liquidity_usd,best.volume_24h_usd);
   const evidence={quote_status:"received",quote_asset:"USD_REFERENCE",token_identity_verified:true,source_independent:false,source_classification:"market_data_aggregator_reference_not_independently_attested",provider:"DexScreener",chain_id:token.network,pair_address:best.pair_address,dex:best.dex,base_token_address:best.base_token_address,quote_token_address:best.quote_token_address,pair_url:best.pair_url,liquidity_usd:best.liquidity_usd,volume_24h_usd:best.volume_24h_usd,retrieved_at:retrievedAt,eligible_liquidity_threshold_usd:1000,eligible_volume_24h_threshold_usd:100,eligible_for_cross_check:eligible,quality_classification:quality,warning:"Market reference only; not an executable quote or independent attestation. Registry status remains received."};
-  const registry=await save(registryRow(token,best.price_usd,best.liquidity_usd,"DexScreener market reference",quoteId,retrievedAt,evidence));
-  return {token:token.symbol,ok:true,status:"received",provider:"DexScreener",price_usd:best.price_usd,liquidity_usd:best.liquidity_usd,volume_24h_usd:best.volume_24h_usd,pair_address:best.pair_address,dex:best.dex,pair_url:best.pair_url,pairs_matched:matches.length,eligible_for_cross_check:eligible,quality_classification:quality,registry};
+  const registry=await save(registryRow(token,bestPrice,best.liquidity_usd,"DexScreener market reference",quoteId,retrievedAt,evidence));
+  return {token:token.symbol,ok:true,status:"received",provider:"DexScreener",price_usd:bestPrice,liquidity_usd:best.liquidity_usd,volume_24h_usd:best.volume_24h_usd,pair_address:best.pair_address,dex:best.dex,pair_url:best.pair_url,pairs_matched:matches.length,eligible_for_cross_check:eligible,quality_classification:quality,registry};
  }catch(e){return {token:token.symbol,ok:false,status:"provider_or_registry_error",provider:"DexScreener",error:e instanceof Error?e.message:String(e)};}
 }
 function relationshipTokenId(pool:any, side:string){
