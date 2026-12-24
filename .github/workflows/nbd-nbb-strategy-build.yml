@@ -70,7 +70,7 @@ jobs:
 
       - name: Type-check recovered Leg 1 Edge Function sources
         run: >-
-          deno check
+          deno check --node-modules-dir=auto
           supabase/functions/nbd-arbitrage-readiness/index.ts
           supabase/functions/nbd-arbitrage-cycle-evaluator/index.ts
           supabase/functions/nbd-arbitrage-market-feed/index.ts
