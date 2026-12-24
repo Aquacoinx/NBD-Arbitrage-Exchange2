@@ -230,7 +230,7 @@ Deno.serve(async (req: Request) => {
     const leg1Direction=inputSymbol==="USDC"?"USDC_TO_NBD":"NBD_TO_USDC";
     const [simulation, marketReference, dbcEvidence] = await Promise.all([
       transaction ? simulateUnsignedOrder(transaction) : Promise.resolve({ ok: false, error: "UNSIGNED_TRANSACTION_NOT_RETURNED", units_consumed: null, logs: [] }),
-      Promise.resolve({verified:false,price_usd:null,price_source:"not_used_for_Leg_1_or_Leg_6"}),
+      Promise.resolve({verified:false,price_usd:null,price_source:"not_used_for_Leg_1_or_Leg_6",gate:null,error:null,http_status:null}),
       fetchLeg1DbcEvidence(amount,leg1Direction),
     ]);
     const providerTradeUsd = outputSymbol === "NBD" ? Number(quote.inUsdValue) : Number(quote.outUsdValue);
@@ -323,7 +323,7 @@ Deno.serve(async (req: Request) => {
           minimum_output_below_quote: thresholdConsistentWithSlippage,
           central_wallet_taker_verified: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET,
           unsigned_simulation_passed: simulation.ok,
-          dbc_bonding_curve_reference_verified: outputSymbol === "NBD" ? dbcEvidence.verified : null,
+          dbc_bonding_curve_reference_verified: dbcEvidence.verified,
           jupiter_matches_dbc_output_within_50bps: curveQuoteConsistent,
           dbc_price_impact_bps: dbcEvidence.price_impact_bps,
           independent_market_reference_required: false,\n          dbc_direction: dbcEvidence.direction,\n          dbc_minimum_output_raw: dbcEvidence.minimum_output_raw,
