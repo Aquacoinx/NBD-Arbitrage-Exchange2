@@ -78,6 +78,8 @@ jobs:
           supabase/functions/jupiter-swap-quote/index.ts
           supabase/functions/nbd-solana-cycle-evaluator/index.ts
           supabase/functions/round-cycle-route-readiness-gate/index.ts
+          supabase/functions/round-cycle-diagnostic-quote-audit/index.ts
+          supabase/functions/round-cycle-independent-market-reference-collector/index.ts
 
   testnet-smoke:
     name: Read-only Robinhood Testnet and Solana Devnet smoke check
