@@ -130,10 +130,23 @@ Deno.test("NBD entry and exit use actual receipt deltas in round-trip P&L withou
   assertEquals(exit.deltaByMint.get(nbd), -98000000n);
   assertEquals(exit.deltaByMint.get(usdc), 960000n);
 
+  // Return settlement: NBB is debited and the actual net NBD receipt is 98m raw units.
+  const nbb = "NbbToken111";
+  const returnSettlement = ownerMintBalanceDeltas(
+    [
+      { owner, mint: nbb, uiTokenAmount: { amount: "250000000000000000000", decimals: 18 } },
+      { owner, mint: nbd, uiTokenAmount: { amount: "0", decimals: 6 } },
+    ],
+    [
+      { owner, mint: nbb, uiTokenAmount: { amount: "0", decimals: 18 } },
+      { owner, mint: nbd, uiTokenAmount: { amount: "98000000", decimals: 6 } },
+    ],
+    owner,
+  );
   // Model the values persisted by the settlement reconciler and consumed by the P&L review.
   const persistedRoundTrip = {
     initial_nbd_amount: 100,
-    return_nbd_amount: Number(exit.deltaByMint.get(nbd)! < 0n ? -exit.deltaByMint.get(nbd)! : 0n) / 1_000_000,
+    return_nbd_amount: Number(returnSettlement.deltaByMint.get(nbd)!) / 1_000_000,
     final_valuation_snapshot: {
       stage: "final",
       exact_amount_valuation: {
