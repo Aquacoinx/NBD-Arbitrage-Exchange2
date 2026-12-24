@@ -188,28 +188,93 @@ async function pagedExplorer(path) {
 async function scanRobinhood() {
   const wallet = CONFIG.rhWallet.toLowerCase();
   const errors = [];
-  let transactions = [], transfers = [];
-  try { transactions = await pagedExplorer(`/addresses/${wallet}/transactions`); }
-  catch (e) { errors.push("Blockscout transaction index: " + e.message); }
-  try { transfers = await pagedExplorer(`/addresses/${wallet}/token-transfers?type=ERC-20`); }
-  catch (e) { errors.push("Blockscout ERC-20 transfer index: " + e.message); }
+  const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  const walletTopic = "0x" + wallet.slice(2).padStart(64, "0");
+  const providers = [
+    { name: "Triport public Robinhood RPC", url: "https://triport.io/public/robinhood" },
+    { name: "Eira Nodes Robinhood RPC", url: "https://rpc.eiranodes.dev" },
+    { name: "Robinhood official public RPC", url: CONFIG.robinhoodRpc },
+  ];
+  let provider = null;
+  async function call(url, method, params) {
+    const j = await requestJson(url, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    }, 3);
+    if (j?.error) throw new Error(`${method}: ${j.error.message}`);
+    return j.result;
+  }
+  for (const candidate of providers) {
+    try {
+      const chainId = await call(candidate.url, "eth_chainId", []);
+      if (String(chainId).toLowerCase() !== "0x1237") throw new Error(`wrong chain id ${chainId}`);
+      await call(candidate.url, "eth_blockNumber", []);
+      provider = candidate;
+      break;
+    } catch (e) { errors.push(`${candidate.name} unavailable: ${e.message}`); }
+  }
+  if (!provider) return {
+    wallet, chain_id: 4663, explorer_transactions_indexed: 0, explorer_token_transfers_indexed: 0,
+    receipts: [], indexed_transfers: [], errors,
+    direct_rpc: { status: "BLOCKED", reason: "No alternative endpoint passed eth_chainId=4663 and eth_blockNumber checks." },
+  };
 
-  const hashes = new Set();
-  for (const row of transactions) if (row.hash) hashes.add(row.hash);
-  for (const row of transfers) if (row.tx_hash) hashes.add(row.tx_hash);
-  const receipts = await mapLimit([...hashes], 5, async (hash) => {
+  const headHex = await call(provider.url, "eth_blockNumber", []);
+  const head = Number(BigInt(headHex));
+  async function blockAt(n) { return call(provider.url, "eth_getBlockByNumber", ["0x" + n.toString(16), false]); }
+  let lo = 0, hi = head;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const b = await blockAt(mid);
+    if (!b?.timestamp) throw new Error(`Missing timestamp at block ${mid}`);
+    if (Number(BigInt(b.timestamp)) < CONFIG.since) lo = mid + 1; else hi = mid;
+  }
+  const fromBlock = lo;
+  const allLogs = [];
+  const logErrors = [];
+  async function queryRange(token, directionTopic, from, to) {
+    try {
+      const logs = await call(provider.url, "eth_getLogs", [{
+        fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16),
+        address: token.address,
+        topics: directionTopic === "out"
+          ? [transferTopic, walletTopic]
+          : [transferTopic, null, walletTopic],
+      }]);
+      allLogs.push(...(logs ?? []));
+    } catch (e) {
+      if (from < to && (to - from) > 1) {
+        const mid = Math.floor((from + to) / 2);
+        await queryRange(token, directionTopic, from, mid);
+        await queryRange(token, directionTopic, mid + 1, to);
+      } else logErrors.push(`${token.address} ${directionTopic} blocks ${from}-${to}: ${e.message}`);
+    }
+  }
+  // Keep every request bounded and retry by bisecting if the endpoint enforces tighter limits.
+  const rangeSize = 100000;
+  for (const token of Object.values(CONFIG.rhTokens)) {
+    for (const direction of ["in", "out"]) {
+      for (let from = fromBlock; from <= head; from += rangeSize) {
+        await queryRange(token, direction, from, Math.min(head, from + rangeSize - 1));
+      }
+    }
+  }
+  const uniqueLogs = [...new Map(allLogs.map(x => [`${x.transactionHash}:${x.logIndex}`, x])).values()];
+  const hashes = [...new Set(uniqueLogs.map(x => x.transactionHash).filter(Boolean))];
+  const receipts = await mapLimit(hashes, 3, async (hash) => {
     try {
       const [receipt, tx] = await Promise.all([
-        rhRpc("eth_getTransactionReceipt", [hash]), rhRpc("eth_getTransactionByHash", [hash]),
+        call(provider.url, "eth_getTransactionReceipt", [hash]),
+        call(provider.url, "eth_getTransactionByHash", [hash]),
       ]);
       if (!receipt || !tx) return { chain: "robinhood", hash, found: false };
-      const block = await rhRpc("eth_getBlockByNumber", [receipt.blockNumber, false]);
+      const block = await call(provider.url, "eth_getBlockByNumber", [receipt.blockNumber, false]);
       const tokenDeltas = {};
       for (const [symbol, token] of Object.entries(CONFIG.rhTokens)) {
         let incoming = 0n, outgoing = 0n;
         for (const log of receipt.logs ?? []) {
           if (String(log.address).toLowerCase() !== token.address) continue;
-          if (String(log.topics?.[0]).toLowerCase() !== "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef") continue;
+          if (String(log.topics?.[0]).toLowerCase() !== transferTopic) continue;
           const from = "0x" + String(log.topics?.[1] ?? "").slice(-40).toLowerCase();
           const to = "0x" + String(log.topics?.[2] ?? "").slice(-40).toLowerCase();
           const value = BigInt(log.data ?? "0x0");
@@ -223,25 +288,38 @@ async function scanRobinhood() {
           incoming_raw: incoming.toString(), outgoing_raw: outgoing.toString(),
         };
       }
-      const gasUsed = BigInt(receipt.gasUsed ?? "0x0"), gasPrice = BigInt(receipt.effectiveGasPrice ?? tx.gasPrice ?? "0x0");
+      const gasUsed = BigInt(receipt.gasUsed ?? "0x0");
+      const gasPrice = BigInt(receipt.effectiveGasPrice ?? tx.gasPrice ?? "0x0");
       return {
         chain: "robinhood", hash, block_number: Number(BigInt(receipt.blockNumber)),
         block_time: block?.timestamp ? Number(BigInt(block.timestamp)) : null,
         success: receipt.status === "0x1", from: tx.from, to: tx.to,
-        treasury_token_deltas: tokenDeltas,
-        gas_used: gasUsed.toString(), effective_gas_price_wei: gasPrice.toString(),
+        treasury_token_deltas: tokenDeltas, gas_used: gasUsed.toString(),
+        effective_gas_price_wei: gasPrice.toString(),
         network_fee_wei: (gasUsed * gasPrice).toString(),
-        source: "Robinhood public JSON-RPC transaction, receipt, block and Transfer logs",
+        source: `${provider.name} eth_getLogs + exact transaction receipt and block JSON-RPC`,
       };
     } catch (e) { return { chain: "robinhood", hash, error: e.message }; }
   });
-  const indexedTransfers = transfers.map((x) => ({
-    hash: x.tx_hash, timestamp: x.timestamp, token: x.token?.address_hash ?? x.token?.address ?? null,
-    symbol: x.token?.symbol ?? null, decimals: x.token?.decimals ?? null,
-    from: x.from?.hash ?? null, to: x.to?.hash ?? null, value_raw: x.total?.value ?? x.value ?? null,
-    indexer_source: "Robinhood Blockscout token-transfers index; cross-checked against RPC receipt where available",
+  const indexedTransfers = uniqueLogs.map(x => ({
+    hash: x.transactionHash, block_number: Number(BigInt(x.blockNumber)),
+    token: x.address, log_index: Number(BigInt(x.logIndex)),
+    from: "0x" + String(x.topics?.[1] ?? "").slice(-40).toLowerCase(),
+    to: "0x" + String(x.topics?.[2] ?? "").slice(-40).toLowerCase(),
+    value_raw: BigInt(x.data ?? "0x0").toString(),
+    indexer_source: `${provider.name} eth_getLogs Transfer event; transaction receipt independently fetched by exact hash`,
   }));
-  return { wallet, chain_id: 4663, explorer_transactions_indexed: transactions.length, explorer_token_transfers_indexed: transfers.length, receipts, indexed_transfers: indexedTransfers, errors };
+  return {
+    wallet, chain_id: 4663, explorer_transactions_indexed: 0,
+    explorer_token_transfers_indexed: indexedTransfers.length, receipts,
+    indexed_transfers: indexedTransfers, errors: [...errors, ...logErrors],
+    direct_rpc: {
+      status: "QUERIED", provider: provider.name, endpoint: provider.url,
+      chain_id_verified: "0x1237", from_block: fromBlock, head_block: head,
+      transfer_logs: uniqueLogs.length, unique_transaction_hashes: hashes.length,
+      tokens_scanned: Object.entries(CONFIG.rhTokens).map(([symbol, t]) => ({ symbol, contract: t.address })),
+    },
+  };
 }
 
 function classifySolana(tx) {
