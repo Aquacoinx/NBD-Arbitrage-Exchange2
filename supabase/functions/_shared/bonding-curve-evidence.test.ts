@@ -8,7 +8,7 @@ const base: BondingCurveSimulationEvidence = {
   observed_at: "2026-12-24T10:00:00.000Z", state_slot_or_block: "123456",
   simulation_method: "meteora_dbc_sdk", simulation_succeeded: true,
   token_identity_verified: true, pool_identity_verified: true, quote_identity_verified: true,
-  independent_reference_verified: true, source_quote_id: "independent-ref-1",
+  independent_reference_verified: true, source_quote_id: "independent-ref-1+2", reference_source_count: 2,
 };
 const expected = { protocol:"meteora_dbc" as const, pool_address:"PoolA", token_address:"NBD", quote_token_address:"USDC", now_ms:Date.parse("2026-12-24T10:01:00.000Z") };
 
