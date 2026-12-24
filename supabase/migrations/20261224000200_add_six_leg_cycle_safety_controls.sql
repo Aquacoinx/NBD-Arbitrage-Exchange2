@@ -194,7 +194,7 @@ declare v_gate jsonb;
 begin
   v_gate:=arbitrage.provider_admission_gate();
   if coalesce((v_gate->>'admitted')::boolean,false) is not true then
-    raise exception 'provider_circuit_open: %',coalesce(v_gate->'blockers','[]'::jsonb);
+    raise exception 'provider_health_unavailable_cycle_admission_paused';
   end if;
   return new;
 end;
@@ -256,7 +256,7 @@ begin
 
   v_gate:=arbitrage.provider_admission_gate();
   if coalesce((v_gate->>'admitted')::boolean,false) is not true then
-    raise exception 'provider_circuit_open: %',coalesce(v_gate->'blockers','[]'::jsonb);
+    raise exception 'provider_health_unavailable_cycle_admission_paused';
   end if;
 
   select max_concurrent_cycles into v_max
