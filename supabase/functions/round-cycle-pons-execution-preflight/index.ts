@@ -65,7 +65,7 @@ Deno.serve(async (req: Request) => {
     });
     const probe = await probeResponse.json().catch(() => null);
     if (!probeResponse.ok || probe?.ok !== true || probe?.identity_verified !== true ||
-        probe?.chain_id !== 4663 || String(probe?.curve ?? "").toLowerCase() !== CURVE.toLowerCase() || probe?.handoff?.exact_match !== true) {
+        probe?.chain_id !== 4663 || String(probe?.curve ?? "").toLowerCase() !== CURVE.toLowerCase() || probe?.pons_family_launch_record_verified !== true || probe?.state_verified !== true || probe?.handoff?.exact_match !== true) {
       return reply({
         ok: false, status: "BLOCKED_UPSTREAM_PONS_QUOTE_PROBE",
         upstream_http_status: probeResponse.status, upstream_quotes: probe?.quotes ?? null,
@@ -123,7 +123,7 @@ Deno.serve(async (req: Request) => {
     const sellGasBig = BigInt(sellGas), buyGasBig = BigInt(buyGas), gasPriceBig = BigInt(gasPrice);
     return reply({
       ok: true, validator: "round_cycle_pons_execution_preflight", version: 2,
-      status: "READ_ONLY_PONS_GAS_AND_MIN_OUTPUT_CHECKS_PASSED",
+      status: "READ_ONLY_PONS_CURVE_AND_PROTECTED_MIN_OUTPUT_CHECKS_PASSED",
       chain_id: 4663, curve: CURVE, wallet: WALLET,
       quote_probe_block: String(BigInt(probe.observed_block)), observed_block: String(BigInt(block)),
       slippage_tolerance_bps: slippageBps, balances_and_allowances: balances,
@@ -146,9 +146,9 @@ Deno.serve(async (req: Request) => {
         "Gas token USD valuation is not independently verified.",
         "Pons curve state can change before execution.",
         "Relay and Jupiter fees, cross-chain settlement and refund costs remain unconfirmed.",
-        "Independent NBD and NBB market references remain required."
+        "NBB valuation is sourced only from the PonsFamily Pons V2 curve and remains denominated in USDG; no external NBB market or USD conversion is required."
       ],
-      read_only: true, execution_ready: true, execution_authorized: false,
+      read_only: true, pons_protected_simulations_passed: true, execution_ready: false, execution_authorized: false,
       trading_enabled: false, signing_enabled: false, broadcasting_enabled: false,
       approvals_enabled: false, swaps_enabled: false, funds_moved: false, checked_at: new Date().toISOString()
     });
