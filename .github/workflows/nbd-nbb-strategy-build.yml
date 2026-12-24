@@ -54,7 +54,7 @@ jobs:
 
       - name: Run NBD-NBB route, settlement, fee and receipt regression tests
         run: >-
-          deno test --fail-fast
+          deno test --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,NBD_ADMIN_PASSWORD,RELAY_API_KEY --fail-fast
           review/route-comparison-return-profit-v1/internal-inventory-bridge/live-evaluator-adapter.test.ts
           supabase/functions/_shared/nbd-nbb-route-contract.test.ts
           supabase/functions/_shared/nbd-nbb-evidence-contract.test.ts
