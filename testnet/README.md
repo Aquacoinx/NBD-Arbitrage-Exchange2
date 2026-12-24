@@ -26,7 +26,9 @@ The Devnet mint is not the production NBD mint and must never be treated as inte
 
 ## Checks
 
-Run offline parser fixtures with the normal GitHub Actions regression suite. Run read-only network checks manually with the `workflow_dispatch` action; it checks Robinhood testnet chain ID and Solana Devnet health only. It does not sign, deploy, mint, transfer, or write to Supabase.
+Run offline parser fixtures with the normal GitHub Actions regression suite. Run read-only network checks manually with the `workflow_dispatch` action; it runs `node testnet/network-smoke.mjs` on Node 20 and checks Robinhood testnet chain ID and Solana Devnet health only. It does not sign, deploy, mint, transfer, or write to Supabase.
+
+The smoke script is a standalone Node.js ES module and is intentionally not a TypeScript file included in the Next.js application type-check.
 
 Official network references:
 - Robinhood Chain: https://docs.robinhood.com/chain/connecting/
