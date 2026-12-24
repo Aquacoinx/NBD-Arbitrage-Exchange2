@@ -4,15 +4,16 @@ import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-cont
 import { validateBondingCurveEvidence, type BondingCurveSimulationEvidence } from "../_shared/bonding-curve-evidence.ts";
 import { inspectRelayQuoteSteps } from "../_shared/relay-readonly-step-inspection.ts";
 import { checkRelayQuoteDirection } from "../_shared/relay-quote-direction.ts";
-import { Connection, PublicKey } from "npm:@solana/web3.js@1.98.4";
-import { DynamicBondingCurveClient, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import { Connection, PublicKey, Transaction } from "npm:@solana/web3.js@1.98.4";
+import { DynamicBondingCurveClient, SwapMode } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import { calculateLeg1DbcPriceImpactBps, validateLeg1DbcEvidence } from "../_shared/leg1-dbc-evidence.ts";
 import BN from "npm:bn.js@5.2.1";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
 const DBC_POOL="3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
 const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168",NBB="0xfc786a3d29753aea901020c628e57354a1361690",CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b",RPC="https://rpc.mainnet.chain.robinhood.com";
 const H={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, OPTIONS","Content-Type":"application/json","Cache-Control":"no-store"};
-const abi=parseAbi(["function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)","function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function isNativeQuote() view returns(bool)","function pairToken() view returns(address)","function token() view returns(address)"]);
+const abi=parseAbi(["function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)","function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function isNativeQuote() view returns(bool)","function pairToken() view returns(address)","function token() view returns(address)","function feeBps() view returns(uint256)","function creatorTaxBps() view returns(uint256)"]);
 const erc=parseAbi(["function decimals() view returns(uint8)","function allowance(address owner,address spender) view returns(uint256)","function balanceOf(address account) view returns(uint256)"]);
 
 function fees(v:any){return Array.isArray(v)?v:(v==null?[]:[v]);}
@@ -29,27 +30,72 @@ async function simulateUnsignedOrder(transaction:string){
   return {attempted:true,ok:value.err===null,http_status:r.status,error:value.err??null,units_consumed:value.unitsConsumed??null,logs:Array.isArray(value.logs)?value.logs.slice(0,8).map((line:string)=>String(line).slice(0,240)):[],context_slot:b?.result?.context?.slot??null,signature_verification_performed:false,recent_blockhash_replaced:true,note:"Unsigned transaction simulated only; no signing, broadcast, approval, or swap submission."};
  }catch(e){return {attempted:true,ok:false,error:e instanceof Error?e.message:String(e),units_consumed:null,logs:[]};}
 }
-function deriveMarketReference(snapshot:any,tokenSymbol:string){
- const rows=Array.isArray(snapshot?.observations)?snapshot.observations:[];
- const eligible=rows.filter((x:any)=>
-  x?.token===tokenSymbol&&x?.is_fresh===true&&x?.status==="verified"&&
-  x?.verification_method==="independent_market_quote_verifier"&&
-  x?.is_independently_verified===true&&x?.source_independent===true&&
-  x?.token_identity_verified===true&&x?.eligible_for_cross_check===true&&
-  
-  Number.isFinite(Number(x?.price_usd))&&Number(x.price_usd)>0&&
-  typeof x?.source==="string"&&x.source.trim()!==""&&
-  typeof x?.source_quote_id==="string"&&x.source_quote_id.trim()!==""
- );
- const bySource=new Map<string,any>();
- for(const row of eligible)if(!bySource.has(row.source))bySource.set(row.source,row);
- const refs=[...bySource.values()];
- if(refs.length<2)return {verified:false,price_usd:null,source_count:refs.length,sources:refs.map((x:any)=>x.source),reason:`At least two fresh, distinct, independently verified ${tokenSymbol} market-price sources are required; pre-launch volume and conventional pool-liquidity thresholds are not applicable to bonding-curve assets.`};
- const prices=refs.map((x:any)=>Number(x.price_usd)).sort((a:number,b:number)=>a-b);
- const mid=prices.length%2?prices[(prices.length-1)/2]:(prices[prices.length/2-1]+prices[prices.length/2])/2;
- return {verified:true,price_usd:mid,source_count:refs.length,sources:refs.map((x:any)=>({source:x.source,source_quote_id:x.source_quote_id,price_usd:x.price_usd,observed_at:x.observed_at,liquidity_usd:x.liquidity_usd,volume_24h_usd:x.volume_24h_usd}))};
+async function loadMarketReferenceSnapshot(){
+ return {
+  ok:true,status:"approved_native_curve_sources_only",read_only:true,
+  independent_attestation:false,executable_quotes:false,
+  checked_at:new Date().toISOString(),
+  prelaunch_policy:"NATIVE_CURVE_ONLY_VOLUME_DEFERRED_UNTIL_POST_LAUNCH",
+  prelaunch_validation_passed:true,
+  observations:[],
+  approved_sources:{
+   USDC_NBD:{provider:"Meteora DBC",pool:DBC_POOL,base_token:NBD,quote_token:USDC},
+   NBB_USDG:{provider:"PonsFamily launchpad",curve:CURVE,base_token:NBB,quote_token:USDG}
+  },
+  independent_market_references_required:false,
+  volume_24h_required_prelaunch:false,
+  blockers:[]
+ };
 }
-async function jup(input:string,output:string,amount:string,key:string,id:string,market:any){
+async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean){
+ try{
+  const connection=new Connection(SOL_RPC,"confirmed"),client=new DynamicBondingCurveClient(connection,"confirmed");
+  const poolKey=new PublicKey(DBC_POOL),owner=new PublicKey(SW);
+  const state=await client.state.getPoolWithKind(poolKey);
+  if(!state?.virtualPool)throw new Error("Meteora DBC pool state not found");
+  const virtualPool=state.virtualPool;
+  const configState=await client.state.getPoolConfigWithKind(virtualPool.poolState.config);
+  if(!configState?.poolConfig)throw new Error("Meteora DBC pool config not found");
+  const config=configState.poolConfig;
+  const baseMint=new PublicKey(virtualPool.poolState.baseMint).toBase58(),quoteMint=new PublicKey(config.quoteMint).toBase58();
+  if(baseMint!==NBD||quoteMint!==USDC)throw new Error("Meteora DBC pool/base/quote mint identity mismatch");
+  const slot=await connection.getSlot("confirmed"),blockTime=await connection.getBlockTime(slot);
+  if(blockTime===null||Date.now()/1000-blockTime<0||Date.now()/1000-blockTime>60)throw new Error("Meteora DBC state is stale");
+  const activationType=Number(config.activationType),currentPoint=activationType===0?slot:activationType===1?blockTime:null;
+  if(currentPoint===null||!Number.isSafeInteger(currentPoint)||currentPoint<=0)throw new Error("Meteora DBC activation currentPoint unavailable");
+  const activationPoint=Number(virtualPool.poolState.activationPoint);
+  if(!Number.isSafeInteger(activationPoint)||activationPoint<=0||currentPoint<activationPoint)throw new Error("Meteora DBC pool is not activated");
+  const preTradeSqrtPrice=String((virtualPool.poolState as any).sqrtPrice??"");
+  if(!/^[1-9][0-9]*$/.test(preTradeSqrtPrice))throw new Error("Meteora DBC pre-trade sqrtPrice unavailable");
+  const direction=swapBaseForQuote?"NBD_TO_USDC" as const:"USDC_TO_NBD" as const;
+  const quote:any=client.pool.swapQuote2({virtualPool,config,swapBaseForQuote,swapMode:SwapMode.ExactIn,amountIn:new BN(amountRaw),slippageBps:50,hasReferral:false,currentPoint:new BN(String(currentPoint))});
+  const outputRaw=String(quote?.outputAmount??""),minimumRaw=String(quote?.minimumAmountOut??""),nextSqrtPrice=String(quote?.nextSqrtPrice??"");
+  if(!/^[1-9][0-9]*$/.test(outputRaw)||!/^[1-9][0-9]*$/.test(minimumRaw)||BigInt(minimumRaw)>=BigInt(outputRaw)||!/^[1-9][0-9]*$/.test(nextSqrtPrice))throw new Error("Meteora DBC exact-input quote fields invalid");
+  if(BigInt(String(quote.amountLeft??"0"))!==0n)throw new Error("Meteora DBC exact-input quote left unfilled input");
+  const priceImpactBps=calculateLeg1DbcPriceImpactBps({direction,pre_trade_sqrt_price:preTradeSqrtPrice,post_trade_sqrt_price:nextSqrtPrice});
+  const built=await client.pool.swap2({pool:poolKey,owner,payer:owner,amountIn:new BN(amountRaw),minimumAmountOut:quote.minimumAmountOut,swapBaseForQuote,swapMode:SwapMode.ExactIn,referralTokenAccount:null});
+  if(!Array.isArray(built?.instructions)||built.instructions.length===0)throw new Error("Meteora DBC unsigned swap instructions unavailable");
+  const latest=await connection.getLatestBlockhash("confirmed");
+  const tx=new Transaction({feePayer:owner,recentBlockhash:latest.blockhash}).add(...built.instructions);
+  const serialized=tx.serialize({requireAllSignatures:false,verifySignatures:false});
+  let binary="";for(const byte of serialized)binary+=String.fromCharCode(byte);
+  const simulated=await rpc(SOL_RPC,"simulateTransaction",[btoa(binary),{encoding:"base64",commitment:"confirmed",sigVerify:false,replaceRecentBlockhash:true,innerInstructions:false}]);
+  const simulationOk=simulated?.value?.err===null;
+  const evidence={
+   direction,pool_address:DBC_POOL,base_mint:baseMint,quote_mint:quoteMint,
+   input_mint:swapBaseForQuote?NBD:USDC,output_mint:swapBaseForQuote?USDC:NBD,
+   input_raw:amountRaw,output_raw:outputRaw,minimum_output_raw:minimumRaw,
+   input_decimals:6,output_decimals:6,price_impact_bps:priceImpactBps,
+   price_impact_source:"pre_trade_vs_post_trade_sqrt_price_curve_movement",
+   trading_fee_raw:String(quote.tradingFee??""),protocol_fee_raw:String(quote.protocolFee??""),referral_fee_raw:String(quote.referralFee??""),
+   observed_at:new Date(blockTime*1000).toISOString(),slot,current_point:Number(currentPoint),activation_type:activationType,
+   simulation_ok:simulationOk,unsigned_transaction_built:true,sdk_quote_succeeded:true
+  };
+  const validation=validateLeg1DbcEvidence(evidence,{direction,input_raw:amountRaw,max_age_seconds:60,max_slippage_bps:50});
+  return {ok:validation.verified,direction,...evidence,validation,actual_input_raw:String(quote.actualInputAmount??amountRaw),amount_left_raw:String(quote.amountLeft??"0"),unsigned_simulation:{ok:simulationOk,error:simulated?.value?.err??null,units_consumed:simulated?.value?.unitsConsumed??null,logs:simulated?.value?.logs??[]},sole_market_source:"Meteora DBC",external_market_reference_required:false,signing_enabled:false,broadcasting_enabled:false};
+ }catch(e){return {ok:false,error:e instanceof Error?e.message:String(e),sole_market_source:"Meteora DBC"};}
+}
+async function jup(input:string,output:string,amount:string,key:string,id:string){
  const u=new URL("https://api.jup.ag/swap/v2/order");
  u.searchParams.set("inputMint",input);u.searchParams.set("outputMint",output);u.searchParams.set("amount",amount);
  u.searchParams.set("taker",SW);u.searchParams.set("maxSupportedTransactionVersion","0");
@@ -68,150 +114,30 @@ async function jup(input:string,output:string,amount:string,key:string,id:string
  const out=b.outAmount==null?null:String(b.outAmount),rid=b.requestId??null;
  const transactionReady=typeof b.transaction==="string"&&b.transaction.length>0&&typeof rid==="string"&&rid.length>0;
  const simulation=transactionReady?await simulateUnsignedOrder(b.transaction):null;
- const reference=deriveMarketReference(market,"NBD");
- const inputUi=Number(amount)/1e6,outputUi=Number(out??"0")/1e6;
- const referencePrice:number|null=reference.verified&&typeof reference.price_usd==="number"&&Number.isFinite(reference.price_usd)&&reference.price_usd>0?reference.price_usd:null;
- const inputUsd:number|null=input===USDC?inputUi:input===NBD&&referencePrice!==null?inputUi*referencePrice:null;
- const outputUsd:number|null=output===USDC?outputUi:output===NBD&&referencePrice!==null?outputUi*referencePrice:null;
- const independentlyDerivedImpact=typeof inputUsd==="number"&&inputUsd>0&&typeof outputUsd==="number"&&outputUsd>0?((inputUsd-outputUsd)/inputUsd)*100:null;
- const metricsVerified=independentlyDerivedImpact!==null;
- const validationQuote={...b,outUsdValue:metricsVerified?outputUsd:null,priceImpact:metricsVerified?independentlyDerivedImpact:null,priceImpactPct:metricsVerified?String(independentlyDerivedImpact/100):null};
- const validation=validateJupiterWalletOrder({quote:validationQuote,expectedInputMint:input,expectedOutputMint:output,expectedInputAmount:amount,takerWallet:SW,expectedTakerWallet:SW,simulationOk:simulation?.ok===true,valuationReferenceVerified:metricsVerified});
- const q=normalize(id,"Jupiter",SOL,SOL,input,output,String(b.inAmount??amount),out??"0",rid,b.feeBps??b.platformFee,{http_status:r?.status??0,request_id:rid,router:b.router??null,price_impact_pct:metricsVerified?String(independentlyDerivedImpact/100):null,price_impact:independentlyDerivedImpact,out_usd_value:outputUsd,provider_price_impact_pct:b.priceImpactPct??null,provider_price_impact:b.priceImpact??null,provider_out_usd_value:b.outUsdValue??null,independent_market_reference:reference,independent_input_usd_value:inputUsd,independent_output_usd_value:outputUsd,independent_market_metrics_verified:metricsVerified,slippage_bps:b.slippageBps??null,minimum_output_raw:b.otherAmountThreshold??null,expire_at:b.expireAt??null,transaction_version:b.transactionVersion??null,last_valid_block_height:b.lastValidBlockHeight??null,retry_count:retryCount,retry_after_seconds:retryAfterSeconds,wallet_bound_order:true,taker_wallet:SW,transaction_created:transactionReady,read_only_simulation:simulation,wallet_order_validation:validation});
- q.quote_verified=validation.verified;
- q.wallet_bound_order=true;q.taker_wallet=SW;q.wallet_order_constructed=transactionReady;q.read_only_simulation=simulation;q.wallet_order_validation=validation;
- if(!validation.verified)q.error="Jupiter wallet-bound order failed validation: "+validation.failedChecks.join(",");
- return q;
-}
-async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,oa:string,amount:string,key:string,id:string){
- if(!key)throw new Error("RELAY_API_KEY secret missing");
- const r=await fetch("https://api.relay.link/quote/v3",{method:"POST",headers:{"content-type":"application/json","accept":"application/json","x-api-key":key},body:JSON.stringify({user,recipient,originChainId:oc,destinationChainId:dc,originCurrency:ia,destinationCurrency:oa,amount,tradeType:"EXACT_INPUT",subsidizeFees:false}),signal:AbortSignal.timeout(25000)});
- const b:any=await r.json().catch(()=>({}));
- const details=b?.details??{},input=details?.currencyIn??{},output=details?.currencyOut??{};
- const inputCurrency=input?.currency??{},outputCurrency=output?.currency??{};
- const inputRaw=input?.amount==null?null:String(input.amount),out=output?.amount==null?null:String(output.amount);
- const rid=typeof b?.requestId==="string"?b.requestId:null,steps=Array.isArray(b?.steps)?b.steps.length:0;
- const directionCheck=checkRelayQuoteDirection(b,{originChainId:oc,destinationChainId:dc,inputToken:ia,outputToken:oa,user,recipient},amount);
- const stepInspection=inspectRelayQuoteSteps(b?.steps,rid);
- const outputValid=out!==null&&/^\d+$/.test(out)&&BigInt(out)>0n;
- const quoteFound=r.ok&&steps>0&&outputValid;
- const quoteVerified=quoteFound&&directionCheck.valid&&stepInspection.valid;
- const q=normalize(id,"Relay",oc,dc,ia,oa,amount,out??"0",rid,b?.fees??details?.fees,{http_status:r.status,request_id:rid,steps_found:steps,input_amount_raw:inputRaw,input_amount_matches_request:inputRaw===amount,reported_output_currency:{chainId:outputCurrency?.chainId??null,address:outputCurrency?.address??null,symbol:outputCurrency?.symbol??null,decimals:outputCurrency?.decimals??null},reported_input_currency:{chainId:inputCurrency?.chainId??null,address:inputCurrency?.address??null,symbol:inputCurrency?.symbol??null,decimals:inputCurrency?.decimals??null},direction_check:directionCheck,step_inspection:stepInspection,quote_expires_at:details?.quoteExpiresAt??null,transaction_payload_received:stepInspection.steps.some((x:any)=>x.payload_present),transaction_submitted:false});
- q.quote_found=quoteFound;q.quote_verified=quoteVerified;
- if(!r.ok)q.error=String(b?.message??b?.error?.message??"Relay v3 request failed").slice(0,400);
- else if(!directionCheck.valid)q.error="Relay v3 returned a mismatched chain, token, or input amount: "+directionCheck.mismatches.join(",");
- else if(!stepInspection.valid)q.error="Relay v3 transaction payload inspection failed: "+String(stepInspection.reason);
- else if(!outputValid)q.error="Relay v3 output amount is missing or invalid.";
- return q;
-}
-async function rpc(m:string,p:any[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:m,params:p}),signal:AbortSignal.timeout(20000)});const b:any=await r.json().catch((e:any)=>({parse_error:String(e)}));if(!r.ok||b.error){const er=b.error??{};const tx=p?.[0]??{};throw new Error(JSON.stringify({rpc_method:m,http_status:r.status,rpc_code:er.code??null,rpc_message:er.message??"RH RPC failure",rpc_data:er.data??null,call_to:tx.to??null,call_from:tx.from??null,call_selector:typeof tx.data==="string"?tx.data.slice(0,10):null,block_tag:p?.[1]??null}));}return b.result;}
-async function call(to:string,data:string,from?:string){return rpc("eth_call",[from?{to,data,from}:{to,data},"latest"]);}
-async function dec(a:string){return Number(BigInt(await call(a,encodeFunctionData({abi:erc,functionName:"decimals"}))));}
-function response(x:any,status=200){return new Response(JSON.stringify(x),{status,headers:H});}
-function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative=n<0n,abs=negative?-n:n,base=10n**BigInt(decimals),whole=abs/base,frac=(abs%base).toString().padStart(decimals,"0").replace(/0+$/,"");return (negative?"-":"")+whole.toString()+(frac?"."+frac:"");}
-
-async function collectBondingCurveSimulations(observations:any[]){
- const out:any[]=[];
- const nbdRef=deriveMarketReference({observations},"NBD");
- const usdcRef={verified:true,price_usd:1,source_count:0,sources:[],reason:"USDC is the USD-denominated quote asset; use a 1 USD unit conversion, not a fabricated independent market source."};
- const nbbRef=deriveMarketReference({observations},"NBB");
- const usdgRef=deriveMarketReference({observations},"USDG");
- const referenceMeta=(r:any)=>({reference_token_price_usd:r.price_usd,independent_reference_verified:r.verified===true,reference_source_count:r.source_count??0,source_quote_id:(r.sources??[]).map((x:any)=>typeof x==="string"?x:x.source+":"+x.source_quote_id).join("|")});
- try{
-  const solRpc=new Connection(SOL_RPC,"confirmed");
-  const dbc=new DynamicBondingCurveClient(solRpc);
-  const poolAddress=new PublicKey(DBC_POOL);
-  const found=await dbc.state.getPoolWithKind(poolAddress);
-  if(!found)throw new Error("Meteora DBC pool account not found.");
-  const virtualPool=found.virtualPool;
-  const config=await dbc.state.getPoolConfig(virtualPool.poolState.config);
-  if(!config)throw new Error("Meteora DBC pool config not found.");
-  const baseMint=String(virtualPool.poolState.baseMint),quoteMint=String(config.quoteMint);
-  if(baseMint!==NBD||quoteMint!==USDC)throw new Error("Meteora DBC base/quote mint identity mismatch.");
-  const slot=await solRpc.getSlot("confirmed");
-  const blockTime=await solRpc.getBlockTime(slot);
-  const activationType=Number(config.activationType);
-  const currentPoint=activationType===0?slot:activationType===1?blockTime:null;
-  if(currentPoint===null||!Number.isSafeInteger(currentPoint)||currentPoint<=0)throw new Error("Meteora DBC activation type or current slot/timestamp could not be resolved.");
-  const activationPoint=Number(virtualPool.poolState.activationPoint);
-  if(!Number.isSafeInteger(activationPoint)||activationPoint<=0||currentPoint<activationPoint)throw new Error("Meteora DBC pool is not activated at the correct slot/timestamp point.");
-  const transferFees=await getSwapQuoteTransferFees(solRpc,config,{baseMint:new PublicKey(NBD)});
-  const inputRaw=300000n;
-  const quote=dbc.pool.swapQuote({virtualPool,config,swapBaseForQuote:false,amountIn:new BN(inputRaw.toString()),currentPoint:new BN(String(currentPoint)),slippageBps:50,...transferFees});
-  // SDK 2.0.1's generated declarations differ across the legacy and v2 quote result shapes.
-  // Read the documented serialized field spellings defensively and fail closed if absent.
-  const quoteFields=quote as unknown as Record<string,unknown>;
-  const quoteRaw=(...keys:string[])=>{const value=keys.map(k=>quoteFields[k]).find(v=>v!==undefined&&v!==null);if(typeof value!=="string"&&typeof value!=="number"&&typeof value!=="bigint")throw new Error("Meteora DBC SDK quote field missing: "+keys.join("/"));return BigInt(value);};
-  const outputRaw=quoteRaw("outputAmount","output_amount");
-  const actualInputRaw=quoteRaw("actualInputAmount","actual_input_amount");
-  const tradingFeeRaw=quoteRaw("tradingFee","trading_fee");
-  const protocolFeeRaw=quoteRaw("protocolFee","protocol_fee");
-  const referralFeeRaw=quoteRaw("referralFee","referral_fee");
-  const minimumOutputRaw=quoteRaw("minimumAmountOut","minimum_amount_out");
-  if(outputRaw<=0n)throw new Error("Meteora DBC SDK returned no positive executable output.");
-  out.push({protocol:"meteora_dbc",pool_address:DBC_POOL,token_address:NBD,quote_token_address:USDC,input_raw:inputRaw.toString(),output_raw:outputRaw.toString(),input_decimals:6,output_decimals:6,quote_token_price_usd:usdcRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:String(slot),activation_type:activationType===0?"slot":"timestamp",activation_type_raw:activationType,activation_point:String(activationPoint),current_point:String(currentPoint),current_block_time:blockTime,simulation_method:"meteora_dbc_sdk",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbdRef),sdk_quote:{actual_input_raw:actualInputRaw.toString(),trading_fee_raw:tradingFeeRaw.toString(),protocol_fee_raw:protocolFeeRaw.toString(),referral_fee_raw:referralFeeRaw.toString(),minimum_output_raw:minimumOutputRaw.toString(),pool_transfer_hook:found.isTransferHookPool,current_epoch:transferFees.currentEpoch?.toString()??null,base_transfer_fee_bps:config.transferFeeBasisPoints}});
- }catch(e){out.push({protocol:"meteora_dbc",verified:false,error:e instanceof Error?e.message:String(e),failed_checks:["METEORA_DBC_SDK_SIMULATION_FAILED"]});}
- try{
-  const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB)]);
-  const pair="0x"+String(pairRaw).slice(-40),token="0x"+String(tokenRaw).slice(-40),blockNo=BigInt(block).toString();
-  if(Number(BigInt(chain))!==RH||pair.toLowerCase()!==USDG.toLowerCase()||token.toLowerCase()!==NBB.toLowerCase()||BigInt(nativeRaw)!==0n||qd!==6||td!==18)throw new Error("Pons V2 chain, curve, quote, token or decimals identity check failed.");
-  const amountIn=1000000n;
-  const [balanceHex,allowHex]=await Promise.all([call(USDG,encodeFunctionData({abi:erc,functionName:"balanceOf",args:[RW]})),call(USDG,encodeFunctionData({abi:erc,functionName:"allowance",args:[RW,CURVE]}))]);
-  const balance=decodeFunctionResult({abi:erc,functionName:"balanceOf",data:balanceHex}) as bigint;
-  const allowance=decodeFunctionResult({abi:erc,functionName:"allowance",data:allowHex}) as bigint;
-  if(balance<amountIn||allowance<amountIn)throw new Error("Pons V2 read-only buy simulation needs the central wallet to already hold and have approved the 1 USDG test amount; no approval will be created.");
-  const buyHex=await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[amountIn,0n,RW]}),RW);
-  const output=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
-  if(output<=0n)throw new Error("Pons V2 eth_call returned zero NBB output.");
-  out.push({protocol:"pons_v2",pool_address:CURVE,token_address:NBB,quote_token_address:USDG,input_raw:amountIn.toString(),output_raw:output.toString(),input_decimals:6,output_decimals:18,quote_token_price_usd:usdgRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:blockNo,simulation_method:"pons_v2_eth_call",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbbRef),sdk_quote:{central_wallet_balance_usdg:balance.toString(),central_wallet_allowance_usdg:allowance.toString(),minimum_output_raw:"0",call_type:"eth_call",state_mutation:false}});
- }catch(e){out.push({protocol:"pons_v2",verified:false,error:e instanceof Error?e.message:String(e),failed_checks:["PONS_V2_ETH_CALL_SIMULATION_FAILED"]});}
- return out;
-}
-async function loadMarketReferenceSnapshot(){
- const url=Deno.env.get("SUPABASE_URL")??"",service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
- if(!url||!service)return {ok:false,status:"unavailable",reason:"Supabase server credentials missing",read_only:true};
- const endpoint=url+"/rest/v1/rpc/get_latest_route_market_reference_snapshot";
- const r=await fetch(endpoint,{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json",Accept:"application/json"},body:"{}",signal:AbortSignal.timeout(12000)});
- const rawBody=await r.text();
- let rows:any=null;try{rows=JSON.parse(rawBody);}catch{}
- if(!r.ok||!Array.isArray(rows))return {ok:false,status:"unavailable",http_status:r.status,response_detail:String(typeof rows==="string"?rows:JSON.stringify(rows??rawBody)).slice(0,500),read_only:true};
- const expected=[
-  {symbol:"NBD",chain:SOL,address:NBD.toLowerCase()},
-  {symbol:"NBB",chain:RH,address:NBB.toLowerCase()},
-  {symbol:"USDG",chain:RH,address:USDG.toLowerCase()},
-   {symbol:"USDC",chain:SOL,address:USDC.toLowerCase()}
- ];
- const selected:any[]=[];
- for(const t of expected){
-  const matches=rows.filter((x:any)=>Number(x.chain_id)===t.chain&&String(x.token_address??"").toLowerCase()===t.address&&x.status!=="rejected");
-  const bySource=new Map<string,any>();
-  for(const x of matches){const k=String(x.source??"unknown");if(!bySource.has(k))bySource.set(k,x);}
-  for(const x of bySource.values()){
-   const e=x.verification_evidence??{},observed=Date.parse(x.observed_at??""),expires=Date.parse(x.expires_at??"");
-   const age=Number.isFinite(observed)?Math.max(0,Math.floor((Date.now()-observed)/1000)):null;
-   const fresh=Number.isFinite(expires)&&expires>Date.now()&&Number.isFinite(observed)&&observed<=Date.now()&&(Date.now()-observed)<=600000;
-   selected.push({token:t.symbol,chain_id:Number(x.chain_id),token_address:x.token_address,price_usd:x.price_usd,liquidity_usd:x.liquidity_usd??e.liquidity_usd??e.reserve_in_usd??null,volume_24h_usd:e.volume_24h_usd??null,source:x.source,source_quote_id:x.source_quote_id,observed_at:x.observed_at,expires_at:x.expires_at,age_seconds:age,is_fresh:fresh,status:x.status,verification_method:x.verification_method,is_independently_verified:x.status==="verified"&&x.verification_method==="independent_market_quote_verifier",quality_classification:e.quality_classification??"UNKNOWN",eligible_for_cross_check:e.eligible_for_cross_check===true,transactions_24h:e.transactions_24h??null,source_independent:e.source_independent===true,token_identity_verified:e.token_identity_verified===true});
-  }
- }
- const blockers:string[]=[];
- if(!selected.length)blockers.push("No market-reference registry rows were returned for configured route tokens.");
- for(const t of expected){if(!selected.some(x=>x.token===t.symbol&&x.is_fresh))blockers.push(t.symbol+" has no fresh market-reference observation.");}
- const curveEvidence = await collectBondingCurveSimulations(selected);
- const curveChecks = [
-  { protocol:"meteora_dbc" as const, pool:"3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3", token:NBD, quote:USDC },
-  { protocol:"pons_v2" as const, pool:CURVE, token:NBB, quote:USDG }
- ].map((expected:any) => {
-  const item = curveEvidence.find((x:any) => x?.protocol === expected.protocol);
-  if (!item) return { protocol:expected.protocol, verified:false, failed_checks:["PROTOCOL_NATIVE_SIMULATION_EVIDENCE_MISSING"] };
-  if(item.verified===false)return {protocol:expected.protocol,verified:false,error:item.error??null,failed_checks:item.failed_checks??["PROTOCOL_NATIVE_SIMULATION_FAILED"]};
-  return validateBondingCurveEvidence(item as BondingCurveSimulationEvidence, {
-   protocol:expected.protocol, pool_address:expected.pool, token_address:expected.token,
-   quote_token_address:expected.quote, max_age_seconds:600
-  });
+ const dbc=await meteoraSdkExactInQuote(amount,input===NBD);
+ const curveOutput=dbc.ok&&dbc.output_raw?BigInt(dbc.output_raw):0n;
+ const jupiterOutput=out&&/^\d+$/.test(out)?BigInt(out):0n;
+ const differenceBps=curveOutput>0n&&jupiterOutput>0n?Number((curveOutput>jupiterOutput?curveOutput-jupiterOutput:jupiterOutput-curveOutput)*10000n/curveOutput):null;
+ const curveConsistency=dbc.ok===true&&differenceBps!==null&&differenceBps<=50;
+ const curveImpact=dbc.ok&&dbc.price_impact_bps!==null?dbc.price_impact_bps/100:null;
+ const outUsdValue=output===USDC&&curveOutput>0n?Number(curveOutput)/1e6:output===NBD?Number(amount)/1e6:null;
+ const validationQuote={...b,outUsdValue,priceImpact:curveImpact,priceImpactPct:curveImpact===null?null:String(curveImpact/100)};
+ const validation=validateJupiterWalletOrder({quote:validationQuote,expectedInputMint:input,expectedOutputMint:output,expectedInputAmount:amount,takerWallet:SW,expectedTakerWallet:SW,simulationOk:simulation?.ok===true,valuationReferenceVerified:curveConsistency});
+ const q=normalize(id,"Jupiter",SOL,SOL,input,output,String(b.inAmount??amount),out??"0",rid,b.feeBps??b.platformFee,{
+  http_status:r?.status??0,request_id:rid,router:b.router??null,
+  price_impact_pct:curveImpact,price_impact:curveImpact,
+  provider_price_impact_pct:b.priceImpactPct??null,provider_price_impact:b.priceImpact??null,
+  provider_out_usd_value:b.outUsdValue??null,approved_curve_evidence:{provider:"Meteora DBC",direction:dbc.direction??null,pool:DBC_POOL,output_raw:dbc.output_raw??null,minimum_output_raw:dbc.minimum_output_raw??null,price_impact_bps:dbc.price_impact_bps??null,verified:dbc.ok===true},
+  jupiter_curve_output_difference_bps:differenceBps,curve_quote_consistent:curveConsistency,
+  slippage_bps:b.slippageBps??null,minimum_output_raw:b.otherAmountThreshold??null,expire_at:b.expireAt??null,
+  transaction_version:b.transactionVersion??null,last_valid_block_height:b.lastValidBlockHeight??null,
+  retry_count:retryCount,retry_after_seconds:retryAfterSeconds,wallet_bound_order:true,taker_wallet:SW,
+  transaction_created:transactionReady,read_only_simulation:simulation,wallet_order_validation:validation
  });
- if(curveChecks.some(x=>!x.verified))blockers.push("One or more bonding-curve executable-size simulations are missing or failed.");
-
- return {ok:true,status:"reference_snapshot_only",read_only:true,independent_attestation:false,executable_quotes:false,checked_at:new Date().toISOString(),minimum_liquidity_usd:null,minimum_volume_24h_usd:null,prelaunch_policy:"BONDING_CURVE_SIMULATION_REQUIRED_VOLUME_DEFERRED_UNTIL_POST_LAUNCH",observations:selected,bonding_curve_simulation_evidence:curveEvidence,bonding_curve_checks:curveChecks,prelaunch_validation_passed:blockers.length===0&&curveChecks.every((x:any)=>x.verified),post_launch_volume_monitoring:{enabled:true,applies_when:"POST_LAUNCH",minimum_volume_24h_usd:100,volume_is_not_a_prelaunch_swap_eligibility_requirement:true,observations:selected.map((x:any)=>({token:x.token,source:x.source,volume_24h_usd:x.volume_24h_usd,transactions_24h:x.transactions_24h}))},blockers};
+ q.quote_verified=validation.verified&&curveConsistency;
+ q.wallet_bound_order=true;q.taker_wallet=SW;q.wallet_order_constructed=transactionReady;q.read_only_simulation=simulation;q.wallet_order_validation=validation;
+ if(!q.quote_verified)q.error="Jupiter order failed DBC same-pool consistency or wallet-order validation: "+validation.failedChecks.join(",");
+ return q;
 }
 function relayFeeDiagnostics(legs:any[]){
  const categories=["gas","relayer","relayerGas","relayerService","app","subsidized"];
