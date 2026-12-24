@@ -46,5 +46,5 @@ Deno.test("rejects a mismatched Relay status request id", () => {
     check: { endpoint: "/intents/status/v3?requestId=other", method: "GET" },
   }], "expected");
   assertFalse(result.valid);
-  assertEquals(result.reason, "RELAY_STATUS_REQUEST_ID_MISMATCH");
+  assertEquals(result.reason, "RELAY_STATUS_CHECK_MISSING_OR_MISMATCHED");
 });
