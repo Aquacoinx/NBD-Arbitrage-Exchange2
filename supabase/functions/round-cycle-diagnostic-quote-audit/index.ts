@@ -112,7 +112,7 @@ async function collectBondingCurveSimulations(observations:any[]){
   const activationType=Number(config.activationType);
   const currentPoint=activationType===0?slot:activationType===1?blockTime:null;
   if(currentPoint===null||!Number.isSafeInteger(currentPoint)||currentPoint<=0)throw new Error("Meteora DBC activation type or current slot/timestamp could not be resolved.");
-  const activationPoint=Number(virtualPool.activationPoint);
+  const activationPoint=Number((virtualPool as any).activationPoint);
   if(!Number.isSafeInteger(activationPoint)||activationPoint<=0||currentPoint<activationPoint)throw new Error("Meteora DBC pool is not activated at the correct slot/timestamp point.");
   const transferFees=await getSwapQuoteTransferFees(solRpc,config,{baseMint:new PublicKey(NBD)});
   const inputRaw=300000n;
