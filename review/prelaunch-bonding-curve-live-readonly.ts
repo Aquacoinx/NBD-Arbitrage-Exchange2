@@ -442,8 +442,8 @@ const impliedPriceDifferenceBps = Number.isFinite(leg1ImpliedPrice) && leg1Impli
   ? Math.round(Math.abs(leg1ImpliedPrice - leg6ImpliedPrice) / leg1ImpliedPrice * 10000) : null;
 const dbcSdkOutputRaw = String((dbcResult as any).output_raw ?? "");
 const jupiterLeg1OutputRaw = String((jupiterLeg1 as any).output_amount_raw ?? "");
-const dbcSdkOutput = /^\\d+$/.test(dbcSdkOutputRaw) ? BigInt(dbcSdkOutputRaw) : 0n;
-const jupiterLeg1Output = /^\\d+$/.test(jupiterLeg1OutputRaw) ? BigInt(jupiterLeg1OutputRaw) : 0n;
+const dbcSdkOutput = /^\d+$/.test(dbcSdkOutputRaw) ? BigInt(dbcSdkOutputRaw) : 0n;
+const jupiterLeg1Output = /^\d+$/.test(jupiterLeg1OutputRaw) ? BigInt(jupiterLeg1OutputRaw) : 0n;
 const samePoolOutputDifferenceBps = dbcSdkOutput > 0n && jupiterLeg1Output > 0n
   ? Number((jupiterLeg1Output > dbcSdkOutput ? jupiterLeg1Output - dbcSdkOutput : dbcSdkOutput - jupiterLeg1Output) * 10000n / dbcSdkOutput)
   : null;
