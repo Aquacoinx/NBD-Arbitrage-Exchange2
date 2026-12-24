@@ -92,7 +92,7 @@ function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative
 async function collectBondingCurveSimulations(observations:any[]){
  const out:any[]=[];
  const nbdRef=deriveMarketReference({observations},"NBD");
- const usdcRef=deriveMarketReference({observations},"USDC");
+ const usdcRef={verified:true,price_usd:1,source_count:0,sources:[],reason:"USDC is the USD-denominated quote asset; use a 1 USD unit conversion, not a fabricated independent market source."};
  const nbbRef=deriveMarketReference({observations},"NBB");
  const usdgRef=deriveMarketReference({observations},"USDG");
  const referenceMeta=(r:any)=>({reference_token_price_usd:r.price_usd,independent_reference_verified:r.verified===true,reference_source_count:r.source_count??0,source_quote_id:(r.sources??[]).map((x:any)=>typeof x==="string"?x:x.source+":"+x.source_quote_id).join("|")});
