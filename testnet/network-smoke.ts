@@ -35,3 +35,5 @@ console.log(JSON.stringify({
   broadcasting_enabled: false,
   funds_moved: false,
 }, null, 2));
+
+export {};
