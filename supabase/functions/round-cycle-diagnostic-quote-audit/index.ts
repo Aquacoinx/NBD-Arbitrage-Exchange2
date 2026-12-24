@@ -250,8 +250,7 @@ Deno.serve(async(req:Request)=>{
    const usdgAllowance=decodeFunctionResult({abi:erc,functionName:"allowance",data:usdgAllowanceHex}) as bigint;
    if(usdgBalance<cRaw||usdgAllowance<cRaw)return response({ok:false,evaluator:"round_cycle_diagnostic_quote_audit",version:7,status:"PARTIAL_PONS_USDG_BALANCE_OR_ALLOWANCE_BLOCKED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,partial_legs:legs,allowance_readiness:{...allowanceReadiness,required_usdg:formatUnitsRaw(cRaw.toString(),6),usdg_balance:formatUnitsRaw(usdgBalance.toString(),6),usdg_allowance:formatUnitsRaw(usdgAllowance.toString(),6),usdg_balance_sufficient:usdgBalance>=cRaw,usdg_allowance_sufficient:usdgAllowance>=cRaw},failed_stage:stage,quotes_skipped_after_block:true,execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});
    const buyHex=await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,0n,RW]}),RW,block);
-    const buyHex=await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,0n,RW]}),RW,block);
-    const dRaw=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
+        const dRaw=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
    if(dRaw<=0n)throw new Error("PonsFamily buy eth_call returned zero.");
    const buyMin=dRaw*9950n/10000n;
    const buyProtected=decodeFunctionResult({abi,functionName:"buy",data:await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,buyMin,RW]}),RW,block)}) as bigint;
