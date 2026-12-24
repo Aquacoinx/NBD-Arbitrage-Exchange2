@@ -253,7 +253,7 @@ try {
       direction, input_raw: inputRaw.toString(), max_age_seconds: 60, max_slippage_bps: 50
     });
     return {
-      ok: validation.verified, direction, ...evidence, validation,
+      ok: validation.verified, ...evidence, validation,
       actual_input_raw: String(quote.actualInputAmount ?? inputRaw),
       amount_left_raw: String(quote.amountLeft ?? "0"),
       unsigned_simulation: {
