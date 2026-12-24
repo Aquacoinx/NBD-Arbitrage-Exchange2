@@ -537,3 +537,116 @@ comment on column arbitrage.round_cycle_asset_reservations.status is
   'pending is sticky: expiry sweeps must never release inventory while any transaction outcome is unknown.';
 comment on column arbitrage.cycle_leg_accounting.submission_state is
   'At-most-once submission state. unknown is terminal for automatic retry; only independent chain evidence can resolve it.';
+
+
+-- Reuse the existing reservation RPC, correcting the USDC mint identity and adding the per-cycle lock.
+CREATE OR REPLACE FUNCTION arbitrage.reserve_round_cycle_assets(p_queue_id uuid, p_round_cycle_key text, p_asset_requirements jsonb, p_idempotency_key text, p_quotes_verified boolean DEFAULT false, p_max_snapshot_age_seconds integer DEFAULT 60, p_ttl_seconds integer DEFAULT 120)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'arbitrage', 'public'
+AS $function$
+declare
+ q arbitrage.trade_queue%rowtype;
+ v_item record;
+ v_chain text;
+ v_address text;
+ v_inventory arbitrage.inventory%rowtype;
+ v_existing_count integer;
+ v_created integer := 0;
+ v_expiry timestamptz;
+ v_result jsonb := '[]'::jsonb;
+ v_amount numeric;
+begin
+ if p_queue_id is null or coalesce(trim(p_round_cycle_key),'')='' or coalesce(trim(p_idempotency_key),'')='' then
+   return jsonb_build_object('ok',false,'reason','missing_required_parameters');
+ end if;
+ if jsonb_typeof(p_asset_requirements) <> 'object' or p_asset_requirements = '{}'::jsonb then
+   return jsonb_build_object('ok',false,'reason','asset_requirements_must_be_nonempty_object');
+ end if;
+ if not coalesce(p_quotes_verified,false) then
+   return jsonb_build_object('ok',false,'reason','fresh_executable_quotes_not_verified');
+ end if;
+ if p_max_snapshot_age_seconds < 1 or p_max_snapshot_age_seconds > 300 or p_ttl_seconds < 15 or p_ttl_seconds > 300 then
+   return jsonb_build_object('ok',false,'reason','invalid_snapshot_age_or_reservation_ttl');
+ end if;
+
+ perform pg_advisory_xact_lock(hashtext('round-cycle-inventory-reservations'));
+ perform pg_advisory_xact_lock(hashtextextended(p_round_cycle_key,0));
+ select * into q from arbitrage.trade_queue where id=p_queue_id for update;
+ if not found then return jsonb_build_object('ok',false,'reason','queue_item_not_found'); end if;
+ if q.round_cycle_key is distinct from p_round_cycle_key or q.cycle_direction not in ('entry','return') then
+   return jsonb_build_object('ok',false,'reason','queue_cycle_identity_mismatch');
+ end if;
+ if q.status not in ('queued','awaiting_review') then
+   return jsonb_build_object('ok',false,'reason','queue_item_not_reservable','queue_status',q.status);
+ end if;
+ if q.quote_expires_at is null or q.quote_expires_at <= now()
+    or coalesce((q.quote_snapshot->>'all_legs_quoted')::boolean,false) is not true
+    or coalesce((q.quote_snapshot->>'balances_verified')::boolean,false) is not true
+    or coalesce((q.quote_snapshot->>'liquidity_verified')::boolean,false) is not true then
+   return jsonb_build_object('ok',false,'reason','queue_quote_evidence_missing_or_expired');
+ end if;
+
+ select count(*) into v_existing_count
+ from arbitrage.round_cycle_asset_reservations
+ where idempotency_key=p_idempotency_key;
+ if v_existing_count > 0 then
+   if exists(select 1 from arbitrage.round_cycle_asset_reservations
+      where idempotency_key=p_idempotency_key and (queue_id<>p_queue_id or round_cycle_key<>p_round_cycle_key)) then
+     return jsonb_build_object('ok',false,'reason','idempotency_key_reused_for_different_cycle');
+   end if;
+   return jsonb_build_object('ok',true,'idempotent_replay',true,'reservations',
+     (select coalesce(jsonb_agg(jsonb_build_object('asset',asset_symbol,'amount',amount,'status',status,'expires_at',expires_at)),'[]'::jsonb)
+      from arbitrage.round_cycle_asset_reservations where idempotency_key=p_idempotency_key));
+ end if;
+
+ for v_item in select key as symbol, value as amount_text from jsonb_each_text(p_asset_requirements) order by key loop
+   begin v_amount := v_item.amount_text::numeric;
+   exception when others then return jsonb_build_object('ok',false,'reason','invalid_asset_amount','asset',v_item.symbol); end;
+   if v_amount <= 0 then return jsonb_build_object('ok',false,'reason','asset_amount_must_be_positive','asset',v_item.symbol); end if;
+   case v_item.symbol
+    when 'NBD' then v_chain:='solana'; v_address:='Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx';
+    when 'USDC' then v_chain:='solana'; v_address:='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    when 'NBB' then v_chain:='robinhood'; v_address:='0xfc786a3d29753aea901020c628e57354a1361690';
+    when 'USDG' then v_chain:='robinhood'; v_address:='0x5fc5360d0400a0fd4f2af552add042d716f1d168';
+    else return jsonb_build_object('ok',false,'reason','unsupported_asset','asset',v_item.symbol);
+   end case;
+   select * into v_inventory from arbitrage.inventory
+    where chain=v_chain and upper(token_symbol)=v_item.symbol and lower(token_address)=lower(v_address)
+    for update;
+   if not found then return jsonb_build_object('ok',false,'reason','inventory_record_missing','asset',v_item.symbol); end if;
+   if v_inventory.verification_status <> 'verified' or v_inventory.observed_at is null
+      or v_inventory.observed_at < now() - make_interval(secs=>p_max_snapshot_age_seconds) then
+     return jsonb_build_object('ok',false,'reason','inventory_snapshot_stale_or_unverified','asset',v_item.symbol,
+       'observed_at',v_inventory.observed_at);
+   end if;
+   if v_inventory.available_amount - v_inventory.reserved_amount < v_amount then
+     return jsonb_build_object('ok',false,'reason','insufficient_free_inventory','asset',v_item.symbol,
+       'free_amount',v_inventory.available_amount-v_inventory.reserved_amount,'required_amount',v_amount);
+   end if;
+ end loop;
+
+ v_expiry := least(q.quote_expires_at, now()+make_interval(secs=>p_ttl_seconds));
+ for v_item in select key as symbol, value as amount_text from jsonb_each_text(p_asset_requirements) order by key loop
+   v_amount := v_item.amount_text::numeric;
+   case v_item.symbol
+    when 'NBD' then v_chain:='solana'; v_address:='Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx';
+    when 'USDC' then v_chain:='solana'; v_address:='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    when 'NBB' then v_chain:='robinhood'; v_address:='0xfc786a3d29753aea901020c628e57354a1361690';
+    when 'USDG' then v_chain:='robinhood'; v_address:='0x5fc5360d0400a0fd4f2af552add042d716f1d168';
+   end case;
+   update arbitrage.inventory set reserved_amount=reserved_amount+v_amount,updated_at=now()
+    where chain=v_chain and upper(token_symbol)=v_item.symbol and lower(token_address)=lower(v_address);
+   insert into arbitrage.round_cycle_asset_reservations(round_cycle_key,queue_id,asset_symbol,chain,token_address,amount,idempotency_key,expires_at)
+    values(p_round_cycle_key,p_queue_id,v_item.symbol,v_chain,v_address,v_amount,p_idempotency_key,v_expiry);
+   v_created:=v_created+1;
+ end loop;
+ update arbitrage.trade_queue set cycle_stage='queued',updated_at=now()
+  where id=p_queue_id;
+ return jsonb_build_object('ok',true,'reserved_count',v_created,'expires_at',v_expiry,
+   'reservations',(select jsonb_agg(jsonb_build_object('asset',asset_symbol,'amount',amount,'chain',chain))
+    from arbitrage.round_cycle_asset_reservations where idempotency_key=p_idempotency_key),
+   'trading_enabled',false,'signing_enabled',false,'broadcasting_enabled',false,'payouts_enabled',false);
+end $function$
+
