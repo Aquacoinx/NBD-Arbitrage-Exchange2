@@ -35,9 +35,20 @@ Deno.test("Jupiter order without a central-wallet taker is rejected", () => {
   assertEquals(validateJupiterWalletOrder({...base, quote}).failedChecks.includes("CENTRAL_WALLET_TAKER_MISMATCH"), true);
 });
 
+Deno.test("Jupiter order accepts missing taker echo only when decoded fee payer matches", () => {
+  const quote = {...base.quote};
+  delete (quote as Record<string, unknown>).taker;
+  assertEquals(validateJupiterWalletOrder({...base, quote}).verified, true);
+});
+
 Deno.test("Jupiter order without minimum-output buffer is rejected", () => {
   const quote = {...base.quote, otherAmountThreshold: "28000000"};
   assertEquals(validateJupiterWalletOrder({...base, quote}).failedChecks.includes("POSITIVE_MINIMUM_OUTPUT_BUFFER_REQUIRED"), true);
+});
+
+Deno.test("Jupiter order rejects slippage above the 50-bps policy", () => {
+  const quote = {...base.quote, slippageBps: 51};
+  assertEquals(validateJupiterWalletOrder({...base, quote}).failedChecks.includes("SLIPPAGE_EXCEEDS_50_BPS_POLICY"), true);
 });
 
 Deno.test("Jupiter order without output USD value or slippage is rejected", () => {

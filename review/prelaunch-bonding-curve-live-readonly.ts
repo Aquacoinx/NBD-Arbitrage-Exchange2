@@ -90,6 +90,7 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
     url.searchParams.set("outputMint", outputMint);
     url.searchParams.set("amount", amountRaw);
     url.searchParams.set("taker", SOL_WALLET);
+    url.searchParams.set("slippageBps", "50");
     const response = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(25000) });
     const quote = await response.json().catch(() => null);
     if (!response.ok || !quote) return { quote_ok: false, execution_ready: false, http_status: response.status, error: quote?.error ?? "JUPITER_ORDER_FAILED" };
@@ -116,37 +117,40 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
     }
     const requestId = quote.requestId ?? quote.quoteId ?? null;
     const tokenMatch = quote.inputMint === inputMint && quote.outputMint === outputMint && inputAmount === amountRaw;
-    const minimumOutputProtected = minimumRaw > 0n && minimumRaw < outputRaw && slippageBps > 0 && slippageBps <= 10000;
+    const minimumOutputProtected = minimumRaw > 0n && minimumRaw < outputRaw && slippageBps > 0 && slippageBps <= 50;
     const impactValid = Number.isFinite(priceImpact) && priceImpact >= 0 && priceImpact <= 100;
     const outUsdValue = Number(quote.outUsdValue);
     const inUsdValue = Number(quote.inUsdValue);
-    const providerNbdUsd = nbdSide === "output" ? outUsdValue : inUsdValue;
+    const providerTradeUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
     const nbdAmountRaw = nbdSide === "output" ? outputRaw : BigInt(amountRaw);
     const referencePrice = hasIndependentNbdReferences(nbdReferences) ? median(nbdReferences.map((item) => Number(item.price_usd))) : null;
     const referenceValueUsd = referencePrice === null ? null : Number(nbdAmountRaw) / 1e6 * referencePrice;
-    const differenceBps = referenceValueUsd !== null && referenceValueUsd > 0 && Number.isFinite(providerNbdUsd)
-      ? Math.round(Math.abs(providerNbdUsd - referenceValueUsd) / referenceValueUsd * 10000) : null;
+    const differenceBps = referenceValueUsd !== null && referenceValueUsd > 0 && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0
+      ? Math.round(Math.abs(providerTradeUsd - referenceValueUsd) / referenceValueUsd * 10000) : null;
     const independentReferenceVerified = referencePrice !== null && referenceValueUsd !== null && differenceBps !== null && differenceBps <= 100;
+    const valuationReady = impactValid && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0 && independentReferenceVerified;
     const takerMatches = feePayer === SOL_WALLET && (quote.taker == null || quote.taker === SOL_WALLET);
     const quoteOk = tokenMatch && Boolean(requestId) && typeof quote.router === "string" && quote.router.length > 0 &&
-      outputRaw > 0n && minimumOutputProtected && impactValid && outUsdValue > 0 && transaction.length > 0 && takerMatches;
+      outputRaw > 0n && minimumOutputProtected && transaction.length > 0 && takerMatches;
     return {
       quote_ok: quoteOk,
-      execution_ready: quoteOk && simulation.ok && independentReferenceVerified,
+      execution_ready: quoteOk && simulation.ok && valuationReady,
       http_status: response.status, request_id: requestId,
       input_mint: quote.inputMint ?? null, output_mint: quote.outputMint ?? null,
       input_amount_raw: inputAmount, output_amount_raw: outputAmount, minimum_output_raw: minimumOutput,
       slippage_bps: Number.isFinite(slippageBps) ? slippageBps : null,
       price_impact: Number.isFinite(priceImpact) ? priceImpact : null,
+      price_impact_valid: impactValid,
+      valuation_ready: valuationReady,
       out_usd_value: Number.isFinite(outUsdValue) ? outUsdValue : null,
       in_usd_value: Number.isFinite(inUsdValue) ? inUsdValue : null,
-      router: quote.router ?? null, taker_matches_central_wallet: takerMatches,
+      router: quote.router ?? null, response_taker: quote.taker ?? null, taker_matches_central_wallet: takerMatches,
       transaction_returned: transaction.length > 0, transaction_fee_payer: feePayer,
       unsigned_simulation: simulation,
       independent_nbd_reference: {
         verified: independentReferenceVerified, reference_price_usd: referencePrice,
         reference_value_usd: referenceValueUsd,
-        provider_value_usd: Number.isFinite(providerNbdUsd) ? providerNbdUsd : null,
+        provider_trade_value_usd: Number.isFinite(providerTradeUsd) ? providerTradeUsd : null,
         difference_bps: differenceBps
       },
       signing_enabled: false, broadcasting_enabled: false

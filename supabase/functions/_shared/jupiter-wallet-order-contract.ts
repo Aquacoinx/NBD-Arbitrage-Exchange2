@@ -31,8 +31,10 @@ export function validateJupiterWalletOrder(input: JupiterWalletOrderInput): {
   if (typeof q.transaction !== "string" || !q.transaction.trim()) failedChecks.push("UNSIGNED_TRANSACTION_REQUIRED");
 
   const slippageBps = Number(q.slippageBps);
-  if (!Number.isFinite(slippageBps) || slippageBps <= 0 || slippageBps > 10000) {
+  if (!Number.isFinite(slippageBps) || slippageBps <= 0) {
     failedChecks.push("POSITIVE_SLIPPAGE_BPS_REQUIRED");
+  } else if (slippageBps > 50) {
+    failedChecks.push("SLIPPAGE_EXCEEDS_50_BPS_POLICY");
   }
   if (input.independentMarketReferenceVerified !== true) failedChecks.push("INDEPENDENT_MARKET_REFERENCE_REQUIRED");
   const outUsdValue = Number(q.outUsdValue);
@@ -45,7 +47,7 @@ export function validateJupiterWalletOrder(input: JupiterWalletOrderInput): {
     Number.isFinite(Number(impactPct)) && Number(impactPct) > -1 && Number(impactPct) <= 1;
   if (!hasImpact && !legacyImpact) failedChecks.push("USABLE_PRICE_IMPACT_REQUIRED");
 
-  if (String(q.taker ?? "") !== input.expectedTakerWallet || !input.takerWallet || input.takerWallet !== input.expectedTakerWallet) {
+  if ((q.taker !== undefined && q.taker !== null && String(q.taker) !== input.expectedTakerWallet) || !input.takerWallet || input.takerWallet !== input.expectedTakerWallet) {
     failedChecks.push("CENTRAL_WALLET_TAKER_MISMATCH");
   }
   if (input.simulationOk !== true) failedChecks.push("UNSIGNED_ORDER_SIMULATION_FAILED");

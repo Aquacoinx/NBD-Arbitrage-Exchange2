@@ -108,7 +108,7 @@ Deno.serve(async (req: Request) => {
 
   const inputMint = TOKENS[inputSymbol as keyof typeof TOKENS];
   const outputMint = TOKENS[outputSymbol as keyof typeof TOKENS];
-  const params = new URLSearchParams({ inputMint, outputMint, amount, taker: TAKER_WALLET });
+  const params = new URLSearchParams({ inputMint, outputMint, amount, taker: TAKER_WALLET, slippageBps: "50" });
 
   try {
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -198,7 +198,7 @@ Deno.serve(async (req: Request) => {
     // Read the provider's actual selected slippage; do not invent a fixed tolerance.
     const slippageBps = typeof quote.slippageBps === "number" &&
       Number.isFinite(quote.slippageBps) && quote.slippageBps >= 0 &&
-      quote.slippageBps <= 10000 ? quote.slippageBps : null;
+      quote.slippageBps <= 50 ? quote.slippageBps : null;
     const router = typeof quote.router === "string" ? quote.router : null;
     const orderMode = typeof quote.mode === "string" ? quote.mode : null;
     const guaranteedPrice = quote.guaranteedPrice === true;
@@ -219,24 +219,29 @@ Deno.serve(async (req: Request) => {
       fetchIndependentNbdReference(),
     ]);
     const nbdAmountRaw = outputSymbol === "NBD" ? String(outAmount) : amount;
-    const nbdProviderUsd = outputSymbol === "NBD" ? Number(quote.outUsdValue) : Number(quote.inUsdValue);
-    const nbdReferenceValueUsd = marketReference.verified && Number.isFinite(nbdProviderUsd) && nbdProviderUsd > 0
+    const providerTradeUsd = outputSymbol === "NBD" ? Number(quote.inUsdValue) : Number(quote.outUsdValue);
+    const nbdReferenceValueUsd = marketReference.verified
       ? Number(BigInt(nbdAmountRaw)) / 1e6 * Number(marketReference.price_usd) : null;
-    const referenceDifferenceBps = nbdReferenceValueUsd !== null && nbdReferenceValueUsd > 0
-      ? Math.round(Math.abs(nbdProviderUsd - nbdReferenceValueUsd) / nbdReferenceValueUsd * 10000) : null;
+    const referenceDifferenceBps = nbdReferenceValueUsd !== null && nbdReferenceValueUsd > 0 && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0
+      ? Math.round(Math.abs(providerTradeUsd - nbdReferenceValueUsd) / nbdReferenceValueUsd * 10000) : null;
     const independentMarketReferenceVerified = marketReference.verified && referenceDifferenceBps !== null && referenceDifferenceBps <= 100;
+    const validatedOutUsdValue = outUsdValue ?? (outputSymbol === "NBD" && independentMarketReferenceVerified ? nbdReferenceValueUsd : null);
+    const quoteStructureVerified = Object.values(structuralChecks).every(Boolean) && thresholdWithinOutput &&
+      Boolean(requestId) && transaction.length > 0 && feePayer === TAKER_WALLET &&
+      (quote.taker === null || quote.taker === undefined || quote.taker === TAKER_WALLET) &&
+      slippageBps !== null && slippageBps <= 50;
     const validation = validateJupiterWalletOrder({
-      quote: { ...quote, requestId: requestId ?? "" },
+      quote: { ...quote, requestId: requestId ?? "", outUsdValue: validatedOutUsdValue ?? quote.outUsdValue },
       expectedInputMint: inputMint,
       expectedOutputMint: outputMint,
       expectedInputAmount: amount,
-      takerWallet: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET ? feePayer : "",
+      takerWallet: feePayer === TAKER_WALLET ? feePayer : "",
       expectedTakerWallet: TAKER_WALLET,
       simulationOk: simulation.ok,
       independentMarketReferenceVerified,
     });
     const priceImpactUsable = priceImpactAvailable;
-    const quoteValueUsable = outUsdValue !== null;
+    const quoteValueUsable = validatedOutUsdValue !== null;
     const acceptedForLeg = validation.verified;
     const quoteReceivedAt = new Date().toISOString();
 
@@ -270,13 +275,13 @@ Deno.serve(async (req: Request) => {
       execution_readiness: {
         transaction_returned: Boolean(transaction),
         transaction_fee_payer: feePayer,
-        central_wallet_taker_verified: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET,
+        central_wallet_taker_verified: feePayer === TAKER_WALLET && (quote.taker === null || quote.taker === undefined || quote.taker === TAKER_WALLET),
         unsigned_simulation: simulation,
         independent_nbd_reference: {
           verified: independentMarketReferenceVerified,
           source_price_usd: marketReference.price_usd,
           source: marketReference.price_source,
-          provider_value_usd: Number.isFinite(nbdProviderUsd) ? nbdProviderUsd : null,
+          provider_trade_value_usd: Number.isFinite(providerTradeUsd) ? providerTradeUsd : null,
           reference_value_usd: nbdReferenceValueUsd,
           difference_bps: referenceDifferenceBps,
           source_gate: marketReference.gate,
@@ -287,13 +292,16 @@ Deno.serve(async (req: Request) => {
         broadcasting_enabled: false,
       },
       quote_validation: {
-        structural_valid: true,
+        structural_valid: quoteStructureVerified,
+        slippage_policy_max_bps: 50,
+        provider_output_usd_value: outUsdValue,
+        independently_valued_output_usd: validatedOutUsdValue,
         accepted_for_leg: acceptedForLeg,
         checks: {
           ...structuralChecks,
           price_impact_usable: priceImpactUsable,
           output_usd_value_positive: quoteValueUsable,
-          rtse_slippage_positive: rtseEvidenceAvailable,
+          rtse_slippage_within_50_bps_policy: rtseEvidenceAvailable && slippageBps !== null && slippageBps <= 50,
           minimum_output_below_quote: thresholdConsistentWithSlippage,
           central_wallet_taker_verified: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET,
           unsigned_simulation_passed: simulation.ok,
@@ -304,6 +312,7 @@ Deno.serve(async (req: Request) => {
         threshold_equals_output_no_slippage_buffer: thresholdEqualsOutput,
         price_impact_available: priceImpactAvailable,
         quote_expiry_known: quoteExpiryKnown,
+        response_taker: quote.taker ?? null,
       },
       raw_provider_fields: {
         inputMint: providerInputMint ?? null,
