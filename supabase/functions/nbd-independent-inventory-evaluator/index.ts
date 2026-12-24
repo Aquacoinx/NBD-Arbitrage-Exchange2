@@ -58,6 +58,7 @@ async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean,
   const activationType=Number(config.activationType);
   if(activationType!==0&&activationType!==1)throw new Error("Unsupported DBC activation type");
   const slot=await connection.getSlot("confirmed"),blockTime=activationType===1?await connection.getBlockTime(slot):null;
+  if(slot<observedSlot)throw new Error("Confirmed DBC slot moved behind the evaluator snapshot");
   if(activationType===1&&(!Number.isSafeInteger(blockTime)||Number(blockTime)<=0))throw new Error("Could not resolve timestamp activation currentPoint from confirmed block time");
   const currentPoint=activationType===1?Number(blockTime):slot;
   const [baseInfo,quoteInfo]=await Promise.all([
@@ -65,7 +66,7 @@ async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean,
   ]);
   const baseDecimals=Number((baseInfo.value?.data as any)?.parsed?.info?.decimals),quoteDecimals=Number((quoteInfo.value?.data as any)?.parsed?.info?.decimals);
   if(baseDecimals!==6||quoteDecimals!==6)throw new Error("On-chain NBD/USDC mint decimals do not match expected six decimals");
-  const preTradeSqrtPrice=String((virtualPool as any).sqrtPrice??"");
+  const preTradeSqrtPrice=String((virtualPool.poolState as any).sqrtPrice??"");
   if(!/^[1-9][0-9]*$/.test(preTradeSqrtPrice))throw new Error("DBC pool state omitted valid pre-trade sqrtPrice");
   const quote:any=client.pool.swapQuote2({virtualPool,config,swapBaseForQuote,swapMode:SwapMode.ExactIn,amountIn:new BN(amountRaw),slippageBps:50,hasReferral:false,currentPoint:new BN(currentPoint)});
   const outputAmount=quote?.outputAmount,minimumAmountOut=quote?.minimumAmountOut,nextSqrtPrice=quote?.nextSqrtPrice;
