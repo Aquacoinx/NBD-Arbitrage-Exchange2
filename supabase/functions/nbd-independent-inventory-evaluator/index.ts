@@ -1,8 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
-import { Connection, PublicKey } from "npm:@solana/web3.js@1.98.4";
+import { Connection, PublicKey, Transaction } from "npm:@solana/web3.js@1.98.4";
 import BN from "npm:bn.js@5.2.1";
-import { validateLeg1DbcEvidence, LEG1_DBC_POOL, LEG1_NBD_MINT, LEG1_USDC_MINT } from "../_shared/leg1-dbc-evidence.ts";
+import { calculateLeg1DbcPriceImpactBps, validateLeg1DbcEvidence, LEG1_DBC_POOL, LEG1_NBD_MINT, LEG1_USDC_MINT } from "../_shared/leg1-dbc-evidence.ts";
 import { DynamicBondingCurveClient, SwapMode } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
 
 const RH_RPC="https://rpc.mainnet.chain.robinhood.com";
@@ -43,68 +43,55 @@ async function meteoraPoolDiagnostics(){
   return {ok:!!pool?.value&&!!base?.value&&!!quote?.value,pool_address:DBC_POOL,pool_exists:!!pool?.value,pool_program_owner:pool?.value?.owner??null,expected_dbc_program:DBC_PROGRAM,program_owner_matches:pool?.value?.owner===DBC_PROGRAM,lamports:pool?.value?.lamports??null,account_data_bytes:typeof data==="string"?Math.floor(atob(data).length):null,base_vault:baseInfo,quote_vault:quoteInfo,vault_derivation:"PDA seeds: token_vault + mint + pool, under Meteora DBC program",note:"Directly derived DBC vault PDA account reads; balances are current account data, not an executable liquidation quote."};
  }catch(e){return {ok:false,error:String(e),pool_address:DBC_POOL}}
 }
-async function meteoraSdkSellQuote(amountRaw:string,slot:number){
+async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean,observedSlot:number){
  try{
-  const connection=new Connection(SOL_RPC,"confirmed");
-  const client=new DynamicBondingCurveClient(connection,"confirmed");
+  const connection=new Connection(SOL_RPC,"confirmed"),client=new DynamicBondingCurveClient(connection,"confirmed");
   const poolKey=new PublicKey(DBC_POOL),owner=new PublicKey(SOL_WALLET);
   const state=await client.state.getPoolWithKind(poolKey);
-  if(!state)throw new Error("Meteora DBC pool state not found");
+  if(!state?.virtualPool)throw new Error("Meteora DBC pool state not found");
   const virtualPool=state.virtualPool;
   const configState=await client.state.getPoolConfigWithKind(virtualPool.poolState.config);
-  if(!configState)throw new Error("Meteora DBC pool config state not found");
+  if(!configState?.poolConfig)throw new Error("Meteora DBC pool config state not found");
   const config=configState.poolConfig;
-  if(!virtualPool||!config)throw new Error("Meteora SDK did not return both pool and config state");
-  const quote=client.pool.swapQuote2({virtualPool,config,swapBaseForQuote:true,swapMode:SwapMode.ExactIn,amountIn:new BN(amountRaw),slippageBps:50,hasReferral:false,currentPoint:new BN(slot)});
-  const amountOut=(quote as any).outputAmount??(quote as any).amountOut??null;
-  const minimumOut=(quote as any).minimumAmountOut;
-  if(!amountOut||!minimumOut)throw new Error("SDK quote omitted outputAmount or minimumAmountOut");
-  const tx=await client.pool.swap2({pool:poolKey,owner,payer:owner,amountIn:new BN(amountRaw),minimumAmountOut:minimumOut,swapBaseForQuote:true,swapMode:SwapMode.ExactIn,referralTokenAccount:null});
-  tx.feePayer=owner;
-  const latest=await connection.getLatestBlockhash("confirmed");
-  tx.recentBlockhash=latest.blockhash;
-  const serialized=tx.serialize({requireAllSignatures:false,verifySignatures:false});
-  let binary="";for(const b of serialized)binary+=String.fromCharCode(b);
-  const encoded=btoa(binary);
-  const sim=await rpc(SOL_RPC,"simulateTransaction",[encoded,{encoding:"base64",commitment:"confirmed",sigVerify:false,replaceRecentBlockhash:true,innerInstructions:false}]);
-  const simulation={ok:sim?.value?.err===null,error:sim?.value?.err??null,units_consumed:sim?.value?.unitsConsumed??null,logs:sim?.value?.logs??[],signature_verification:false};
-  return {ok:simulation.ok,source:"Meteora official Dynamic Bonding Curve SDK 2.0.1",pool:DBC_POOL,swap_direction:"NBD base to USDC quote",mode:"ExactIn",input_raw:amountRaw,output_raw:amountOut.toString(),minimum_output_raw:minimumOut.toString(),slippage_bps:50,quote:{amountOut:amountOut.toString(),minimumAmountOut:minimumOut.toString(),amountLeft:(quote as any).amountLeft?.toString?.()??null,tradingFee:(quote as any).tradingFee?.toString?.()??null,protocolFee:(quote as any).protocolFee?.toString?.()??null,referralFee:(quote as any).referralFee?.toString?.()??null},pool_state_loaded:true,config_state_loaded:true,current_slot:slot,unsigned_transaction_built:true,simulation,warning:"Unsigned transaction simulation only; nothing was signed or broadcast."};
- }catch(e){return {ok:false,source:"Meteora official Dynamic Bonding Curve SDK 2.0.1",pool:DBC_POOL,input_raw:amountRaw,error:e instanceof Error?e.message:String(e),unsigned_transaction_built:false,simulation:{ok:false,error:e instanceof Error?e.message:String(e)}}}
-}
-async function meteoraSdkBuyQuote(amountRaw:string,slot:number){
- try{
-  const connection=new Connection(SOL_RPC,"confirmed");
-  const client=new DynamicBondingCurveClient(connection,"confirmed");
-  const poolKey=new PublicKey(DBC_POOL),owner=new PublicKey(SOL_WALLET);
-  const state=await client.state.getPoolWithKind(poolKey);
-  if(!state)throw new Error("Meteora DBC pool state not found");
-  const virtualPool=state.virtualPool;
-  const configState=await client.state.getPoolConfigWithKind(virtualPool.poolState.config);
-  if(!configState)throw new Error("Meteora DBC pool config state not found");
-  const config=configState.poolConfig;
-  if(!virtualPool||!config)throw new Error("Meteora SDK did not return both pool and config state");
-  const baseMint=(virtualPool as any).baseMint?.toBase58?.()??(virtualPool as any).baseMint;
-  const quoteMint=(virtualPool as any).quoteMint?.toBase58?.()??(virtualPool as any).quoteMint;
+  const baseMint=new PublicKey(virtualPool.poolState.baseMint).toBase58(),quoteMint=new PublicKey(config.quoteMint).toBase58();
   if(baseMint!==LEG1_NBD_MINT||quoteMint!==LEG1_USDC_MINT)throw new Error("DBC pool mint identity mismatch");
-  // DBC base is NBD and quote is USDC: quote-token input buys base-token output.
-  const quote:any=client.pool.swapQuote2({virtualPool,config,swapBaseForQuote:false,swapMode:SwapMode.ExactIn,amountIn:new BN(amountRaw),slippageBps:50,hasReferral:false,currentPoint:new BN(slot)});
-  const amountOut=quote.outputAmount??quote.amountOut??null;
-  const minimumOut=quote.minimumAmountOut??null;
-  if(!amountOut||!minimumOut)throw new Error("SDK buy quote omitted outputAmount or minimumAmountOut");
-  const tx=await client.pool.swap2({pool:poolKey,owner,payer:owner,amountIn:new BN(amountRaw),minimumAmountOut:minimumOut,swapBaseForQuote:false,swapMode:SwapMode.ExactIn,referralTokenAccount:null});
-  tx.feePayer=owner;
+  const activationType=Number(config.activationType);
+  if(activationType!==0&&activationType!==1)throw new Error("Unsupported DBC activation type");
+  const slot=await connection.getSlot("confirmed"),blockTime=activationType===1?await connection.getBlockTime(slot):null;
+  if(activationType===1&&(!Number.isSafeInteger(blockTime)||Number(blockTime)<=0))throw new Error("Could not resolve timestamp activation currentPoint from confirmed block time");
+  const currentPoint=activationType===1?Number(blockTime):slot;
+  const [baseInfo,quoteInfo]=await Promise.all([
+   connection.getParsedAccountInfo(new PublicKey(baseMint),"confirmed"),connection.getParsedAccountInfo(new PublicKey(quoteMint),"confirmed")
+  ]);
+  const baseDecimals=Number((baseInfo.value?.data as any)?.parsed?.info?.decimals),quoteDecimals=Number((quoteInfo.value?.data as any)?.parsed?.info?.decimals);
+  if(baseDecimals!==6||quoteDecimals!==6)throw new Error("On-chain NBD/USDC mint decimals do not match expected six decimals");
+  const preTradeSqrtPrice=String((virtualPool as any).sqrtPrice??"");
+  if(!/^[1-9][0-9]*$/.test(preTradeSqrtPrice))throw new Error("DBC pool state omitted valid pre-trade sqrtPrice");
+  const quote:any=client.pool.swapQuote2({virtualPool,config,swapBaseForQuote,swapMode:SwapMode.ExactIn,amountIn:new BN(amountRaw),slippageBps:50,hasReferral:false,currentPoint:new BN(currentPoint)});
+  const outputAmount=quote?.outputAmount,minimumAmountOut=quote?.minimumAmountOut,nextSqrtPrice=quote?.nextSqrtPrice;
+  if(outputAmount===undefined||minimumAmountOut===undefined||nextSqrtPrice===undefined)throw new Error("Meteora ExactIn quote omitted output, minimum output, or post-trade sqrt price");
+  if(BigInt(outputAmount.toString())<=0n||BigInt(minimumAmountOut.toString())<=0n||BigInt(minimumAmountOut.toString())>=BigInt(outputAmount.toString()))throw new Error("Meteora ExactIn quote returned invalid directional minimum output");
+  const amountLeft=BigInt(quote.amountLeft?.toString?.()??"0");
+  if(amountLeft!==0n)throw new Error("Meteora ExactIn quote left unfilled input");
+  const direction=swapBaseForQuote?"NBD_TO_USDC":"USDC_TO_NBD";
+  const inputMint=swapBaseForQuote?LEG1_NBD_MINT:LEG1_USDC_MINT,outputMint=swapBaseForQuote?LEG1_USDC_MINT:LEG1_NBD_MINT;
+  const inputDecimals=swapBaseForQuote?baseDecimals:quoteDecimals,outputDecimals=swapBaseForQuote?quoteDecimals:baseDecimals;
+  const priceImpactBps=calculateLeg1DbcPriceImpactBps({direction,input_raw:amountRaw,output_raw:outputAmount.toString(),input_decimals:inputDecimals,output_decimals:outputDecimals,pre_trade_sqrt_price:preTradeSqrtPrice});
+  const priceImpactSource="pre_trade_sqrt_price_vs_exact_in_average_execution_price";
+  const tradingFeeRaw=quote.tradingFee==null?"":quote.tradingFee.toString(),protocolFeeRaw=quote.protocolFee==null?"":quote.protocolFee.toString(),referralFeeRaw=quote.referralFee==null?"":quote.referralFee.toString();
+  const built=await client.pool.swap2({pool:poolKey,owner,payer:owner,amountIn:new BN(amountRaw),minimumAmountOut,swapBaseForQuote,swapMode:SwapMode.ExactIn,referralTokenAccount:null});
+  if(!Array.isArray(built?.instructions)||built.instructions.length===0)throw new Error("Meteora swap2 returned no transaction instructions");
   const latest=await connection.getLatestBlockhash("confirmed");
-  tx.recentBlockhash=latest.blockhash;
-  const serialized=tx.serialize({requireAllSignatures:false,verifySignatures:false});
-  let binary="";for(const b of serialized)binary+=String.fromCharCode(b);
-  const encoded=btoa(binary);
-  const sim=await rpc(SOL_RPC,"simulateTransaction",[encoded,{encoding:"base64",commitment:"confirmed",sigVerify:false,replaceRecentBlockhash:true,innerInstructions:false}]);
+  const transaction=new Transaction({feePayer:owner,recentBlockhash:latest.blockhash}).add(...built.instructions);
+  const serialized=transaction.serialize({requireAllSignatures:false,verifySignatures:false});
+  let binary="";for(const byte of serialized)binary+=String.fromCharCode(byte);
+  const sim=await rpc(SOL_RPC,"simulateTransaction",[btoa(binary),{encoding:"base64",commitment:"confirmed",sigVerify:false,replaceRecentBlockhash:true,innerInstructions:false}]);
   const simulation={ok:sim?.value?.err===null,error:sim?.value?.err??null,units_consumed:sim?.value?.unitsConsumed??null,logs:sim?.value?.logs??[],signature_verification:false};
-  const impactRaw=quote.priceImpactBps??quote.priceImpact??null;
-  const impactBps=impactRaw===null?null:Number(impactRaw);
-  return {ok:simulation.ok,source:"Meteora official Dynamic Bonding Curve SDK 2.0.1",pool:DBC_POOL,base_mint:baseMint,quote_mint:quoteMint,swap_direction:"USDC quote to NBD base",mode:"ExactIn",input_raw:amountRaw,output_raw:amountOut.toString(),minimum_output_raw:minimumOut.toString(),input_decimals:6,output_decimals:6,price_impact_bps:Number.isFinite(impactBps)?impactBps:null,price_impact_source:quote.priceImpactBps!==undefined?"SDK priceImpactBps":quote.priceImpact!==undefined?"SDK priceImpact":"unavailable_from_sdk_quote",slot,observed_at:new Date().toISOString(),pool_state_loaded:true,config_state_loaded:true,sdk_quote_succeeded:true,unsigned_transaction_built:true,simulation};
- }catch(e){return {ok:false,source:"Meteora official Dynamic Bonding Curve SDK 2.0.1",pool:DBC_POOL,input_raw:amountRaw,error:e instanceof Error?e.message:String(e),sdk_quote_succeeded:false,unsigned_transaction_built:false,simulation:{ok:false,error:e instanceof Error?e.message:String(e)}}}
+  return {ok:simulation.ok,source:"Meteora official Dynamic Bonding Curve SDK 2.0.1",direction,pool:DBC_POOL,base_mint:baseMint,quote_mint:quoteMint,input_mint:inputMint,output_mint:outputMint,mode:"ExactIn",input_raw:amountRaw,output_raw:outputAmount.toString(),minimum_output_raw:minimumAmountOut.toString(),input_decimals:inputDecimals,output_decimals:outputDecimals,price_impact_bps:priceImpactBps,price_impact_source:priceImpactSource,pre_trade_sqrt_price:preTradeSqrtPrice,next_sqrt_price:nextSqrtPrice.toString(),trading_fee_raw:tradingFeeRaw,protocol_fee_raw:protocolFeeRaw,referral_fee_raw:referralFeeRaw,included_fee_input_amount:quote.includedFeeInputAmount?.toString?.()??null,excluded_fee_input_amount:quote.excludedFeeInputAmount?.toString?.()??null,amount_left:amountLeft.toString(),activation_type:activationType,current_point:currentPoint,slot,observed_at:new Date().toISOString(),sdk_quote_succeeded:true,unsigned_transaction_built:true,transaction_instruction_count:built.instructions.length,simulation,warning:"Unsigned simulation only; transaction was not signed, submitted, or executed."};
+ }catch(e){const message=e instanceof Error?e.message:String(e);return {ok:false,source:"Meteora official Dynamic Bonding Curve SDK 2.0.1",pool:DBC_POOL,input_raw:amountRaw,error:message,sdk_quote_succeeded:false,unsigned_transaction_built:false,simulation:{ok:false,error:message}};}
 }
+async function meteoraSdkSellQuote(amountRaw:string,slot:number){return await meteoraSdkExactInQuote(amountRaw,true,slot);}
+async function meteoraSdkBuyQuote(amountRaw:string,slot:number){return await meteoraSdkExactInQuote(amountRaw,false,slot);}
 async function dexPrice(mint:string,quoteMint:string){try{const r=await fetch("https://api.dexscreener.com/latest/dex/tokens/"+mint,{signal:AbortSignal.timeout(12000)});const j:any=await r.json();const pairs=(j?.pairs??[]).filter((p:any)=>p.chainId==="solana"&&((p.baseToken?.address===mint&&p.quoteToken?.address===quoteMint)||(p.quoteToken?.address===mint&&p.baseToken?.address===quoteMint)));pairs.sort((a:any,b:any)=>Number(b.liquidity?.usd??0)-Number(a.liquidity?.usd??0));const p=pairs[0];if(!r.ok||!p)return {ok:false,error:"No matching Solana NBD/USDC pool returned"};const nbdIsBase=p.baseToken?.address===mint;const basePriceUsd=Number(p.priceUsd);const basePerQuote=Number(p.priceNative);const price=nbdIsBase?basePriceUsd:(Number.isFinite(basePerQuote)&&basePerQuote>0?basePriceUsd/basePerQuote:null);const liquidity=Number(p.liquidity?.usd??0);return {ok:price!==null&&Number.isFinite(price)&&price>0,usd:price!==null&&Number.isFinite(price)&&price>0?price:null,liquidity_usd:liquidity,pair_address:p.pairAddress??null,dex_id:p.dexId??null,quote_mint:quoteMint,base_token:p.baseToken?.address??null,quote_token:p.quoteToken?.address??null,nbd_is_base:nbdIsBase,price_native:p.priceNative??null,pair_created_at:p.pairCreatedAt??null,volume_24h_usd:Number(p.volume?.h24??0),source:"DexScreener matching Solana NBD/USDC pool",confidence:liquidity>=1000?"medium":"low",liquidity_threshold_usd:1000,post_launch_volume_threshold_usd:100,volume_gate:"post_launch_only",accepted_for_valuation:price!==null&&Number.isFinite(price)&&price>0&&liquidity>=1000};}catch(e){return {ok:false,error:String(e)}}}
 async function jupPrice(mint:string){try{const u=new URL("https://api.jup.ag/price/v3");u.searchParams.set("ids",mint);const h:Record<string,string>={};if(API_KEY)h["x-api-key"]=API_KEY;const r=await fetch(u,{headers:h,signal:AbortSignal.timeout(12000)});const j:any=await r.json();const p=j?.[mint]??j?.data?.[mint]??null;if(!r.ok||!p)return {ok:false,http_status:r.status,error:"Jupiter Price v3 did not return token price"};return {ok:true,usd:p.usdPrice??null,block_id:p.blockId??null,price_change_24h:p.priceChange24h??null};}catch(e){return {ok:false,error:String(e)}}}
 type JupiterSellResult={ok:boolean;http_status?:number;error?:string;input_amount?:string;output_usdc_raw?:string|null;output_usdc?:string|null;minimum_output_raw?:string|null;slippage_bps?:number|null;price_impact_pct?:number|null;price_impact_valid?:boolean;route_fee_bps?:number|null;router?:string|null;unsigned_transaction_created?:boolean;simulation?:any;solana_fee_lamports?:string|null;solana_fee_error?:string|null};
@@ -180,24 +167,25 @@ const independentMarketAttestation=geckoNbdUsd!==null&&nbdDexPriceAccepted&&Bool
 const nbdJupiterUsd=nbdDexPriceAccepted&&independentMarketAttestation?nbdJupiterCandidateUsd:null;
 const nbdUsd=nbdJupiterUsd??null;
 const nbdPriceSource=nbdJupiterUsd!==null?"Jupiter Price v3 corroborated by qualifying NBD/USDC pool":nbdDexUsd!==null?"DexScreener NBD/USDC external pool with pre-launch liquidity check":"unavailable_or_untrusted";
- const valuationUsdcRaw=new URL(req.url).searchParams.get("valuation_usdc_raw");
- let exactAmountValuation:any=null;
+ const valuationParams=new URL(req.url).searchParams;
+ const valuationUsdcRaw=valuationParams.get("valuation_usdc_raw"),valuationNbdRaw=valuationParams.get("valuation_nbd_raw");
+ if(valuationUsdcRaw!==null&&valuationNbdRaw!==null)throw new Error("Supply only one exact-size DBC direction per request");
+ let exactAmountValuation:any=null,exactAmountSellValuation:any=null;
  if(valuationUsdcRaw!==null){
   if(!/^[1-9][0-9]{0,37}$/.test(valuationUsdcRaw))throw new Error("Invalid valuation_usdc_raw");
-  const meteoraBuy=await meteoraSdkBuyQuote(valuationUsdcRaw,Number(slot));
-  const evidence= {
-   pool_address:DBC_POOL,base_mint:meteoraBuy.base_mint??"",quote_mint:meteoraBuy.quote_mint??"",
-   input_mint:USDC,output_mint:NBD,input_raw:valuationUsdcRaw,
-   output_raw:meteoraBuy.output_raw??"0",minimum_output_raw:meteoraBuy.minimum_output_raw??"0",
-   input_decimals:6,output_decimals:6,price_impact_bps:meteoraBuy.price_impact_bps??null,
-   observed_at:meteoraBuy.observed_at??"",slot:Number(slot),simulation_ok:meteoraBuy.simulation?.ok===true,
-   unsigned_transaction_built:meteoraBuy.unsigned_transaction_built===true,sdk_quote_succeeded:meteoraBuy.sdk_quote_succeeded===true
-  };
-  const validation=validateLeg1DbcEvidence(evidence,{input_raw:valuationUsdcRaw,max_age_seconds:60});
-  exactAmountValuation={direction:"USDC_TO_NBD",input_usdc_raw:valuationUsdcRaw,input_usdc:fmt(BigInt(valuationUsdcRaw),6),meteora_dbc_sdk_exact_in:meteoraBuy,validation,valuation_eligible:validation.verified,valuation_verified:validation.verified,reference_market:"Meteora DBC bonding curve only",separate_market_required:false,execution_enabled:false,checked_at:new Date().toISOString()};
+  const quote=await meteoraSdkBuyQuote(valuationUsdcRaw,Number(slot));
+  const evidence={direction:"USDC_TO_NBD" as const,pool_address:DBC_POOL,base_mint:quote.base_mint??"",quote_mint:quote.quote_mint??"",input_mint:quote.input_mint??USDC,output_mint:quote.output_mint??NBD,input_raw:valuationUsdcRaw,output_raw:quote.output_raw??"0",minimum_output_raw:quote.minimum_output_raw??"0",input_decimals:quote.input_decimals??6,output_decimals:quote.output_decimals??6,price_impact_bps:quote.price_impact_bps??null,price_impact_source:quote.price_impact_source??"",trading_fee_raw:quote.trading_fee_raw??"",protocol_fee_raw:quote.protocol_fee_raw??"",referral_fee_raw:quote.referral_fee_raw??"",observed_at:quote.observed_at??"",slot:Number(quote.slot??slot),current_point:Number(quote.current_point??0),activation_type:Number(quote.activation_type??-1),simulation_ok:quote.simulation?.ok===true,unsigned_transaction_built:quote.unsigned_transaction_built===true,sdk_quote_succeeded:quote.sdk_quote_succeeded===true};
+  const validation=validateLeg1DbcEvidence(evidence,{direction:"USDC_TO_NBD",input_raw:valuationUsdcRaw,max_age_seconds:60,max_slippage_bps:50});
+  exactAmountValuation={direction:"USDC_TO_NBD",input_usdc_raw:valuationUsdcRaw,input_usdc:fmt(BigInt(valuationUsdcRaw),6),meteora_dbc_sdk_exact_in:quote,validation,valuation_eligible:validation.verified,valuation_verified:validation.verified,reference_market:"Meteora DBC bonding curve only",separate_market_required:false,execution_enabled:false,checked_at:new Date().toISOString()};
  }
-
-const solUsd=solSpotPrice.ok&&Number.isFinite(Number(solSpotPrice.usd))&&Number(solSpotPrice.usd)>0?Number(solSpotPrice.usd):null;
+ if(valuationNbdRaw!==null){
+  if(!/^[1-9][0-9]{0,37}$/.test(valuationNbdRaw))throw new Error("Invalid valuation_nbd_raw");
+  const quote=await meteoraSdkSellQuote(valuationNbdRaw,Number(slot));
+  const evidence={direction:"NBD_TO_USDC" as const,pool_address:DBC_POOL,base_mint:quote.base_mint??"",quote_mint:quote.quote_mint??"",input_mint:quote.input_mint??NBD,output_mint:quote.output_mint??USDC,input_raw:valuationNbdRaw,output_raw:quote.output_raw??"0",minimum_output_raw:quote.minimum_output_raw??"0",input_decimals:quote.input_decimals??6,output_decimals:quote.output_decimals??6,price_impact_bps:quote.price_impact_bps??null,price_impact_source:quote.price_impact_source??"",trading_fee_raw:quote.trading_fee_raw??"",protocol_fee_raw:quote.protocol_fee_raw??"",referral_fee_raw:quote.referral_fee_raw??"",observed_at:quote.observed_at??"",slot:Number(quote.slot??slot),current_point:Number(quote.current_point??0),activation_type:Number(quote.activation_type??-1),simulation_ok:quote.simulation?.ok===true,unsigned_transaction_built:quote.unsigned_transaction_built===true,sdk_quote_succeeded:quote.sdk_quote_succeeded===true};
+  const validation=validateLeg1DbcEvidence(evidence,{direction:"NBD_TO_USDC",input_raw:valuationNbdRaw,max_age_seconds:60,max_slippage_bps:50});
+  exactAmountSellValuation={direction:"NBD_TO_USDC",input_nbd_raw:valuationNbdRaw,input_nbd:fmt(BigInt(valuationNbdRaw),6),meteora_dbc_sdk_exact_in:quote,validation,valuation_eligible:validation.verified,valuation_verified:validation.verified,reference_market:"Meteora DBC bonding curve only",separate_market_required:false,execution_enabled:false,checked_at:new Date().toISOString()};
+ }
+ const solUsd=solSpotPrice.ok&&Number.isFinite(Number(solSpotPrice.usd))&&Number(solSpotPrice.usd)>0?Number(solSpotPrice.usd):null;
 const solFeeLamports=solLiquidation.solana_fee_lamports?BigInt(solLiquidation.solana_fee_lamports):null;
 const solFeeSol=solFeeLamports===null?null:Number(solFeeLamports)/1e9;
 const solFeeUsd=solFeeSol===null||solUsd===null?null:solFeeSol*solUsd;
@@ -221,7 +209,7 @@ robinhood_NBB_to_USDG:{...rhLiquidation,real_usdg_reserve:fmt(reserve,6),reserve
 market_prices:{solana_provider:"Jupiter Price v3",meteora_dbc_pool:meteoraPool,solana_nbd:{ok:nbdUsd!==null,usd:nbdUsd,price_source:nbdPriceSource,jupiter_price_v3:nbdJupiterCandidateUsd,jupiter_price_v3_accepted:nbdJupiterUsd!==null,price_corroboration_gate:{required:true,minimum_dex_liquidity_usd:1000,post_launch_volume_threshold_usd:100,volume_gate:"post_launch_only",geckoterminal:geckoNbdPool,independent_price_difference_bps:geckoPriceDifferenceBps,maximum_price_difference_bps:100,passed:nbdDexPriceAccepted&&independentMarketAttestation},dexscreener:nbdDexPrice,block_id:nbdSpotPrice.block_id??null,price_change_24h:nbdSpotPrice.price_change_24h??null},solana_sol:{ok:solSpotPrice.ok,usd:solUsd,block_id:solSpotPrice.block_id??null},solana_nbd_inventory_indicative_usd:solNbdInventoryUsd,provider:"Crius on-chain Robinhood Chain price API",usdg:{ok:usdgPrice.ok===true,usd:usdgUsd,confidence:usdgPrice.confidence??null,thin_liquidity:usdgPrice.thin_liquidity??null,source_pool:usdgPrice.source_pool??null,block:usdgPrice.meta?.block??null,lag_ms:usdgPrice.meta?.lag_ms??null},nbb:{ok:nbbPrice.ok===true,usd:nbbUsd,confidence:nbbPrice.confidence??null,thin_liquidity:nbbPrice.thin_liquidity??null,source_pool:nbbPrice.source_pool??null,quote_liquidity_usd:nbbLiquidityUsd,block:nbbPrice.meta?.block??null,lag_ms:nbbPrice.meta?.lag_ms??null},nbb_inventory_indicative_usd:nbbInventoryUsd,nbb_inventory_value_capped_to_quote_liquidity_usd:nbbValuationCappedUsd},
 gas_costs:{robinhood:{estimated_gas_units:rhGasUnits?.toString()??null,gas_price_wei:BigInt(gasH).toString(),estimated_cost_wei:rhGasWei?.toString()??null,estimated_cost_eth:rhGasEth,eth_usd:ethUsd,estimated_cost_usd:rhGasUsd,price_source:ethUsd===null?null:"Crius USDG on-chain price response"},solana:{estimated_fee_lamports:solFeeLamports?.toString()??null,estimated_fee_sol:solFeeSol,sol_usd:solUsd,estimated_fee_usd:solFeeUsd,fee_source:solFeeLamports===null?null:"Solana getFeeForMessage on unsigned Jupiter transaction"}},
 comparison:{cross_chain_usd_comparison_permitted:false,reason:"NBD and NBB are independent assets. Jupiter spot price and current-state liquidation quotes do not establish a realizable full-inventory value or a cross-chain arbitrage route. Sequential execution and protected minOut remain unverified.",solana_nbd_spot_price_available:nbdUsd!==null,solana_gas_usd_conversion_available:solFeeUsd!==null,robinhood_usdg_usd_conversion_available:usdgUsd!==null,robinhood_gas_usd_conversion_available:rhGasUsd!==null},
-exact_amount_valuation:exactAmountValuation,
+exact_amount_valuation:exactAmountValuation,exact_amount_sell_valuation:exactAmountSellValuation,
 policy:{minimum_net_return_after_all_costs_percent:2,preferred_target_percent:{minimum:3,maximum:5},reject_if_costs_or_prices_unknown:true,do_not_trade_on_matched_token_quantity:true},
 qualification:{status:"VALUATION_ONLY_NOT_TRADE_READY",cycle_qualifies:false,executable:false,blockers:["NBD and NBB are independent assets with no verified conversion path.","Solana NBD independent reference pool, minimum $1,000 liquidity, or cross-source price agreement is unavailable; 24h volume is a post-launch-only check. Solana gas USD conversion is available.","Robinhood gas conversion or NBB valuation may be unavailable or below high-confidence freshness/liquidity thresholds.","Quotes are current-state read-only diagnostics; no sequential stateful execution simulation or protected minOut is used.","Full-wallet liquidation quotes may be rejected by route or liquidity limits."]},
 safety:{all_wallet_funds_unchanged:true,no_approval_requested:true,no_transaction_signed:true,no_transaction_broadcast:true}
