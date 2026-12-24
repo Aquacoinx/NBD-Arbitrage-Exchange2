@@ -24,7 +24,7 @@ async function recordProviderCircuitResult(provider:string,success:boolean,error
  if(!base||!key)return false;
  try{
   const r=await fetch(base+"/rest/v1/rpc/record_provider_circuit_result",{
-   method:"POST",headers:{apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json"},
+   method:"POST",headers:{apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json","Accept-Profile":"arbitrage","Content-Profile":"arbitrage"},
    body:JSON.stringify({p_provider_name:provider,p_success:success,p_error_message:error??null}),
    signal:AbortSignal.timeout(5000),cache:"no-store"
   });
