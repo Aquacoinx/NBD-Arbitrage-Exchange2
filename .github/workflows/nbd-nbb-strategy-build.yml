@@ -68,7 +68,7 @@ jobs:
 
   testnet-smoke:
     name: Read-only Robinhood Testnet and Solana Devnet smoke check
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
