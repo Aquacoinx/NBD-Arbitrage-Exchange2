@@ -73,7 +73,7 @@ try {
   const activationType = Number(config.activationType);
   const currentPoint = activationType === 0 ? slot : activationType === 1 ? blockTime : null;
   assert(currentPoint !== null && Number.isSafeInteger(currentPoint) && currentPoint > 0, "Unsupported activationType or unavailable current slot/time.");
-  const activationPoint = Number((virtualPool as any).activationPoint);
+  const activationPoint = Number(virtualPool.poolState.activationPoint);
   assert(Number.isSafeInteger(activationPoint) && activationPoint > 0, "Invalid DBC activationPoint.");
   assert(currentPoint >= activationPoint, "Meteora DBC pool has not reached its activation point.");
   const transferFees = await getSwapQuoteTransferFees(connection, config, { baseMint: new PublicKey(NBD) });
