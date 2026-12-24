@@ -59,7 +59,9 @@ Deno.test("calculates DBC buy curve movement from pre/post sqrt prices", () =>
 Deno.test("calculates DBC sell curve movement from pre/post sqrt prices", () =>
   assertEquals(calculateLeg1DbcPriceImpactBps({
     direction:"NBD_TO_USDC",pre_trade_sqrt_price:"101",post_trade_sqrt_price:"100",
-  }),201));
+  }),197));
+Deno.test("accepts zero curve movement after integer rounding", () =>
+  assertEquals(calculateLeg1DbcPriceImpactBps({direction:"USDC_TO_NBD",pre_trade_sqrt_price:"100",post_trade_sqrt_price:"100"}),0));
 Deno.test("rejects sqrt-price movement inconsistent with swap direction", () =>
   assertEquals(calculateLeg1DbcPriceImpactBps({
     direction:"NBD_TO_USDC",pre_trade_sqrt_price:"100",post_trade_sqrt_price:"101",
