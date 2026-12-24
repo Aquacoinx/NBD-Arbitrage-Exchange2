@@ -123,7 +123,7 @@ Deno.serve(async (req: Request) => {
     const sellGasBig = BigInt(sellGas), buyGasBig = BigInt(buyGas), gasPriceBig = BigInt(gasPrice);
     return reply({
       ok: true, validator: "round_cycle_pons_execution_preflight", version: 2,
-      status: "READ_ONLY_PONS_GAS_AND_MIN_OUTPUT_CHECKS_PASSED",
+      status: "READ_ONLY_PONS_CURVE_QUOTES_PASSED_ALL_IN_COSTS_UNVERIFIED",
       chain_id: 4663, curve: CURVE, wallet: WALLET,
       quote_probe_block: String(BigInt(probe.observed_block)), observed_block: String(BigInt(block)),
       slippage_tolerance_bps: slippageBps, balances_and_allowances: balances,
@@ -142,13 +142,17 @@ Deno.serve(async (req: Request) => {
       estimated_total_pons_gas_units: (sellGasBig + buyGasBig).toString(),
       estimated_total_pons_gas_cost_wei: ((sellGasBig + buyGasBig) * gasPriceBig).toString(),
       gas_cost_usd: null, all_in_costs_confirmed: false, executable_route_confirmed: false,
+      market_price_source: "PonsFamily launchpad curve only",
+      independent_nbb_or_usdg_market_reference_required: false,
+      fee_breakdown_verified: false,
       unresolved: [
-        "Gas token USD valuation is not independently verified.",
-        "Pons curve state can change before execution.",
+        "PonsFamily on-chain base/creator fee getter evidence is not yet verified.",
+        "Gas token USD conversion is not verified using the approved market-price sources.",
+        "Pons curve state can change before execution; the quote must be refreshed at execution time.",
         "Relay and Jupiter fees, cross-chain settlement and refund costs remain unconfirmed.",
-        "Independent NBD and NBB market references remain required."
+        "The final participant NBD bonus must be sized separately using an exact-size Meteora DBC NBD-to-USDC quote."
       ],
-      read_only: true, execution_ready: true, execution_authorized: false,
+      read_only: true, pons_curve_quotes_verified: true, execution_ready: false, execution_authorized: false,
       trading_enabled: false, signing_enabled: false, broadcasting_enabled: false,
       approvals_enabled: false, swaps_enabled: false, funds_moved: false, checked_at: new Date().toISOString()
     });
