@@ -440,6 +440,23 @@ const leg1ImpliedPrice = Number((jupiterLeg1 as any).nbd_implied_price_usd);
 const leg6ImpliedPrice = Number((jupiterLeg6 as any).nbd_implied_price_usd);
 const impliedPriceDifferenceBps = Number.isFinite(leg1ImpliedPrice) && leg1ImpliedPrice > 0 && Number.isFinite(leg6ImpliedPrice) && leg6ImpliedPrice > 0
   ? Math.round(Math.abs(leg1ImpliedPrice - leg6ImpliedPrice) / leg1ImpliedPrice * 10000) : null;
+const dbcSdkOutputRaw = String((dbcResult as any).output_raw ?? "");
+const jupiterLeg1OutputRaw = String((jupiterLeg1 as any).output_amount_raw ?? "");
+const dbcSdkOutput = /^\\d+$/.test(dbcSdkOutputRaw) ? BigInt(dbcSdkOutputRaw) : 0n;
+const jupiterLeg1Output = /^\\d+$/.test(jupiterLeg1OutputRaw) ? BigInt(jupiterLeg1OutputRaw) : 0n;
+const samePoolOutputDifferenceBps = dbcSdkOutput > 0n && jupiterLeg1Output > 0n
+  ? Number((jupiterLeg1Output > dbcSdkOutput ? jupiterLeg1Output - dbcSdkOutput : dbcSdkOutput - jupiterLeg1Output) * 10000n / dbcSdkOutput)
+  : null;
+result.jupiter_dbc_same_pool_cross_check = {
+  input_usdc_raw: "300000",
+  meteora_dbc_sdk_output_nbd_raw: dbcSdkOutput > 0n ? dbcSdkOutputRaw : null,
+  jupiter_order_output_nbd_raw: jupiterLeg1Output > 0n ? jupiterLeg1OutputRaw : null,
+  output_difference_bps: samePoolOutputDifferenceBps,
+  maximum_difference_bps: 100,
+  passed: samePoolOutputDifferenceBps !== null && samePoolOutputDifferenceBps <= 100,
+  classification: "same_pool_sdk_quote_cross_check_not_an_independent_market_reference",
+  note: "This checks Jupiter's route output against the direct Meteora DBC SDK quote for the configured NBD/USDC pool. It does not replace cross-source market valuation or waive liquidity and safety gates."
+};
 result.jupiter_quote_implied_valuation = {
   leg1_nbd_execution_value_usd: (jupiterLeg1 as any).nbd_execution_value_usd ?? null,
   leg1_nbd_implied_price_usd: (jupiterLeg1 as any).nbd_implied_price_usd ?? null,
