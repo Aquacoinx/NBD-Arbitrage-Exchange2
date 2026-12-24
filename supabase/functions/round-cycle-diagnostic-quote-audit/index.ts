@@ -293,7 +293,7 @@ Deno.serve(async(req:Request)=>{
   if(!b.quote_verified)throw new Error("Relay entry quote unavailable or wallet identity unverified.");
   if(Number(b.reported_output_currency?.chainId)!==RH||String(b.reported_output_currency?.address??"").toLowerCase()!==NBB.toLowerCase())throw new Error("Relay entry output token identity mismatch.");
   stage="pons_curve_identity";
-  const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB)]);
+  const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td,launchRecord]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB),verifyPonsV2Launch()]);
   const pair="0x"+String(pairRaw).slice(-40),token="0x"+String(tokenRaw).slice(-40),blockNo=BigInt(block).toString();
   if(Number(BigInt(chain))!==RH||pair.toLowerCase()!==USDG.toLowerCase()||token.toLowerCase()!==NBB.toLowerCase()||BigInt(nativeRaw)!==0n||qd!==6||td!==18)throw new Error("Pons curve identity check failed.");
   stage="entry_nbb_to_usdg";
@@ -306,12 +306,18 @@ Deno.serve(async(req:Request)=>{
   const sellHex=await call(CURVE,encodeFunctionData({abi,functionName:"sell",args:[bRaw,0n,RW]}),RW);
   const cRaw=decodeFunctionResult({abi,functionName:"sell",data:sellHex}) as bigint;
   if(cRaw<=0n)throw new Error("Pons sell eth_call returned zero.");
-  legs.push(normalize(stage,"Pons eth_call",RH,RH,NBB,USDG,bRaw.toString(),cRaw.toString(),"pons:"+CURVE+":block:"+blockNo+":sell",[],{observed_block:blockNo,diagnostic_only:true,min_output_raw:"0"}));
+  const cMin=cRaw*9950n/10000n;
+  const cProtected=decodeFunctionResult({abi,functionName:"sell",data:await call(CURVE,encodeFunctionData({abi,functionName:"sell",args:[bRaw,cMin,RW]}),RW)}) as bigint;
+  if(cMin<=0n||cProtected<cMin)throw new Error("Pons sell protected minimum-output simulation failed.");
+  legs.push(normalize(stage,"Pons eth_call",RH,RH,NBB,USDG,bRaw.toString(),cRaw.toString(),"pons:"+CURVE+":block:"+blockNo+":sell",[],{observed_block:blockNo,diagnostic_only:true,min_output_raw:cMin.toString(),protected_output_raw:cProtected.toString(),slippage_bps:50,protected_minimum_output_passed:true,curve_launch_record:launchRecord}));
   stage="return_usdg_to_nbb";
   const buyHex=await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,0n,RW]}),RW);
   const dRaw=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
   if(dRaw<=0n)throw new Error("Pons buy eth_call returned zero.");
-  legs.push(normalize(stage,"Pons eth_call",RH,RH,USDG,NBB,cRaw.toString(),dRaw.toString(),"pons:"+CURVE+":block:"+blockNo+":buy",[],{observed_block:blockNo,diagnostic_only:true,min_output_raw:"0"}));
+  const dMin=dRaw*9950n/10000n;
+  const dProtected=decodeFunctionResult({abi,functionName:"buy",data:await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,dMin,RW]}),RW)}) as bigint;
+  if(dMin<=0n||dProtected<dMin)throw new Error("Pons buy protected minimum-output simulation failed.");
+  legs.push(normalize(stage,"Pons eth_call",RH,RH,USDG,NBB,cRaw.toString(),dRaw.toString(),"pons:"+CURVE+":block:"+blockNo+":buy",[],{observed_block:blockNo,diagnostic_only:true,min_output_raw:dMin.toString(),protected_output_raw:dProtected.toString(),slippage_bps:50,protected_minimum_output_passed:true,curve_launch_record:launchRecord}));
   stage="return_nbb_to_nbd";const e=await relay(RH,SOL,RW,SW,NBB,NBD,dRaw.toString(),rk,stage);legs.push(e);
   if(!e.quote_verified)throw new Error("Relay return quote unavailable or wallet identity unverified.");
   if(Number(e.reported_output_currency?.chainId)!==SOL||String(e.reported_output_currency?.address??"").toLowerCase()!==NBD.toLowerCase())throw new Error("Relay return output token identity mismatch.");
@@ -322,6 +328,6 @@ Deno.serve(async(req:Request)=>{
   const continuity=legs.length===6&&legs.slice(0,5).every((q,i)=>q.output_raw===legs[i+1].input_raw);
   const relayDiag=relayFeeDiagnostics(legs);
   const costAudit=buildCostAudit(legs,raw,f.output_raw,relayDiag.legs,market?.observations??[],market?.status??"unknown");
-  return response({ok:identity&&continuity,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:identity&&continuity?"SIX_QUOTES_COLLECTED_DIAGNOSTIC_ONLY":"QUOTE_OR_CONTINUITY_FAILED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,legs,cost_audit:costAudit,relay_fee_diagnostics:relayDiag,allowance_readiness:allowanceReadiness,checks:{all_six_quotes_present:legs.length===6,all_asset_identities_verified:identity,amount_continuity_verified:continuity},execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false,warning:"Quotes are diagnostic-only and may be unavailable or non-executable. NBB valuation comes only from its PonsFamily Pons V2 curve in USDG; no external NBB market reference is required. Pons eth_call simulations are protected by a 50 bps minimum output; no transaction is signed or broadcast."});
+  return response({ok:identity&&continuity,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:identity&&continuity?"SIX_QUOTES_COLLECTED_DIAGNOSTIC_ONLY":"QUOTE_OR_CONTINUITY_FAILED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,legs,cost_audit:costAudit,relay_fee_diagnostics:relayDiag,allowance_readiness:allowanceReadiness,checks:{all_six_quotes_present:legs.length===6,all_asset_identities_verified:identity,amount_continuity_verified:continuity},execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false,warning:"Quotes are diagnostic-only and may be unavailable or non-executable. NBB valuation comes only from its PonsFamily Pons V2 curve in USDG; no external NBB market reference is required. Both Pons directions use protected 50 bps minimum-output eth_call simulations; no transaction is signed or broadcast."});
  }catch(e){return response({ok:false,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:"PARTIAL_DIAGNOSTIC",read_only:true,diagnostic_only:true,market_reference_snapshot:market,failed_stage:stage,partial_legs:legs,allowance_readiness:allowanceReadiness,error:e instanceof Error?e.message:String(e),execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});}
 });
