@@ -77,8 +77,8 @@ async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean,
   const direction=swapBaseForQuote?"NBD_TO_USDC":"USDC_TO_NBD";
   const inputMint=swapBaseForQuote?LEG1_NBD_MINT:LEG1_USDC_MINT,outputMint=swapBaseForQuote?LEG1_USDC_MINT:LEG1_NBD_MINT;
   const inputDecimals=swapBaseForQuote?baseDecimals:quoteDecimals,outputDecimals=swapBaseForQuote?quoteDecimals:baseDecimals;
-  const priceImpactBps=calculateLeg1DbcPriceImpactBps({direction,input_raw:amountRaw,output_raw:outputAmount.toString(),input_decimals:inputDecimals,output_decimals:outputDecimals,pre_trade_sqrt_price:preTradeSqrtPrice});
-  const priceImpactSource="pre_trade_sqrt_price_vs_exact_in_average_execution_price";
+  const priceImpactBps=calculateLeg1DbcPriceImpactBps({direction,pre_trade_sqrt_price:preTradeSqrtPrice,post_trade_sqrt_price:nextSqrtPrice.toString()});
+  const priceImpactSource="pre_trade_vs_post_trade_sqrt_price_curve_movement";
   const tradingFeeRaw=quote.tradingFee==null?"":quote.tradingFee.toString(),protocolFeeRaw=quote.protocolFee==null?"":quote.protocolFee.toString(),referralFeeRaw=quote.referralFee==null?"":quote.referralFee.toString();
   const built=await client.pool.swap2({pool:poolKey,owner,payer:owner,amountIn:new BN(amountRaw),minimumAmountOut,swapBaseForQuote,swapMode:SwapMode.ExactIn,referralTokenAccount:null});
   if(!Array.isArray(built?.instructions)||built.instructions.length===0)throw new Error("Meteora swap2 returned no transaction instructions");
