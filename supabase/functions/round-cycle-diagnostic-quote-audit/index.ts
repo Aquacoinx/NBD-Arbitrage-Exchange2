@@ -35,11 +35,6 @@ async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,
  return q;
 }
 
-async function rpc(method:string,params:any[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:"six-leg-read-only",method,params}),signal:AbortSignal.timeout(12000)});const j:any=await r.json().catch(()=>({}));if(!r.ok||j?.error)throw new Error(j?.error?.message??("Robinhood RPC "+method+" failed"));return j.result;}
-async function call(to:string,data:string,from?:string,blockTag:string="latest"){return rpc("eth_call",[from?{to,data,from}:{to,data},blockTag]);}
-async function dec(address:string){return Number(decodeFunctionResult({abi:erc,functionName:"decimals",data:await call(address,encodeFunctionData({abi:erc,functionName:"decimals"}))}));}
-function formatUnitsRaw(raw:string,decimals:number){const v=BigInt(raw),base=10n**BigInt(decimals),whole=v/base,frac=(v%base).toString().padStart(decimals,"0").replace(/0+$/,"");return frac?whole.toString()+"."+frac:whole.toString();}
-
 function fees(v:any){return Array.isArray(v)?v:(v==null?[]:[v]);}
 function normalize(id:string,provider:string,ic:number,oc:number,ia:string,oa:string,ir:string,oraw:string,rid:string|null,fee:any,extra:any={}){const at=new Date().toISOString(),valid=!!rid&&/^\d+$/.test(ir)&&/^\d+$/.test(oraw)&&BigInt(ir)>0n&&BigInt(oraw)>0n;return {id,provider,input_chain_id:ic,output_chain_id:oc,input_asset:ia,output_asset:oa,input_raw:ir,output_raw:oraw,input_decimals:ia===NBB?18:6,output_decimals:oa===NBB?18:6,quote_verified:valid,quoted_at:at,route_id:rid,fees:fees(fee),...extra};}
 let lastJupiterRequestAt=0;
