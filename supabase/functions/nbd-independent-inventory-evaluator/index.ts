@@ -124,52 +124,28 @@ const [solLiquidation,rhLiquidation]:[JupiterSellResult,PonsSellResult]=await Pr
 nbd>0n?jupSell(nbd.toString()):Promise.resolve<JupiterSellResult>({ok:false,error:"No NBD inventory"}),
 nbb>0n&&nbbAllow>0n?ponsSell(nbb<nbbAllow?nbb:nbbAllow):Promise.resolve<PonsSellResult>({ok:false,error:nbb===0n?"No NBB inventory":"No NBB allowance available"})
 ]);
-const solanaNbdSizeTests=await Promise.all([1,5,10].map(async(percent)=>{const amount=nbd*BigInt(percent)/100n;if(amount<=0n)return {inventory_percent:percent,input_amount_raw:"0",ok:false,error:"Amount rounds to zero"};const [jupiter,meteora_sdk]=await Promise.all([jupSell(amount.toString()),meteoraSdkSellQuote(amount.toString(),Number(slot))]);return {inventory_percent:percent,jupiter,meteora_sdk,meteora_sdk_output_usdc:meteora_sdk.output_raw?fmt(BigInt(meteora_sdk.output_raw),6):null,meteora_sdk_minimum_usdc:meteora_sdk.minimum_output_raw?fmt(BigInt(meteora_sdk.minimum_output_raw),6):null};}));
+const solanaNbdSizeTests=await Promise.all([1,5,10].map(async(percent)=>{const amount=nbd*BigInt(percent)/100n;if(amount<=0n)return {inventory_percent:percent,input_amount_raw:"0",ok:false,error:"Amount rounds to zero"};const [jupiter,meteora_sdk]=await Promise.all([jupSell(amount.toString()),meteoraSdkSellQuote(amount.toString(),Number(slot))]);const differenceBps=jupiter.output_usdc_raw&&meteora_sdk.output_raw&&BigInt(meteora_sdk.output_raw)>0n?Number((BigInt(jupiter.output_usdc_raw)>BigInt(meteora_sdk.output_raw)?BigInt(jupiter.output_usdc_raw)-BigInt(meteora_sdk.output_raw):BigInt(meteora_sdk.output_raw)-BigInt(jupiter.output_usdc_raw))*10000n/BigInt(meteora_sdk.output_raw)):null;return {inventory_percent:percent,input_amount_raw:amount.toString(),jupiter_same_pair_execution_check:jupiter,meteora_dbc_price_source:meteora_sdk,output_difference_bps:differenceBps,jupiter_consistency_verified:differenceBps!==null&&differenceBps<=50};}));
+const fullInventoryDbc=nbd>0n?await meteoraSdkSellQuote(nbd.toString(),Number(slot)):{ok:false,error:"No NBD inventory for exact-size Meteora valuation"};
 const rhOut=rhLiquidation.ok&&rhLiquidation.gross_usdg_raw?BigInt(rhLiquidation.gross_usdg_raw):null;
-const priceFetch=async(address:string)=>{try{const r=await fetch("https://api.crius.sh/v1/robinhood/token/"+address+"/price",{signal:AbortSignal.timeout(12000)});const j:any=await r.json();if(!r.ok||!j.data)return {ok:false,http_status:r.status,error:j?.error?.message??"Crius price unavailable"};return {ok:true,...j.data,meta:j.meta??null};}catch(e){return {ok:false,error:String(e)}}};
-const [usdgPrice,nbbPrice]=await Promise.all([priceFetch(USDG),priceFetch(NBB)]);
-const [nbdSpotPrice,solSpotPrice]=await Promise.all([leg1DbcRequested?Promise.resolve({ok:false,usd:null,block_id:null,price_change_24h:null}):jupPrice(NBD),jupPrice(WSOL)]);
+const [solSpotPrice]=await Promise.all([jupPrice(WSOL)]);
 const meteoraPool=await meteoraPoolDiagnostics();
-const nbdDexPrice=leg1DbcRequested?{ok:false,error:"NOT_USED_SINGLE_MARKET_LEG1"}:await dexPrice(NBD,USDC);
-const geckoNbdPool:any=leg1DbcRequested?{ok:false,accepted:false,rejection_reason:"NOT_USED_SINGLE_MARKET_LEG1",nbd_price_usd:null,pool_address:null}:await (async()=>{
- try{
-  const response=await fetch("https://api.geckoterminal.com/api/v2/networks/solana/tokens/"+NBD+"/pools?page=1",{headers:{Accept:"application/json;version=20230302","User-Agent":"NBD-two-cycle-valuation/1.0"},signal:AbortSignal.timeout(15000)});
-  const body:any=await response.json().catch(()=>null);
-  if(!response.ok||!Array.isArray(body?.data))return {ok:false,http_status:response.status,error:"GECKOTERMINAL_NBD_TOKEN_POOLS_UNAVAILABLE",candidates:[]};
-  const tokenId=(x:any)=>String(x?.data?.id??"").replace(/^solana_/,"");
-  const candidates=body.data.map((pool:any)=>{
-   const a=pool?.attributes??{},rel=pool?.relationships??{};
-   const base=tokenId(rel.base_token),quote=tokenId(rel.quote_token);
-   const address=String(a.address??"");
-   const nbdIsBase=base===NBD,nbdIsQuote=quote===NBD;
-   const pairMatches=(nbdIsBase&&quote===USDC)||(nbdIsQuote&&base===USDC);
-   const price=nbdIsBase?Number(a.base_token_price_usd):nbdIsQuote?Number(a.quote_token_price_usd):null;
-   const usdcPrice=quote===USDC?Number(a.quote_token_price_usd):base===USDC?Number(a.base_token_price_usd):null;
-   const liquidity=Number(a.reserve_in_usd);
-   return {provider:"GeckoTerminal",pool_address:address,base_token:base,quote_token:quote,nbd_price_usd:price,usdc_price_usd:usdcPrice,liquidity_usd:liquidity,volume_24h_usd:Number(a.volume_usd?.h24),transactions_24h:{buys:Number(a.transactions?.h24?.buys??0),sells:Number(a.transactions?.h24?.sells??0)},pool_created_at:a.pool_created_at??null,pair_matches:pairMatches};
-  }).filter((p:any)=>p.pair_matches&&p.pool_address&&p.pool_address.toLowerCase()!==DBC_POOL.toLowerCase()&&Number.isFinite(p.nbd_price_usd)&&p.nbd_price_usd>0&&Number.isFinite(p.usdc_price_usd)&&p.usdc_price_usd>=0.98&&p.usdc_price_usd<=1.02&&Number.isFinite(p.liquidity_usd)&&p.liquidity_usd>=1000);
-  candidates.sort((a:any,b:any)=>b.liquidity_usd-a.liquidity_usd);
-  const selected=candidates[0]??null;
-  return {ok:true,provider:"GeckoTerminal token-pools discovery",candidates_seen:body.data.length,independent_pool_candidates:candidates,selected_pool:selected, pool_address:selected?.pool_address??null,base_token:selected?.base_token??null,quote_token:selected?.quote_token??null,nbd_price_usd:selected?.nbd_price_usd??null,usdc_price_usd:selected?.usdc_price_usd??null,liquidity_usd:selected?.liquidity_usd??null,volume_24h_usd:selected?.volume_24h_usd??null,transactions_24h:selected?.transactions_24h??null,pool_created_at:selected?.pool_created_at??null,accepted:selected!==null,checked_at:new Date().toISOString(),rejection_reason:selected?null:"NO_DISTINCT_NBD_USDC_POOL_WITH_MINIMUM_REAL_LIQUIDITY"};
- }catch(e){return {ok:false,error:e instanceof Error?e.message:String(e),accepted:false};}
-})();
-const priceIsTrusted=(p:any)=>p?.ok===true&&p.confidence==="high"&&p.thin_liquidity===false&&Number.isFinite(Number(p.usd))&&Number(p.usd)>0&&Number(p.meta?.lag_ms??999999)<=15000;
-const usdgUsd=priceIsTrusted(usdgPrice)?Number(usdgPrice.usd):null;
-const ethUsd=priceIsTrusted(usdgPrice)&&usdgUsd!==null?(Number(usdgPrice.eth_usd)>0?Number(usdgPrice.eth_usd):(Number(usdgPrice.eth)>0?usdgUsd/Number(usdgPrice.eth):null)):null;
+const nbdDexPrice={ok:false,error:"NOT_USED_METEORA_DBC_ONLY"};
+const geckoNbdPool:any={ok:false,accepted:false,rejection_reason:"NOT_USED_METEORA_DBC_ONLY",nbd_price_usd:null,pool_address:null};
+const usdgPrice={ok:false,error:"NOT_USED_PONS_FAMILY_ONLY"};
+const nbbPrice={ok:false,error:"NOT_USED_PONS_FAMILY_ONLY"};
+const nbdSpotPrice={ok:false,usd:null,block_id:null,price_change_24h:null};
+const nbdUsd=fullInventoryDbc.ok&&fullInventoryDbc.output_raw?Number(BigInt(fullInventoryDbc.output_raw))/1e6/(Number(nbd)/1e6):null;
+const nbdPriceSource=nbdUsd!==null?"Meteora DBC exact-size NBD-to-USDC sell quote":"unavailable_exact_size_dbc_quote";
+const nbdDexUsd=null, nbdDexPriceAccepted=false, geckoNbdUsd=null, geckoPriceDifferenceBps=null, independentMarketAttestation=false;
+const usdgUsd=null, nbbUsd=null, ethUsd=null;
 const rhGasUnits=rhLiquidation.estimated_gas?BigInt(rhLiquidation.estimated_gas):null;
 const rhGasWei=rhGasUnits===null?null:rhGasUnits*BigInt(gasH);
 const rhGasEth=rhGasWei===null?null:Number(rhGasWei)/1e18;
-const rhGasUsd=rhGasEth===null||ethUsd===null?null:rhGasEth*ethUsd;
-const nbbUsd=priceIsTrusted(nbbPrice)?Number(nbbPrice.usd):null;
-const nbdJupiterCandidateUsd=nbdSpotPrice.ok&&Number.isFinite(Number(nbdSpotPrice.usd))&&Number(nbdSpotPrice.usd)>0?Number(nbdSpotPrice.usd):null;
-const nbdDexUsd=nbdDexPrice.ok&&Number.isFinite(Number(nbdDexPrice.usd))&&Number(nbdDexPrice.usd)>0&&Number(nbdDexPrice.liquidity_usd)>=1000?Number(nbdDexPrice.usd):null;
-const nbdDexPriceAccepted=nbdDexUsd!==null;
-const geckoNbdUsd=geckoNbdPool?.accepted===true?Number(geckoNbdPool.nbd_price_usd):null;
-const geckoPriceDifferenceBps=geckoNbdUsd!==null&&nbdDexUsd!==null?Math.round(Math.abs(geckoNbdUsd-nbdDexUsd)/nbdDexUsd*10000):null;
-const independentMarketAttestation=geckoNbdUsd!==null&&nbdDexPriceAccepted&&Boolean(geckoNbdPool?.pool_address)&&Boolean(nbdDexPrice.pair_address)&&geckoNbdPool.pool_address.toLowerCase()!==nbdDexPrice.pair_address.toLowerCase()&&geckoNbdPool.pool_address.toLowerCase()!==DBC_POOL.toLowerCase()&&geckoPriceDifferenceBps!==null&&geckoPriceDifferenceBps<=100;
-const nbdJupiterUsd=nbdDexPriceAccepted&&independentMarketAttestation?nbdJupiterCandidateUsd:null;
-const nbdUsd=nbdJupiterUsd??null;
-const nbdPriceSource=nbdJupiterUsd!==null?"Jupiter Price v3 corroborated by qualifying NBD/USDC pool":nbdDexUsd!==null?"DexScreener NBD/USDC external pool with pre-launch liquidity check":"unavailable_or_untrusted";
+const rhGasUsd=null;
+const ponsNbbUsdGPrice=rhOut!==null&&nbb>0n?Number(rhOut)*1e12/Number(nbb<nbbAllow?nbb:nbbAllow):null;
+const nbbInventoryUsd=null;
+const nbbLiquidityUsd=null;
+const nbbValuationCappedUsd=null;
  const valuationParams=new URL(req.url).searchParams;
  const valuationUsdcRaw=valuationParams.get("valuation_usdc_raw"),valuationNbdRaw=valuationParams.get("valuation_nbd_raw");
  if(valuationUsdcRaw!==null&&valuationNbdRaw!==null)throw new Error("Supply only one exact-size DBC direction per request");
@@ -192,10 +168,8 @@ const nbdPriceSource=nbdJupiterUsd!==null?"Jupiter Price v3 corroborated by qual
 const solFeeLamports=solLiquidation.solana_fee_lamports?BigInt(solLiquidation.solana_fee_lamports):null;
 const solFeeSol=solFeeLamports===null?null:Number(solFeeLamports)/1e9;
 const solFeeUsd=solFeeSol===null||solUsd===null?null:solFeeSol*solUsd;
-const solNbdInventoryUsd=nbdUsd===null?null:Number(nbd)*nbdUsd/1e6;
-const nbbInventoryUsd=nbbUsd===null?null:Number(nbb)*nbbUsd/1e18;
-const nbbLiquidityUsd=priceIsTrusted(nbbPrice)&&Number.isFinite(Number(nbbPrice.quote_liquidity_usd))?Number(nbbPrice.quote_liquidity_usd):null;
-const nbbValuationCappedUsd=nbbInventoryUsd===null||nbbLiquidityUsd===null?null:Math.min(nbbInventoryUsd,nbbLiquidityUsd);
+const solNbdInventoryUsd=fullInventoryDbc.ok&&fullInventoryDbc.output_raw?Number(BigInt(fullInventoryDbc.output_raw))/1e6:null;
+
 
 return new Response(JSON.stringify({
 ok:true,evaluator:"nbd_independent_asset_inventory_valuator",version:15,read_only:true,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,swaps_enabled:false,
@@ -209,12 +183,12 @@ solana_NBD_to_USDC:{...solLiquidation},
 solana_NBD_size_ladder:solanaNbdSizeTests.map(q=>({...q})),
 robinhood_NBB_to_USDG:{...rhLiquidation,real_usdg_reserve:fmt(reserve,6),reserve_covers_quote:rhOut!==null&&rhOut<=reserve,pons_curve_fee_bps:BigInt(feeH).toString(),pons_creator_tax_bps:BigInt(taxH).toString()}
 },
-market_prices:{solana_provider:"Jupiter Price v3",meteora_dbc_pool:meteoraPool,solana_nbd:{ok:leg1DbcRequested||nbdUsd!==null,usd:nbdUsd,price_source:leg1DbcRequested?"Meteora DBC exact-size curve evidence only":nbdPriceSource,jupiter_price_v3:nbdJupiterCandidateUsd,jupiter_price_v3_accepted:nbdJupiterUsd!==null,price_corroboration_gate:{required:!leg1DbcRequested,minimum_dex_liquidity_usd:1000,post_launch_volume_threshold_usd:100,volume_gate:"post_launch_only",geckoterminal:geckoNbdPool,independent_price_difference_bps:geckoPriceDifferenceBps,maximum_price_difference_bps:100,passed:leg1DbcRequested||(nbdDexPriceAccepted&&independentMarketAttestation)},dexscreener:nbdDexPrice,block_id:nbdSpotPrice.block_id??null,price_change_24h:nbdSpotPrice.price_change_24h??null},solana_sol:{ok:solSpotPrice.ok,usd:solUsd,block_id:solSpotPrice.block_id??null},solana_nbd_inventory_indicative_usd:solNbdInventoryUsd,provider:"Crius on-chain Robinhood Chain price API",usdg:{ok:usdgPrice.ok===true,usd:usdgUsd,confidence:usdgPrice.confidence??null,thin_liquidity:usdgPrice.thin_liquidity??null,source_pool:usdgPrice.source_pool??null,block:usdgPrice.meta?.block??null,lag_ms:usdgPrice.meta?.lag_ms??null},nbb:{ok:nbbPrice.ok===true,usd:nbbUsd,confidence:nbbPrice.confidence??null,thin_liquidity:nbbPrice.thin_liquidity??null,source_pool:nbbPrice.source_pool??null,quote_liquidity_usd:nbbLiquidityUsd,block:nbbPrice.meta?.block??null,lag_ms:nbbPrice.meta?.lag_ms??null},nbb_inventory_indicative_usd:nbbInventoryUsd,nbb_inventory_value_capped_to_quote_liquidity_usd:nbbValuationCappedUsd},
-gas_costs:{robinhood:{estimated_gas_units:rhGasUnits?.toString()??null,gas_price_wei:BigInt(gasH).toString(),estimated_cost_wei:rhGasWei?.toString()??null,estimated_cost_eth:rhGasEth,eth_usd:ethUsd,estimated_cost_usd:rhGasUsd,price_source:ethUsd===null?null:"Crius USDG on-chain price response"},solana:{estimated_fee_lamports:solFeeLamports?.toString()??null,estimated_fee_sol:solFeeSol,sol_usd:solUsd,estimated_fee_usd:solFeeUsd,fee_source:solFeeLamports===null?null:"Solana getFeeForMessage on unsigned Jupiter transaction"}},
-comparison:{cross_chain_usd_comparison_permitted:false,reason:"NBD and NBB are independent assets. Jupiter spot price and current-state liquidation quotes do not establish a realizable full-inventory value or a cross-chain arbitrage route. Sequential execution and protected minOut remain unverified.",solana_nbd_spot_price_available:nbdUsd!==null,solana_gas_usd_conversion_available:solFeeUsd!==null,robinhood_usdg_usd_conversion_available:usdgUsd!==null,robinhood_gas_usd_conversion_available:rhGasUsd!==null},
+market_prices:{solana_provider:"Meteora DBC only for NBD/USDC; Jupiter is execution consistency check only",meteora_dbc_pool:meteoraPool,solana_nbd:{ok:fullInventoryDbc.ok===true,usd:nbdUsd,price_source:nbdPriceSource,exact_size_input_nbd_raw:nbd.toString(),exact_size_output_usdc_raw:fullInventoryDbc.output_raw??null,meteora_dbc_exact_size:fullInventoryDbc,jupiter_execution_quote_not_used_as_price:true,external_market_reference_required:false},solana_sol:{ok:solSpotPrice.ok,usd:solUsd,block_id:solSpotPrice.block_id??null},solana_nbd_inventory_indicative_usd:solNbdInventoryUsd,robinhood_provider:"PonsFamily launchpad only for NBB/USDG",pons_family:{curve:CURVE,nbb_to_usdg:{ok:rhLiquidation.ok,nbb_input:rhLiquidation.amount_nbb??null,usdg_output_raw:rhLiquidation.gross_usdg_raw??null,usdg_per_nbb:ponsNbbUsdGPrice,fee_bps:BigInt(feeH).toString(),creator_tax_bps:BigInt(taxH).toString()},external_market_reference_required:false},usdg:{ok:rhOut!==null,usd:null,usd_price_source:"not_inferred; PonsFamily quote token only",no_usd_peg_assumed:true},nbb:{ok:ponsNbbUsdGPrice!==null,usdg_per_nbb:ponsNbbUsdGPrice,usd:null,price_source:"PonsFamily launchpad exact-input NBB-to-USDG sell quote"},nbb_inventory_indicative_usd:null},
+gas_costs:{robinhood:{estimated_gas_units:rhGasUnits?.toString()??null,gas_price_wei:BigInt(gasH).toString(),estimated_cost_wei:rhGasWei?.toString()??null,estimated_cost_eth:rhGasEth,eth_usd:ethUsd,estimated_cost_usd:rhGasUsd,price_source:null},solana:{estimated_fee_lamports:solFeeLamports?.toString()??null,estimated_fee_sol:solFeeSol,sol_usd:solUsd,estimated_fee_usd:solFeeUsd,fee_source:solFeeLamports===null?null:"Solana getFeeForMessage on unsigned Jupiter transaction"}},
+comparison:{cross_chain_usd_comparison_permitted:false,reason:"NBD and NBB are independent assets. Jupiter spot price and current-state liquidation quotes do not establish a realizable full-inventory value or a cross-chain arbitrage route. Sequential execution and protected minOut remain unverified.",solana_nbd_spot_price_available:nbdUsd!==null,solana_gas_usd_conversion_available:solFeeUsd!==null,robinhood_usdg_usd_conversion_available:false,robinhood_gas_usd_conversion_available:false},
 exact_amount_valuation:exactAmountValuation,exact_amount_sell_valuation:exactAmountSellValuation,
 policy:{minimum_net_return_after_all_costs_percent:2,preferred_target_percent:{minimum:3,maximum:5},reject_if_costs_or_prices_unknown:true,do_not_trade_on_matched_token_quantity:true},
-qualification:{status:"VALUATION_ONLY_NOT_TRADE_READY",cycle_qualifies:false,executable:false,blockers:["NBD and NBB are independent assets with no verified conversion path.",...(!leg1DbcRequested?["Solana NBD independent reference pool, minimum $1,000 liquidity, or cross-source price agreement is unavailable; 24h volume is a post-launch-only check."]:[]),"Robinhood gas conversion or NBB valuation may be unavailable or below high-confidence freshness/liquidity thresholds.","Quotes are current-state read-only diagnostics; no sequential stateful execution simulation or protected minOut is used.","Full-wallet liquidation quotes may be rejected by route or liquidity limits."]},
+qualification:{status:"VALUATION_ONLY_NOT_TRADE_READY",cycle_qualifies:false,executable:false,blockers:["NBD and NBB are independent assets with no verified conversion path.",...(!leg1DbcRequested?["Meteora DBC exact-size sell quote is the only NBD/USDC valuation source; external NBD pools and price feeds are not used."]:[]),"PonsFamily provides NBB/USDG curve pricing; USDG/USD and Robinhood native-gas/USD conversion are not inferred from external NBB/USDG price feeds or an assumed USDG peg.","Quotes are current-state read-only diagnostics; no sequential stateful execution simulation or protected minOut is used.","Full-wallet liquidation quotes may be rejected by route or liquidity limits."]},
 safety:{all_wallet_funds_unchanged:true,no_approval_requested:true,no_transaction_signed:true,no_transaction_broadcast:true}
 }),{headers});
 }catch(e){return new Response(JSON.stringify({ok:false,evaluator:"nbd_independent_asset_inventory_valuator",read_only:true,trading_enabled:false,error:e instanceof Error?e.message:String(e)}),{status:200,headers});}});
