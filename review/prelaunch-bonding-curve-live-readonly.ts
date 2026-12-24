@@ -307,12 +307,20 @@ try {
     const metadata = await sourceResponse.json();
     verifiedContractName = metadata?.settings?.compilationTarget ? Object.values(metadata.settings.compilationTarget)[0] as string : null;
   }
-  const [pairRaw, tokenRaw, nativeRaw, quoteDecimals, tokenDecimals] = await Promise.all([
+  const [pairRaw, tokenRaw, nativeRaw, quoteDecimals, tokenDecimals, feeBaseRaw, feeCreatorRaw] = await Promise.all([
     ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "pairToken" }), undefined, block),
     ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "token" }), undefined, block),
     ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "isNativeQuote" }), undefined, block),
-    readDecimals(USDG), readDecimals(NBB)
+    readDecimals(USDG), readDecimals(NBB),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "feeBps" }), undefined, block),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "creatorTaxBps" }), undefined, block)
   ]);
+  const feeBaseBps = Number(BigInt(feeBaseRaw));
+  const feeCreatorBps = Number(BigInt(feeCreatorRaw));
+  const feeTotalBps = feeBaseBps + feeCreatorBps;
+  assert(Number.isInteger(feeBaseBps) && Number.isInteger(feeCreatorBps) &&
+    feeBaseBps >= 0 && feeCreatorBps >= 0 && feeTotalBps <= 10000,
+    "PonsFamily on-chain fee getters returned an invalid fee schedule.");
   const pairToken = `0x${String(pairRaw).slice(-40)}`;
   const token = `0x${String(tokenRaw).slice(-40)}`;
   assert(pairToken.toLowerCase() === USDG.toLowerCase(), "Pons curve pairToken is not the configured USDG token.");
@@ -391,7 +399,12 @@ try {
     verified_contract_name: verifiedContractName, token: token, pair_token: pairToken,
     sole_market_source: "PonsFamily launchpad",
     external_nbb_or_usdg_market_reference_required: false,
-    fee_breakdown: { verified: false, base_fee_raw: null, creator_fee_raw: null, total_fee_raw: null, source: null, status: "PONS_ONCHAIN_FEE_GETTER_NOT_YET_VERIFIED" },
+    fee_breakdown: {
+      verified: true, base_fee_bps: feeBaseBps, creator_fee_bps: feeCreatorBps, total_fee_bps: feeTotalBps,
+      source: "PonsFamily on-chain feeBps()/creatorTaxBps() getters",
+      fees_already_included_in_curve_quote_output: true,
+      additional_fee_deduction_required: false
+    },
     native_quote_flag: String(nativeRaw), quote_decimals: quoteDecimals, token_decimals: tokenDecimals,
     central_wallet_usdg_balance_raw: balance.toString(), central_wallet_usdg_allowance_raw: allowance.toString(),
     central_wallet_nbb_balance_raw: nbbBalance.toString(), central_wallet_nbb_allowance_raw: nbbAllowance.toString(),
@@ -423,7 +436,12 @@ const ponsSellEvidence = {
   curve: String((ponsResult as any).curve ?? ""), base_token: NBB, quote_token: USDG,
   input_token: NBB, output_token: USDG, input_raw: ponsSellInputRaw, output_raw: ponsSellOutputRaw,
   minimum_output_raw: String(ponsSell.minimum_usdg_out_raw ?? ""), input_decimals: 18, output_decimals: 6,
-  fee_base_raw: null, fee_creator_raw: null, fee_total_raw: null, fee_schedule_verified: false, fee_source: null,
+  fee_base_bps: Number((ponsResult as any).fee_breakdown?.base_fee_bps ?? NaN),
+  fee_creator_bps: Number((ponsResult as any).fee_breakdown?.creator_fee_bps ?? NaN),
+  fee_total_bps: Number((ponsResult as any).fee_breakdown?.total_fee_bps ?? NaN),
+  fee_schedule_verified: (ponsResult as any).fee_breakdown?.verified === true,
+  fees_included_in_output: (ponsResult as any).fee_breakdown?.fees_already_included_in_curve_quote_output === true,
+  fee_source: String((ponsResult as any).fee_breakdown?.source ?? ""),
   price_impact_bps: ponsSell.price_impact_bps ?? null, price_impact_source: ponsSell.price_impact_source ?? null,
   observed_at: String((ponsResult as any).observed_at ?? ""), block_number: String((ponsResult as any).block ?? ""),
   quote_method: "pons_family_eth_call" as const,
@@ -435,7 +453,12 @@ const ponsBuyEvidence = {
   curve: String((ponsResult as any).curve ?? ""), base_token: NBB, quote_token: USDG,
   input_token: USDG, output_token: NBB, input_raw: String(ponsBuy.input_usdg_raw ?? ""), output_raw: String(ponsBuy.output_nbb_raw ?? ""),
   minimum_output_raw: String(ponsBuy.minimum_nbb_out_raw ?? ""), input_decimals: 6, output_decimals: 18,
-  fee_base_raw: null, fee_creator_raw: null, fee_total_raw: null, fee_schedule_verified: false, fee_source: null,
+  fee_base_bps: Number((ponsResult as any).fee_breakdown?.base_fee_bps ?? NaN),
+  fee_creator_bps: Number((ponsResult as any).fee_breakdown?.creator_fee_bps ?? NaN),
+  fee_total_bps: Number((ponsResult as any).fee_breakdown?.total_fee_bps ?? NaN),
+  fee_schedule_verified: (ponsResult as any).fee_breakdown?.verified === true,
+  fees_included_in_output: (ponsResult as any).fee_breakdown?.fees_already_included_in_curve_quote_output === true,
+  fee_source: String((ponsResult as any).fee_breakdown?.source ?? ""),
   price_impact_bps: ponsBuy.price_impact_bps ?? null, price_impact_source: ponsBuy.price_impact_source ?? null,
   observed_at: String((ponsResult as any).observed_at ?? ""), block_number: String((ponsResult as any).block ?? ""),
   quote_method: "pons_family_eth_call" as const,
