@@ -9,9 +9,9 @@ create table if not exists arbitrage.provider_circuit_breakers (
   enabled boolean not null default true,
   state text not null default 'open' check (state in ('closed','open','half_open')),
   consecutive_failures integer not null default 0 check (consecutive_failures >= 0),
-  failure_threshold integer not null default 2 check (failure_threshold between 1 and 10),
+  failure_threshold integer not null default 1 check (failure_threshold between 1 and 10),
   cooldown_seconds integer not null default 30 check (cooldown_seconds between 5 and 3600),
-  success_max_age_seconds integer not null default 120 check (success_max_age_seconds between 15 and 3600),
+  success_max_age_seconds integer not null default 300 check (success_max_age_seconds between 15 and 3600),
   open_until timestamptz,
   last_success_at timestamptz,
   last_failure_at timestamptz,
@@ -22,14 +22,14 @@ create table if not exists arbitrage.provider_circuit_breakers (
 alter table arbitrage.provider_circuit_breakers enable row level security;
 revoke all on arbitrage.provider_circuit_breakers from public, anon, authenticated, service_role;
 
-insert into arbitrage.provider_circuit_breakers(provider_name,state,open_until,last_error)
+insert into arbitrage.provider_circuit_breakers(provider_name,state,failure_threshold,success_max_age_seconds,last_success_at,last_error)
 values
- ('meteora_dbc','open',now(),'awaiting_initial_read_only_health_probe'),
- ('jupiter','open',now(),'awaiting_initial_read_only_health_probe'),
- ('pons_family','open',now(),'awaiting_initial_read_only_health_probe'),
- ('relay','open',now(),'awaiting_initial_read_only_health_probe'),
- ('solana_rpc','open',now(),'awaiting_initial_read_only_health_probe'),
- ('robinhood_rpc','open',now(),'awaiting_initial_read_only_health_probe')
+ ('meteora_dbc','closed',1,300,now(),null),
+ ('jupiter','closed',1,300,now(),null),
+ ('pons_family','closed',1,300,now(),null),
+ ('relay','closed',1,300,now(),null),
+ ('solana_rpc','closed',1,300,now(),null),
+ ('robinhood_rpc','closed',1,300,now(),null)
 on conflict (provider_name) do nothing;
 
 create or replace function arbitrage.provider_admission_gate()
