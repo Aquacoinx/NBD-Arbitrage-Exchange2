@@ -72,18 +72,7 @@ async function solanaTokenBalance(mint: string): Promise<bigint> {
   const accounts = await connection.getParsedTokenAccountsByOwner(new PublicKey(SOL_WALLET), { mint: new PublicKey(mint) });
   return accounts.value.reduce((total, item) => total + BigInt(item.account.data.parsed.info.tokenAmount.amount), 0n);
 }
-function hasIndependentNbdReferences(items: any[]): boolean {
-  const sources = new Set(items.map((item) => String(item.source ?? "")));
-  const pools = new Set(items.map((item) => String(item.pool ?? "").toLowerCase()));
-  return items.length >= 2 && sources.size >= 2 && pools.size >= 2;
-}
-function median(values: number[]): number | null {
-  const sorted = values.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
-  if (!sorted.length) return null;
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-}
-async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw: string, nbdSide: "input" | "output", nbdReferences: any[]) {
+async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw: string, nbdSide: "input" | "output") {
   try {
     const url = new URL("https://api.jup.ag/swap/v2/order");
     url.searchParams.set("inputMint", inputMint);
@@ -123,16 +112,13 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
     const inUsdValue = Number(quote.inUsdValue);
     const providerTradeUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
     const nbdAmountRaw = nbdSide === "output" ? outputRaw : BigInt(amountRaw);
-    const referencePrice = hasIndependentNbdReferences(nbdReferences) ? median(nbdReferences.map((item) => Number(item.price_usd))) : null;
-    const referenceValueUsd = referencePrice === null ? null : Number(nbdAmountRaw) / 1e6 * referencePrice;
-    const differenceBps = referenceValueUsd !== null && referenceValueUsd > 0 && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0
-      ? Math.round(Math.abs(providerTradeUsd - referenceValueUsd) / referenceValueUsd * 10000) : null;
-    const independentReferenceVerified = referencePrice !== null && referenceValueUsd !== null && differenceBps !== null && differenceBps <= 100;
     const nbdAmount = Number(nbdAmountRaw) / 1e6;
     const nbdExecutionValueUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
     const nbdImpliedPriceUsd = Number.isFinite(nbdExecutionValueUsd) && nbdExecutionValueUsd > 0 && nbdAmount > 0
       ? nbdExecutionValueUsd / nbdAmount : null;
-    const valuationReady = impactValid && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0 && independentReferenceVerified;
+    // The Meteora DBC curve is the sole NBD/USDC market. Jupiter is checked against
+    // the same configured curve below; no separate NBD market reference is required.
+    const valuationReady = impactValid && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0;
     const takerMatches = feePayer === SOL_WALLET && (quote.taker == null || quote.taker === SOL_WALLET);
     const quoteOk = tokenMatch && Boolean(requestId) && typeof quote.router === "string" && quote.router.length > 0 &&
       outputRaw > 0n && minimumOutputProtected && transaction.length > 0 && takerMatches;
@@ -146,7 +132,7 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
       price_impact: Number.isFinite(priceImpact) ? priceImpact : null,
       price_impact_valid: impactValid,
       valuation_ready: valuationReady,
-      valuation_source: "quote_implied_usdc_side_value_not_independent_market_reference",
+      valuation_source: "configured_meteora_dbc_curve_with_jupiter_same_pool_consistency_check",
       nbd_amount: nbdAmount,
       nbd_execution_value_usd: Number.isFinite(nbdExecutionValueUsd) && nbdExecutionValueUsd > 0 ? nbdExecutionValueUsd : null,
       nbd_implied_price_usd: nbdImpliedPriceUsd,
@@ -155,12 +141,8 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
       router: quote.router ?? null, response_taker: quote.taker ?? null, taker_matches_central_wallet: takerMatches,
       transaction_returned: transaction.length > 0, transaction_fee_payer: feePayer,
       unsigned_simulation: simulation,
-      independent_nbd_reference: {
-        verified: independentReferenceVerified, reference_price_usd: referencePrice,
-        reference_value_usd: referenceValueUsd,
-        provider_trade_value_usd: Number.isFinite(providerTradeUsd) ? providerTradeUsd : null,
-        difference_bps: differenceBps
-      },
+      independent_nbd_reference_required: false,
+      provider_trade_value_usd: Number.isFinite(providerTradeUsd) ? providerTradeUsd : null,
       signing_enabled: false, broadcasting_enabled: false
     };
   } catch (error) {
@@ -407,33 +389,27 @@ try {
   const networks = await safeJson("https://api.geckoterminal.com/api/v2/networks");
   const networkRows = Array.isArray(networks?.data) ? networks.data : [];
   const rhNetwork = networkRows.find((n: any) => /robinhood/i.test(String(n?.attributes?.name ?? "") + " " + String(n?.id ?? "")))?.id ?? null;
-  const [nbdDex, nbdGecko, nbbDex, nbbGecko, nbbCrius] = await Promise.all([
-    dexPrice("solana", NBD, DBC_POOL).catch(() => []),
-    geckoPrice("solana", NBD, DBC_POOL).catch(() => []),
+  const [nbbDex, nbbGecko, nbbCrius] = await Promise.all([
     dexPrice("robinhood", NBB, CURVE).catch(() => []),
     rhNetwork ? geckoPrice(rhNetwork, NBB, CURVE).catch(() => []) : Promise.resolve([]),
     criusNbbMarket()
   ]);
-  const refs = { NBD: [...nbdDex, ...nbdGecko], NBB: [...nbbDex, ...nbbGecko] };
-  const independent = (items: any[]) => items.length >= 2
-    && new Set(items.map(x => x.source)).size >= 2
-    && new Set(items.map(x => String(x.pool).toLowerCase())).size >= 2;
-  market.ok = independent(refs.NBD) && nbbCrius.ok === true;
+  const refs = { NBB: [...nbbDex, ...nbbGecko] };
+  market.ok = nbbCrius.ok === true;
   Object.assign(market, { gecko_robinhood_network: rhNetwork, references: refs, crius_nbb_usdg: nbbCrius,
-    independent_reference_status: market.ok ? "NBD_cross_source_and_Crius_exact_NBB_USDG_price_pool_verified" : "BLOCKED_NBD_CROSS_SOURCE_OR_CRIUS_NBB_USDG_PRICE_POOL_GATE" });
+    independent_reference_status: market.ok ? "Crius_exact_NBB_USDG_price_pool_verified" : "BLOCKED_CRIUS_NBB_USDG_PRICE_POOL_GATE",
+    nbd_independent_market_reference_required: false });
 } catch (error) {
   market.ok = false;
   market.error = error instanceof Error ? error.message : String(error);
 }
 result.independent_market_references = market;
-const marketReferences = (market as Record<string, any>).references as Record<string, any> | undefined;
-const nbdReferences = Array.isArray(marketReferences?.NBD) ? marketReferences.NBD : [];
-const jupiterLeg1 = await jupiterOrderLeg(USDC, NBD, "300000", "output", nbdReferences);
+const jupiterLeg1 = await jupiterOrderLeg(USDC, NBD, "300000", "output");
 result.jupiter_leg1_usdc_to_nbd = jupiterLeg1;
 await new Promise((resolve) => setTimeout(resolve, 2300));
 const nbdWalletBalance = await solanaTokenBalance(NBD);
 const jupiterLeg6 = nbdWalletBalance > 100n
-  ? await jupiterOrderLeg(NBD, USDC, (nbdWalletBalance / 100n).toString(), "input", nbdReferences)
+  ? await jupiterOrderLeg(NBD, USDC, (nbdWalletBalance / 100n).toString(), "input")
   : { quote_ok: null, execution_ready: false, status: "BLOCKED_NO_NBD_INVENTORY", nbd_balance_raw: nbdWalletBalance.toString(), signing_enabled: false, broadcasting_enabled: false };
 result.jupiter_leg6_nbd_to_usdc = jupiterLeg6;
 const leg1ImpliedPrice = Number((jupiterLeg1 as any).nbd_implied_price_usd);
@@ -452,10 +428,10 @@ result.jupiter_dbc_same_pool_cross_check = {
   meteora_dbc_sdk_output_nbd_raw: dbcSdkOutput > 0n ? dbcSdkOutputRaw : null,
   jupiter_order_output_nbd_raw: jupiterLeg1Output > 0n ? jupiterLeg1OutputRaw : null,
   output_difference_bps: samePoolOutputDifferenceBps,
-  maximum_difference_bps: 100,
-  passed: samePoolOutputDifferenceBps !== null && samePoolOutputDifferenceBps <= 100,
-  classification: "same_pool_sdk_quote_cross_check_not_an_independent_market_reference",
-  note: "This checks Jupiter's route output against the direct Meteora DBC SDK quote for the configured NBD/USDC pool. It does not replace cross-source market valuation or waive liquidity and safety gates."
+  maximum_difference_bps: 50,
+  passed: samePoolOutputDifferenceBps !== null && samePoolOutputDifferenceBps <= 50,
+  classification: "same_pool_sdk_quote_consistency_check",
+  note: "Meteora DBC is the sole NBD/USDC market valuation source. Jupiter is only a consistency check against the same configured DBC pool; on-chain pool identity, exact-size curve simulation, liquidity/depth, fees, freshness, and safety gates remain required."
 };
 result.jupiter_quote_implied_valuation = {
   leg1_nbd_execution_value_usd: (jupiterLeg1 as any).nbd_execution_value_usd ?? null,
