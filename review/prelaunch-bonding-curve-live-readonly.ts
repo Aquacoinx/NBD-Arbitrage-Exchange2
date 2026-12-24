@@ -88,9 +88,18 @@ try {
     assert(typeof value === "string" || typeof value === "number" || typeof value === "bigint", `Meteora SDK quote field missing or invalid: ${key}`);
     return BigInt(value);
   };
-  const outputRaw = quoteRaw("outputAmount");
-  const minimumOutputRaw = quoteRaw("minimumAmountOut");
-  const actualInputRaw = quoteRaw("actualInputAmount");
+  Object.assign(dbcResult, {
+    pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
+    slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
+    activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
+    sdk_quote_keys: Object.keys(quoteFields),
+    sdk_quote_preview: Object.fromEntries(Object.entries(quoteFields).map(([key, value]) => [
+      key, typeof value === "bigint" ? value.toString() : value && typeof value === "object" ? String(value) : value
+    ]))
+  });
+  const outputRaw = quoteRaw("outputAmount", "output_amount", "amountOut", "amount_out", "outAmount");
+  const minimumOutputRaw = quoteRaw("minimumAmountOut", "minimum_amount_out", "minAmountOut", "min_amount_out");
+  const actualInputRaw = quoteRaw("actualInputAmount", "actual_input_amount", "amountIn", "amount_in");
   const tradingFeeRaw = quoteRaw("tradingFee");
   const protocolFeeRaw = quoteRaw("protocolFee");
   const referralFeeRaw = quoteRaw("referralFee");
