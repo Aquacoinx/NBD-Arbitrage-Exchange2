@@ -130,10 +130,25 @@ Deno.test("NBD entry and exit use actual receipt deltas in round-trip P&L withou
   assertEquals(exit.deltaByMint.get(nbd), -98000000n);
   assertEquals(exit.deltaByMint.get(usdc), 960000n);
 
-  // The USD end value is the observed net receipt. P&L subtracts only separately verified costs.
+  // Model the values persisted by the settlement reconciler and consumed by the P&L review.
+  const persistedRoundTrip = {
+    initial_nbd_amount: 100,
+    return_nbd_amount: Number(exit.deltaByMint.get(nbd)! < 0n ? -exit.deltaByMint.get(nbd)! : 0n) / 1_000_000,
+    final_valuation_snapshot: {
+      stage: "final",
+      exact_amount_valuation: {
+        input_nbd: 98,
+        conservative_value_usdc: Number(exit.deltaByMint.get(usdc)!) / 1_000_000,
+      },
+    },
+  };
+  assertEquals(persistedRoundTrip.return_nbd_amount, 98);
+  assertEquals(persistedRoundTrip.final_valuation_snapshot.exact_amount_valuation.input_nbd, persistedRoundTrip.return_nbd_amount);
+
+  // Realized P&L uses the actual net valuation; there is no second 2% haircut.
   const pnl = calculateVerifiedNetPnl({
     initialValueUsd: 1,
-    finalValueUsd: 0.96,
+    finalValueUsd: persistedRoundTrip.final_valuation_snapshot.exact_amount_valuation.conservative_value_usdc,
     verifiedCostUsd: 0,
     initialValuationVerified: true,
     finalValuationVerified: true,
