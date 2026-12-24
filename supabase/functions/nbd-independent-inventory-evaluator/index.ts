@@ -131,7 +131,7 @@ const [usdgPrice,nbbPrice]=await Promise.all([priceFetch(USDG),priceFetch(NBB)])
 const [nbdSpotPrice,solSpotPrice]=await Promise.all([leg1DbcRequested?Promise.resolve({ok:false,usd:null,block_id:null,price_change_24h:null}):jupPrice(NBD),jupPrice(WSOL)]);
 const meteoraPool=await meteoraPoolDiagnostics();
 const nbdDexPrice=leg1DbcRequested?{ok:false,error:"NOT_USED_SINGLE_MARKET_LEG1"}:await dexPrice(NBD,USDC);
-const geckoNbdPool=leg1DbcRequested?{ok:false,accepted:false,rejection_reason:"NOT_USED_SINGLE_MARKET_LEG1",nbd_price_usd:null,pool_address:null}:await (async()=>{
+const geckoNbdPool:any=leg1DbcRequested?{ok:false,accepted:false,rejection_reason:"NOT_USED_SINGLE_MARKET_LEG1",nbd_price_usd:null,pool_address:null}:await (async()=>{
  try{
   const response=await fetch("https://api.geckoterminal.com/api/v2/networks/solana/tokens/"+NBD+"/pools?page=1",{headers:{Accept:"application/json;version=20230302","User-Agent":"NBD-two-cycle-valuation/1.0"},signal:AbortSignal.timeout(15000)});
   const body:any=await response.json().catch(()=>null);
