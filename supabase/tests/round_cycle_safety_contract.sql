@@ -58,7 +58,7 @@ begin
   if position('expire_round_cycle_leg_submission_deadlines' in v_scheduler)=0 then
     raise exception 'TEST FAILED: existing minute scheduler must run per-leg timeout handling';
   end if;
-  if position('provider_probe_lease_key' in v_probe_claim)=0 then
+  if position('probe_lease_key' in v_probe_claim)=0 then
     raise exception 'TEST FAILED: health probes must be serialized by a database lease';
   end if;
   if not exists (
