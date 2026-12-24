@@ -49,8 +49,9 @@ export function calculateLeg1DbcPriceImpactBps(args: {
     const before = BigInt(args.pre_trade_sqrt_price);
     const after = BigInt(args.post_trade_sqrt_price);
     // Quote-to-base buys move DBC sqrtPrice upward; base-to-quote sells move it downward.
-    if ((args.direction === "USDC_TO_NBD" && after <= before) ||
-        (args.direction === "NBD_TO_USDC" && after >= before)) return null;
+    if ((args.direction === "USDC_TO_NBD" && after < before) ||
+        (args.direction === "NBD_TO_USDC" && after > before)) return null;
+    if (after === before) return 0;
     const beforePrice = before * before;
     const afterPrice = after * after;
     const delta = afterPrice >= beforePrice ? afterPrice - beforePrice : beforePrice - afterPrice;
