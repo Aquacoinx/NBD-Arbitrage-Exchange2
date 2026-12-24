@@ -124,7 +124,7 @@ nbd>0n?jupSell(nbd.toString()):Promise.resolve<JupiterSellResult>({ok:false,erro
 nbb>0n&&nbbAllow>0n?ponsSell(nbb<nbbAllow?nbb:nbbAllow):Promise.resolve<PonsSellResult>({ok:false,error:nbb===0n?"No NBB inventory":"No NBB allowance available"})
 ]);
 const solanaNbdSizeTests=await Promise.all([1,5,10].map(async(percent)=>{const amount=nbd*BigInt(percent)/100n;if(amount<=0n)return {inventory_percent:percent,input_amount_raw:"0",ok:false,error:"Amount rounds to zero"};const [jupiter,meteora_sdk]=await Promise.all([jupSell(amount.toString()),meteoraSdkSellQuote(amount.toString(),Number(slot))]);const differenceBps=jupiter.output_usdc_raw&&meteora_sdk.output_raw&&BigInt(meteora_sdk.output_raw)>0n?Number((BigInt(jupiter.output_usdc_raw)>BigInt(meteora_sdk.output_raw)?BigInt(jupiter.output_usdc_raw)-BigInt(meteora_sdk.output_raw):BigInt(meteora_sdk.output_raw)-BigInt(jupiter.output_usdc_raw))*10000n/BigInt(meteora_sdk.output_raw)):null;return {inventory_percent:percent,input_amount_raw:amount.toString(),jupiter_same_pair_execution_check:jupiter,meteora_dbc_price_source:meteora_sdk,output_difference_bps:differenceBps,jupiter_consistency_verified:differenceBps!==null&&differenceBps<=50};}));
-const fullInventoryDbc=nbd>0n?await meteoraSdkSellQuote(nbd.toString(),Number(slot)):{ok:false,error:"No NBD inventory for exact-size Meteora valuation"};
+const fullInventoryDbc:any=nbd>0n?await meteoraSdkSellQuote(nbd.toString(),Number(slot)):{ok:false,error:"No NBD inventory for exact-size Meteora valuation"};
 const rhOut=rhLiquidation.ok&&rhLiquidation.gross_usdg_raw?BigInt(rhLiquidation.gross_usdg_raw):null;
 const [solSpotPrice]=await Promise.all([jupPrice(WSOL)]);
 const meteoraPool=await meteoraPoolDiagnostics();
