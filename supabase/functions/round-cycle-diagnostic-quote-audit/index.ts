@@ -234,7 +234,7 @@ Deno.serve(async(req:Request)=>{
    if(cRaw<=0n)throw new Error("PonsFamily sell eth_call returned zero.");
    const sellMin=(cRaw*9950n+9999n)/10000n;
    const sellProtected=decodeFunctionResult({abi,functionName:"sell",data:await call(CURVE,encodeFunctionData({abi,functionName:"sell",args:[bRaw,sellMin,RW]}),RW,block)}) as bigint;
-   const sellSmallInput=bRaw/100n>0n?bRaw/100n:1n;
+   const sellSmallInput=bRaw/20n>0n?bRaw/20n:1n;
    const sellSmall=decodeFunctionResult({abi,functionName:"sell",data:await call(CURVE,encodeFunctionData({abi,functionName:"sell",args:[sellSmallInput,0n,RW]}),RW,block)}) as bigint;
    const sellRate=Number(cRaw)/Number(bRaw),sellSmallRate=Number(sellSmall)/Number(sellSmallInput);
    const sellImpactBps=Number.isFinite(sellRate)&&Number.isFinite(sellSmallRate)&&sellSmallRate>0&&sellRate<=sellSmallRate?Math.round((sellSmallRate-sellRate)/sellSmallRate*10000):null;
@@ -254,7 +254,7 @@ Deno.serve(async(req:Request)=>{
    if(dRaw<=0n)throw new Error("PonsFamily buy eth_call returned zero.");
    const buyMin=(dRaw*9950n+9999n)/10000n;
    const buyProtected=decodeFunctionResult({abi,functionName:"buy",data:await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,buyMin,RW]}),RW,block)}) as bigint;
-   const buySmallInput=cRaw/100n>0n?cRaw/100n:1n;
+   const buySmallInput=cRaw/20n>0n?cRaw/20n:1n;
    const buySmall=decodeFunctionResult({abi,functionName:"buy",data:await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[buySmallInput,0n,RW]}),RW,block)}) as bigint;
    const buyRate=Number(dRaw)/Number(cRaw),buySmallRate=Number(buySmall)/Number(buySmallInput);
    const buyImpactBps=Number.isFinite(buyRate)&&Number.isFinite(buySmallRate)&&buySmallRate>0&&buyRate<=buySmallRate?Math.round((buySmallRate-buyRate)/buySmallRate*10000):null;
