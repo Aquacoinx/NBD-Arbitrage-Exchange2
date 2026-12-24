@@ -16,7 +16,7 @@ async function jsonRpc(url: string, method: string, params: unknown[] = []) {
 }
 
 const rhChainId = String(await jsonRpc(RH_RPC, "eth_chainId")).toLowerCase();
-if (rhChainId !== "0xb626" && BigInt(rhChainId) !== 46630n) {
+if (rhChainId !== "0xb626" && BigInt(rhChainId) !== BigInt(46630)) {
   throw new Error("WRONG_ROBINHOOD_TESTNET_CHAIN:" + rhChainId);
 }
 const rhBlock = await jsonRpc(RH_RPC, "eth_getBlockByNumber", ["latest", false]);
