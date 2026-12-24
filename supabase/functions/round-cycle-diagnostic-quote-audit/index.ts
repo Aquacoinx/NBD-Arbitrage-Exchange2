@@ -3,7 +3,7 @@ import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54
 import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
 import { validateBondingCurveEvidence, type BondingCurveSimulationEvidence } from "../_shared/bonding-curve-evidence.ts";
 import { createSolanaRpc, address } from "npm:@solana/kit@8.6.0";
-import { DynamicBondingCurveClient, SwapMode } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@3.0.0";
+import { DynamicBondingCurveClient, SwapMode, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@3.0.0";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
 const DBC_POOL="3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
@@ -107,10 +107,11 @@ async function collectBondingCurveSimulations(observations:any[]){
   const baseMint=String(virtualPool.poolState.baseMint),quoteMint=String(config.quoteMint);
   if(baseMint!==NBD||quoteMint!==USDC)throw new Error("Meteora DBC base/quote mint identity mismatch.");
   const slot=await solRpc.getSlot({commitment:"confirmed"}).send();
+  const transferFees=await getSwapQuoteTransferFees(solRpc,config,{baseMint:address(NBD)});
   const inputRaw=300000n;
-  const quote=dbc.pool.swapQuote2({virtualPool,config,swapBaseForQuote:false,amountIn:inputRaw,swapMode:SwapMode.ExactIn,currentPoint:BigInt(slot),slippageBps:50});
+  const quote=dbc.pool.swapQuote2({virtualPool,config,swapBaseForQuote:false,amountIn:inputRaw,swapMode:SwapMode.ExactIn,currentPoint:BigInt(slot),slippageBps:50,...transferFees});
   if(typeof quote.outputAmount!=="bigint"||quote.outputAmount<=0n)throw new Error("Meteora DBC SDK returned no positive executable output.");
-  out.push({protocol:"meteora_dbc",pool_address:DBC_POOL,token_address:NBD,quote_token_address:USDC,input_raw:inputRaw.toString(),output_raw:quote.outputAmount.toString(),input_decimals:6,output_decimals:6,quote_token_price_usd:usdcRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:String(slot),simulation_method:"meteora_dbc_sdk",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbdRef),sdk_quote:{included_fee_input_raw:String(quote.includedFeeInputAmount),excluded_fee_input_raw:String(quote.excludedFeeInputAmount),trading_fee_raw:String(quote.tradingFee),protocol_fee_raw:String(quote.protocolFee),referral_fee_raw:String(quote.referralFee),minimum_output_raw:String(quote.minimumAmountOut??0n),pool_transfer_hook:found.isTransferHookPool}});
+  out.push({protocol:"meteora_dbc",pool_address:DBC_POOL,token_address:NBD,quote_token_address:USDC,input_raw:inputRaw.toString(),output_raw:quote.outputAmount.toString(),input_decimals:6,output_decimals:6,quote_token_price_usd:usdcRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:String(slot),simulation_method:"meteora_dbc_sdk",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbdRef),sdk_quote:{included_fee_input_raw:String(quote.includedFeeInputAmount),excluded_fee_input_raw:String(quote.excludedFeeInputAmount),trading_fee_raw:String(quote.tradingFee),protocol_fee_raw:String(quote.protocolFee),referral_fee_raw:String(quote.referralFee),minimum_output_raw:String(quote.minimumAmountOut??0n),pool_transfer_hook:found.isTransferHookPool,current_epoch:transferFees.currentEpoch?.toString()??null,base_transfer_fee_bps:config.transferFeeBasisPoints}});
  }catch(e){out.push({protocol:"meteora_dbc",verified:false,error:e instanceof Error?e.message:String(e),failed_checks:["METEORA_DBC_SDK_SIMULATION_FAILED"]});}
  try{
   const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB)]);
