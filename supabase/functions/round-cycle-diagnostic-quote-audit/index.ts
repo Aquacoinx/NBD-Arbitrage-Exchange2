@@ -83,10 +83,6 @@ async function jup(input:string,output:string,amount:string,key:string,id:string
  if(!validation.verified)q.error="Jupiter wallet-bound order failed validation: "+validation.failedChecks.join(",");
  return q;
 }
-function sameRelayAddress(chainId:number,actual:unknown,expected:string){
- if(typeof actual!=="string")return false;
- return chainId===RH?actual.toLowerCase()===expected.toLowerCase():actual===expected;
-}
 async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,oa:string,amount:string,key:string,id:string){
  if(!key)throw new Error("RELAY_API_KEY secret missing");
  const r=await fetch("https://api.relay.link/quote/v3",{method:"POST",headers:{"content-type":"application/json","accept":"application/json","x-api-key":key},body:JSON.stringify({user,recipient,originChainId:oc,destinationChainId:dc,originCurrency:ia,destinationCurrency:oa,amount,tradeType:"EXACT_INPUT",subsidizeFees:false}),signal:AbortSignal.timeout(25000)});
@@ -97,7 +93,7 @@ async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,
  const rid=typeof b?.requestId==="string"?b.requestId:null,steps=Array.isArray(b?.steps)?b.steps.length:0;
  const directionCheck=checkRelayQuoteDirection(b,{originChainId:oc,destinationChainId:dc,inputToken:ia,outputToken:oa},amount);
  const stepInspection=inspectRelayQuoteSteps(b?.steps,rid);
- const outputValid=out!==null&&/^\\d+$/.test(out)&&BigInt(out)>0n;
+ const outputValid=out!==null&&/^\d+$/.test(out)&&BigInt(out)>0n;
  const quoteFound=r.ok&&steps>0&&outputValid;
  const quoteVerified=quoteFound&&directionCheck.valid&&stepInspection.valid;
  const q=normalize(id,"Relay",oc,dc,ia,oa,amount,out??"0",rid,b?.fees??details?.fees,{http_status:r.status,request_id:rid,steps_found:steps,input_amount_raw:inputRaw,input_amount_matches_request:inputRaw===amount,reported_output_currency:{chainId:outputCurrency?.chainId??null,address:outputCurrency?.address??null,symbol:outputCurrency?.symbol??null,decimals:outputCurrency?.decimals??null},reported_input_currency:{chainId:inputCurrency?.chainId??null,address:inputCurrency?.address??null,symbol:inputCurrency?.symbol??null,decimals:inputCurrency?.decimals??null},direction_check:directionCheck,step_inspection:stepInspection,quote_expires_at:details?.quoteExpiresAt??null,transaction_payload_received:stepInspection.steps.some((x:any)=>x.payload_present),transaction_submitted:false});

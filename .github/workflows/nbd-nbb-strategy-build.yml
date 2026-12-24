@@ -63,7 +63,7 @@ jobs:
           supabase/functions/_shared/solana-token-deltas.test.ts
           supabase/functions/transaction-settlement-evidence-reader/solana-evidence.test.ts
           supabase/functions/_shared/round-trip-creation-authorization.test.ts
-          supabase/functions/_shared/relay-readonly-step-inspection.test.ts \
+          supabase/functions/_shared/relay-readonly-step-inspection.test.ts
           supabase/functions/_shared/relay-quote-direction.test.ts
           supabase/functions/_shared/round-trip-accounting.test.ts
           supabase/functions/_shared/leg1-configuration.test.ts
