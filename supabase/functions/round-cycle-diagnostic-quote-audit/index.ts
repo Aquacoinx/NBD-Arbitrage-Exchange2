@@ -208,7 +208,7 @@ Deno.serve(async(req:Request)=>{
   if(Number(BigInt(chain))!==RH||pair.toLowerCase()!==USDG.toLowerCase()||token.toLowerCase()!==NBB.toLowerCase()||BigInt(nativeRaw)!==0n||qd!==6||td!==18)throw new Error("Pons curve identity check failed.");
   stage="entry_nbb_to_usdg";
   const bRaw=BigInt(b.output_raw);
-  const [allowHex,balanceHex]=await Promise.all([call(NBB,encodeFunctionData({abi:erc,functionName:"allowance",args:[RW,CURVE]})),call(NBB,encodeFunctionData({abi:erc,functionName:"balanceOf",args:[RW]}))]);
+  const [allowHex,balanceHex]=await Promise.all([call(NBB,encodeFunctionData({abi:erc,functionName:"allowance",args:[RW,CURVE]}),undefined,block),call(NBB,encodeFunctionData({abi:erc,functionName:"balanceOf",args:[RW]}),undefined,block)]);
   const allowance=decodeFunctionResult({abi:erc,functionName:"allowance",data:allowHex}) as bigint;
   const balance=decodeFunctionResult({abi:erc,functionName:"balanceOf",data:balanceHex}) as bigint;
   allowanceReadiness={required_nbb:formatUnitsRaw(bRaw.toString(),18),current_allowance_nbb:formatUnitsRaw(allowance.toString(),18),wallet_balance_nbb:formatUnitsRaw(balance.toString(),18),allowance_sufficient:allowance>=bRaw,balance_sufficient:balance>=bRaw,approval_created:false,approval_signed:false,approval_broadcast:false};
