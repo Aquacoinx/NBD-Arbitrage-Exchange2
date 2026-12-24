@@ -61,7 +61,7 @@ export async function calculateNbdBonusByExactDbcQuote(input:NbdBonusSizingInput
   const blocked=(status:string,reason:string):NbdBonusSizingResult=>({...base,ok:false,status,reason,requiredBonusNbdRaw:null,combinedNbdInputRaw:null,conservativeFinalUsdcRaw:null,netAfterCostsUsdcRaw:null,netReturnBps:null,quote:null});
   if(!input.receiptFinalized)return blocked("BLOCKED_RECEIPT_NOT_FINALIZED","A finalized participant NBD receipt is required before bonus sizing.");
   if(!input.costsVerified)return blocked("BLOCKED_COSTS_UNVERIFIED","Gas, bridge, provider and conversion costs must be verified before bonus sizing.");
-  if(!POS(input.startingUsdcRaw)||!POS(input.finalNbdBeforeBonusRaw)||!POS(input.maxBonusNbdRaw)||!UINT.test(input.costsUsdcRaw))return blocked("BLOCKED_INVALID_CAPITAL_INPUTS","Capital, final NBD and bonus inventory must be valid raw-unit amounts.");
+  if(!POS(input.startingUsdcRaw)||!POS(input.finalNbdBeforeBonusRaw)||!UINT.test(input.maxBonusNbdRaw)||!UINT.test(input.costsUsdcRaw))return blocked("BLOCKED_INVALID_CAPITAL_INPUTS","Capital, final NBD and bonus inventory must be valid raw-unit amounts.");
   if(!Number.isInteger(input.targetProfitBps)||input.targetProfitBps<200||input.targetProfitBps>500)return blocked("BLOCKED_TARGET_OUT_OF_RANGE","Target return must be between 200 and 500 basis points.");
   const nowMs=input.nowMs??Date.now(),maxAge=input.maxQuoteAgeSeconds??60,maxIterations=input.maxIterations??64;
   if(!Number.isInteger(maxIterations)||maxIterations<1||maxIterations>128)return blocked("BLOCKED_INVALID_SEARCH_LIMIT","Binary-search iteration limit is invalid.");
