@@ -1,0 +1,13 @@
+import { assertEquals } from "jsr:@std/assert@1";
+import { LEG1_DBC_POOL, LEG1_NBD_MINT, LEG1_USDC_MINT, validateLeg1DbcEvidence, type Leg1DbcEvidence } from "./leg1-dbc-evidence.ts";
+const now = Date.parse("2026-12-24T10:01:00Z");
+const base: Leg1DbcEvidence = { pool_address: LEG1_DBC_POOL, base_mint: LEG1_NBD_MINT, quote_mint: LEG1_USDC_MINT, input_mint: LEG1_USDC_MINT, output_mint: LEG1_NBD_MINT, input_raw:"300000", output_raw:"28000000000", minimum_output_raw:"27860000000", input_decimals:6, output_decimals:6, price_impact_bps:35, observed_at:"2026-12-24T10:00:30Z", slot:123456, simulation_ok:true, unsigned_transaction_built:true, sdk_quote_succeeded:true };
+const expected = { input_raw:"300000", now_ms:now };
+Deno.test("accepts exact-size fresh USDC to NBD DBC simulation",()=>assertEquals(validateLeg1DbcEvidence(base,expected).verified,true));
+Deno.test("rejects wrong pool identity",()=>assertEquals(validateLeg1DbcEvidence({...base,pool_address:"wrong"},expected).failed_checks.includes("DBC_POOL_IDENTITY_MISMATCH"),true));
+Deno.test("rejects wrong NBD mint",()=>assertEquals(validateLeg1DbcEvidence({...base,base_mint:"wrong"},expected).failed_checks.includes("NBD_MINT_IDENTITY_MISMATCH"),true));
+Deno.test("rejects wrong USDC mint",()=>assertEquals(validateLeg1DbcEvidence({...base,quote_mint:"wrong"},expected).failed_checks.includes("USDC_MINT_IDENTITY_MISMATCH"),true));
+Deno.test("rejects zero or invalid output",()=>assertEquals(validateLeg1DbcEvidence({...base,output_raw:"0"},expected).failed_checks.includes("EXACT_SIZE_OUTPUT_INVALID"),true));
+Deno.test("rejects invalid price impact",()=>assertEquals(validateLeg1DbcEvidence({...base,price_impact_bps:-100},expected).failed_checks.includes("VALID_PRICE_IMPACT_REQUIRED"),true));
+Deno.test("rejects stale curve state",()=>assertEquals(validateLeg1DbcEvidence({...base,observed_at:"2026-12-24T09:00:00Z"},expected).failed_checks.includes("FRESH_DBC_STATE_REQUIRED"),true));
+Deno.test("rejects failed unsigned simulation",()=>assertEquals(validateLeg1DbcEvidence({...base,simulation_ok:false},expected).failed_checks.includes("DBC_UNSIGNED_SIMULATION_FAILED"),true));
