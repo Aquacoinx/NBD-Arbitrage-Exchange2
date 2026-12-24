@@ -3,6 +3,8 @@ export type ExpectedRelayLeg = {
   destinationChainId: number;
   inputToken: string;
   outputToken: string;
+  user: string;
+  recipient: string;
 };
 
 export type RelayQuoteDirectionCheck = {
@@ -42,6 +44,8 @@ export function checkRelayQuoteDirection(
   if (Number(outputCurrency.chainId) !== expected.destinationChainId) mismatches.push("OUTPUT_CHAIN_MISMATCH");
   if (!sameAddress(expected.destinationChainId, outputCurrency.address, expected.outputToken)) mismatches.push("OUTPUT_TOKEN_MISMATCH");
   if (inputAmount !== expectedInputAmountRaw) mismatches.push("INPUT_AMOUNT_MISMATCH");
+  if (!sameAddress(expected.originChainId, details.sender, expected.user)) mismatches.push("SENDER_MISMATCH");
+  if (!sameAddress(expected.destinationChainId, details.recipient, expected.recipient)) mismatches.push("RECIPIENT_MISMATCH");
 
   return { valid: mismatches.length === 0, mismatches, input_amount_raw: inputAmount, output_amount_raw: outputAmount };
 }

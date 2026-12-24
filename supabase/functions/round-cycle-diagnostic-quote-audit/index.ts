@@ -91,7 +91,7 @@ async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,
  const inputCurrency=input?.currency??{},outputCurrency=output?.currency??{};
  const inputRaw=input?.amount==null?null:String(input.amount),out=output?.amount==null?null:String(output.amount);
  const rid=typeof b?.requestId==="string"?b.requestId:null,steps=Array.isArray(b?.steps)?b.steps.length:0;
- const directionCheck=checkRelayQuoteDirection(b,{originChainId:oc,destinationChainId:dc,inputToken:ia,outputToken:oa},amount);
+ const directionCheck=checkRelayQuoteDirection(b,{originChainId:oc,destinationChainId:dc,inputToken:ia,outputToken:oa,user,recipient},amount);
  const stepInspection=inspectRelayQuoteSteps(b?.steps,rid);
  const outputValid=out!==null&&/^\d+$/.test(out)&&BigInt(out)>0n;
  const quoteFound=r.ok&&steps>0&&outputValid;

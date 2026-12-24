@@ -73,8 +73,14 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     // Captured Relay v3 quotes omit step.check for both Solana deposits and
     // Robinhood approve/deposit transactions. Validate it when supplied;
     // quote inspection does not substitute for settlement-time status polling.
-    const check = isRecord(step.check) && typeof step.check.endpoint === "string" ? step.check.endpoint : null;
-    if (kind === "transaction" && check && (!check.startsWith("/intents/status/v3?requestId=") || !check.includes(requestId))) {
+    const checkObject = isRecord(step.check) ? step.check : null;
+    const check = checkObject && typeof checkObject.endpoint === "string" ? checkObject.endpoint : null;
+    const checkMethod = checkObject && typeof checkObject.method === "string" ? checkObject.method.toUpperCase() : null;
+    const optionalApprovalCheck = chain_id === 4663 && String(step.id ?? "") === "approve" && step.check == null;
+    if (kind === "transaction" && !check && !optionalApprovalCheck) {
+      reason ??= "RELAY_STATUS_CHECK_MISSING";
+    }
+    if (kind === "transaction" && check && (!check.startsWith("/intents/status/v3?requestId=") || checkMethod !== "GET" || !check.includes(requestId))) {
       reason ??= "RELAY_STATUS_CHECK_MISMATCHED";
     }
     inspected.push({
