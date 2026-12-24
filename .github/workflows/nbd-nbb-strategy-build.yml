@@ -54,3 +54,20 @@ jobs:
           supabase/functions/_shared/receipt-fee-recorder.test.ts
           supabase/functions/_shared/solana-token-deltas.test.ts
           supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
+
+  testnet-smoke:
+    name: Read-only Robinhood Testnet and Solana Devnet smoke check
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact commit being tested
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Verify testnet RPC chain identities and health
+        run: deno run --allow-net --allow-env testnet/network-smoke.ts
