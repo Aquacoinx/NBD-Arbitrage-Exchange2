@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { providerTokenIdMatches, tokenAddressMatches } from "../_shared/market-token-identity.ts";
 
 const BASE = Deno.env.get("SUPABASE_URL") ?? "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -15,9 +16,9 @@ const H = {"Content-Type":"application/json","Cache-Control":"no-store","Access-
 function reply(x:any,s=200){return new Response(JSON.stringify(x),{status:s,headers:H});}
 function num(v:any){const n=Number(v);return Number.isFinite(n)&&n>0?n:null;}
 function qualityClass(liquidity:number,volume:number,txns:any=null){
- if(volume<=0) return "NO_RECENT_TRADES";
  if(liquidity<1000) return "LOW_LIQUIDITY";
- if(volume<100) return "LOW_VOLUME";
+ if(volume<=0) return "PRELAUNCH_VOLUME_NOT_REQUIRED";
+ if(volume<100) return "POST_LAUNCH_VOLUME_BELOW_THRESHOLD";
  return "ELIGIBLE_FOR_CROSS_CHECK";
 }
 
@@ -46,72 +47,56 @@ async function inspectDex(token:any,retrievedAt:string){
  try{
   const pairs=await fetchPairs(token);
   const matches=pairs.filter((p:any)=>{
-   const chain=String(p?.chainId??"").toLowerCase(), base=String(p?.baseToken?.address??"").toLowerCase(), quote=String(p?.quoteToken?.address??"").toLowerCase();
-   return chain===token.network&&(base===token.address.toLowerCase()||quote===token.address.toLowerCase())&&num(p?.priceUsd)!==null;
+   const chain=String(p?.chainId??"").toLowerCase(), base=String(p?.baseToken?.address??""), quote=String(p?.quoteToken?.address??"");
+   return chain===token.network&&(tokenAddressMatches(base,token.address,token.network)||tokenAddressMatches(quote,token.address,token.network))&&num(p?.priceUsd)!==null;
   }).map((p:any)=>({pair_address:p.pairAddress??null,dex:p.dexId??null,price_usd:num(p.priceUsd),liquidity_usd:num(p?.liquidity?.usd)??0,volume_24h_usd:num(p?.volume?.h24)??0,base_token_address:p?.baseToken?.address??null,quote_token_address:p?.quoteToken?.address??null,pair_url:p.url??null})).sort((a:any,b:any)=>b.liquidity_usd-a.liquidity_usd);
   const best=matches[0]??null;
   if(!best)return {token:token.symbol,ok:false,status:"no_matching_market_pair",provider:"DexScreener",pairs_returned:pairs.length,reason:"No pair matched the exact chain and token address with a positive USD price."};
   const bestPrice=num(best.price_usd);
   if(bestPrice===null)return {token:token.symbol,ok:false,status:"missing_positive_usd_price",provider:"DexScreener",pairs_returned:pairs.length,reason:"The selected pair did not retain a positive numeric USD price."};
   const quoteId="dexscreener-"+token.network+"-"+String(best.pair_address)+"-"+retrievedAt.replace(/[:.]/g,"-");
-  const eligible=best.liquidity_usd>=1000&&best.volume_24h_usd>=100;
+  const eligible=best.liquidity_usd>=1000;
   const quality=qualityClass(best.liquidity_usd,best.volume_24h_usd);
-  const evidence={quote_status:"received",quote_asset:"USD_REFERENCE",token_identity_verified:true,source_independent:false,source_classification:"market_data_aggregator_reference_not_independently_attested",provider:"DexScreener",chain_id:token.network,pair_address:best.pair_address,dex:best.dex,base_token_address:best.base_token_address,quote_token_address:best.quote_token_address,pair_url:best.pair_url,liquidity_usd:best.liquidity_usd,volume_24h_usd:best.volume_24h_usd,retrieved_at:retrievedAt,eligible_liquidity_threshold_usd:1000,eligible_volume_24h_threshold_usd:100,eligible_for_cross_check:eligible,quality_classification:quality,warning:"Market reference only; not an executable quote or independent attestation. Registry status remains received."};
+  const evidence={quote_status:"received",quote_asset:"USD_REFERENCE",token_identity_verified:true,source_independent:false,source_classification:"market_data_aggregator_reference_not_independently_attested",provider:"DexScreener",chain_id:token.network,pair_address:best.pair_address,dex:best.dex,base_token_address:best.base_token_address,quote_token_address:best.quote_token_address,pair_url:best.pair_url,liquidity_usd:best.liquidity_usd,volume_24h_usd:best.volume_24h_usd,retrieved_at:retrievedAt,eligible_liquidity_threshold_usd:1000,post_launch_volume_threshold_usd:100,volume_gate:"post_launch_only",eligible_for_cross_check:eligible,quality_classification:quality,warning:"Market reference only; not an executable quote or independent attestation. Registry status remains received."};
   const registry=await save(registryRow(token,bestPrice,best.liquidity_usd,"DexScreener market reference",quoteId,retrievedAt,evidence));
   return {token:token.symbol,ok:true,status:"received",provider:"DexScreener",price_usd:bestPrice,liquidity_usd:best.liquidity_usd,volume_24h_usd:best.volume_24h_usd,pair_address:best.pair_address,dex:best.dex,pair_url:best.pair_url,pairs_matched:matches.length,eligible_for_cross_check:eligible,quality_classification:quality,registry};
  }catch(e){return {token:token.symbol,ok:false,status:"provider_or_registry_error",provider:"DexScreener",error:e instanceof Error?e.message:String(e)};}
 }
 function relationshipTokenId(pool:any, side:string){
- return String(pool?.relationships?.[side]?.data?.id??"").toLowerCase();
+ return String(pool?.relationships?.[side]?.data?.id??"");
 }
-function matchesTokenId(id:string,address:string){
- const clean=id.replace(/^robinhood_/,"").replace(/^robinhood-/,"");
- return clean===address.toLowerCase() || clean.endsWith("_"+address.toLowerCase()) || clean.endsWith("-"+address.toLowerCase());
-}
+function matchesTokenId(id:string,address:string,network:string){ return providerTokenIdMatches(id,address,network); }
 async function inspectNbbGecko(retrievedAt:string){
  const token=TOKENS[1];
  try{
-  const url="https://api.geckoterminal.com/api/v2/networks/robinhood/pools/"+NBB_POOL+"?include=base_token,quote_token";
-  let body:any;
-  try {
-   body=await fetchJson(url,"GeckoTerminal");
-  } catch(primaryError) {
-   const fallbackUrl="https://api.geckoterminal.com/api/v2/networks/robinhood/tokens/"+NBB+"/pools?include=base_token,quote_token&page=1";
-   let candidate:any=null, fallbackErrors:string[]=[];
-   try {
-    const listing:any=await fetchJson(fallbackUrl,"GeckoTerminal NBB token-pools fallback");
-    candidate=(Array.isArray(listing?.data)?listing.data:[]).find((item:any)=>String(item?.attributes?.address??"").toLowerCase()===NBB_POOL)??null;
-   } catch(e) { fallbackErrors.push(e instanceof Error?e.message:String(e)); }
-   if(!candidate) {
-    const searchUrl="https://api.geckoterminal.com/api/v2/search/pools?query="+encodeURIComponent(NBB_POOL);
-    try {
-     const searched:any=await fetchJson(searchUrl,"GeckoTerminal exact-pool search fallback");
-     candidate=(Array.isArray(searched?.data)?searched.data:[]).find((item:any)=>String(item?.attributes?.address??"").toLowerCase()===NBB_POOL)??null;
-    } catch(e) { fallbackErrors.push(e instanceof Error?e.message:String(e)); }
-   }
-   if(!candidate) throw new Error("Pool-detail endpoint failed ("+(primaryError instanceof Error?primaryError.message:String(primaryError))+"); token-pools and exact-address search fallbacks did not return the exact configured NBB/USDG pool. "+fallbackErrors.join(" | "));
-   body={data:candidate};
-  }
-  const pool=body?.data;
-  const attrs=pool?.attributes??{};
-  const poolAddress=String(attrs.address??"").toLowerCase();
-  const baseId=relationshipTokenId(pool,"base_token"), quoteId=relationshipTokenId(pool,"quote_token");
-  const baseIsNbb=matchesTokenId(baseId,NBB), quoteIsNbb=matchesTokenId(quoteId,NBB);
-  const baseIsUsdg=matchesTokenId(baseId,USDG), quoteIsUsdg=matchesTokenId(quoteId,USDG);
-  if(poolAddress!==NBB_POOL || !((baseIsNbb&&quoteIsUsdg)||(quoteIsNbb&&baseIsUsdg))){
-   return {token:"NBB",ok:false,status:"pool_identity_mismatch",provider:"GeckoTerminal",pool_address:attrs.address??null,base_token_id:baseId||null,quote_token_id:quoteId||null,reason:"The returned pool address and exact NBB/USDG token identities did not all match. No valuation was saved."};
-  }
-  const price=num(baseIsNbb?attrs.base_token_price_usd:attrs.quote_token_price_usd);
-  const liquidity=num(attrs.reserve_in_usd)??0;
-  const volume=num(attrs.volume_usd?.h24)??0;
-  if(!price) return {token:"NBB",ok:false,status:"missing_positive_nbb_usd_price",provider:"GeckoTerminal",pool_address:poolAddress,reason:"Pool identity matched but GeckoTerminal did not return a positive USD price for NBB."};
-  const sourceQuoteId="geckoterminal-robinhood-"+NBB_POOL+"-"+retrievedAt.replace(/[:.]/g,"-");
-  const eligible=liquidity>=1000&&volume>=100;
-  const quality=qualityClass(liquidity,volume,attrs.transactions?.h24??null);
-  const evidence={quote_status:"received",quote_asset:"USD_REFERENCE",token_identity_verified:true,source_independent:false,source_classification:"pool_aggregator_reference_not_independently_attested",provider:"GeckoTerminal",network:"robinhood",chain_id:RH,pool_address:poolAddress,pool_name:attrs.name??null,base_token_id:baseId,quote_token_id:quoteId,base_token_price_usd:attrs.base_token_price_usd??null,quote_token_price_usd:attrs.quote_token_price_usd??null,nbb_is_base_token:baseIsNbb,reserve_in_usd:attrs.reserve_in_usd??null,volume_24h_usd:attrs.volume_usd?.h24??null,transactions_24h:attrs.transactions?.h24??null,retrieved_at:retrievedAt,eligible_liquidity_threshold_usd:1000,eligible_volume_24h_threshold_usd:100,eligible_for_cross_check:eligible,quality_classification:quality,warning:"Pool reference only; pool reserves may be highly imbalanced. Not an executable quote or independent attestation. Registry status remains received."};
-  const registry=await save(registryRow(token,price,liquidity,"GeckoTerminal NBB/USDG pool reference",sourceQuoteId,retrievedAt,evidence));
-  return {token:"NBB",ok:true,status:"received",provider:"GeckoTerminal",price_usd:price,liquidity_usd:liquidity,volume_24h_usd:volume,pool_address:poolAddress,pool_name:attrs.name??null,base_token_id:baseId,quote_token_id:quoteId,nbb_is_base_token:baseIsNbb,eligible_for_cross_check:eligible,quality_classification:quality,registry};
- }catch(e){return {token:"NBB",ok:false,status:"provider_or_registry_error",provider:"GeckoTerminal",error:e instanceof Error?e.message:String(e)};}
+  const url="https://api.crius.sh/v1/robinhood/token/"+NBB+"/pools?limit=200";
+  const body:any=await fetchJson(url,"Crius NBB token pools");
+  const rows=Array.isArray(body?.data)?body.data:[];
+  const exact=rows.filter((p:any)=>
+   String(p?.base?.address??"").toLowerCase()===NBB.toLowerCase() &&
+   String(p?.quote?.address??"").toLowerCase()===USDG.toLowerCase() &&
+   p?.is_price_pool===true
+  );
+  const pool=exact.sort((a:any,b:any)=>Number(b?.liquidity_usd??0)-Number(a?.liquidity_usd??0))[0]??null;
+  if(!pool) return {token:"NBB",ok:false,status:"exact_price_pool_not_found",provider:"Crius",pools_returned:rows.length,reason:"No exact NBB/USDG pool was marked is_price_pool=true."};
+  const price=num(pool.price_usd), liquidity=num(pool.liquidity_usd)??0;
+  const quoteLiquidity=num(pool.quote_liquidity_usd)??0, volume=num(pool.volume_24h_usd??pool.volume?.h24)??0;
+  const fee=Number(pool.fee), lag=Number(body?.meta?.lag_ms), block=body?.meta?.block??body?.meta?.block_number??null;
+  const fresh=Number.isFinite(lag)&&lag>=0&&lag<=15000&&block!==null;
+  if(!price) return {token:"NBB",ok:false,status:"missing_positive_nbb_usd_price",provider:"Crius",pool_address:pool.pool??null,reason:"Exact NBB/USDG price pool returned no positive USD price."};
+  let detail:any=null;
+  try{detail=await fetchJson("https://api.crius.sh/v1/robinhood/pool/"+encodeURIComponent(String(pool.pool)),"Crius NBB pool detail");}
+  catch(e){detail={ok:false,error:e instanceof Error?e.message:String(e)};}
+  const detailData=detail?.data??{};
+  const lp=detailData?.lp??null;
+  const realQuoteRaised=detailData?.state?.real_quote_raised??null;
+  const eligible=liquidity>=1000&&quoteLiquidity>=500&&pool.price_confidence==="high"&&fresh&&Number.isFinite(fee)&&fee>=0&&fee<250000;
+  const quality=qualityClass(liquidity,volume,detailData?.stats?.transactions?.["24h"]??null);
+  const sourceQuoteId="crius-robinhood-nbb-usdg-"+String(pool.pool)+"-"+retrievedAt.replace(/[:.]/g,"-");
+  const evidence={quote_status:"received",quote_asset:"USD_REFERENCE",token_identity_verified:true,source_independent:false,source_classification:"onchain_indexed_pool_reference_not_independently_attested",provider:"Crius Robinhood Chain token-pools API",network:"robinhood",chain_id:RH,pool_address:pool.pool,dex:pool.dex,base_token_address:pool.base?.address,quote_token_address:pool.quote?.address,price_confidence:pool.price_confidence,price_usd:price,liquidity_usd:liquidity,quote_liquidity_usd:quoteLiquidity,fee:pool.fee,hook:pool.hook??null,is_price_pool:pool.is_price_pool,block,lag_ms:lag,lp_status:lp?.status??null,lp_locked_pct:lp?.locked_pct??null,real_quote_raised:realQuoteRaised,retrieved_at:retrievedAt,minimum_liquidity_usd:1000,minimum_quote_liquidity_usd:500,post_launch_volume_threshold_usd:100,volume_gate:"post_launch_only",eligible_for_cross_check:eligible,quality_classification:quality,warning:"Price-pool reference only. Current USDG quote-side liquidity is separately reported; virtual curve reserves are not treated as executable real liquidity. Registry status remains received."};
+  const registry=await save(registryRow(token,price,liquidity,"Crius exact NBB/USDG price pool reference",sourceQuoteId,retrievedAt,evidence));
+  return {token:"NBB",ok:true,status:"received",provider:"Crius",price_usd:price,liquidity_usd:liquidity,quote_liquidity_usd:quoteLiquidity,volume_24h_usd:volume,pool_address:pool.pool,dex:pool.dex,fee:pool.fee,hook:pool.hook??null,price_confidence:pool.price_confidence,block,lag_ms:lag,lp_status:lp?.status??null,real_quote_raised:realQuoteRaised,eligible_for_cross_check:eligible,quality_classification:quality,registry};
+ }catch(e){return {token:"NBB",ok:false,status:"provider_or_registry_error",provider:"Crius",error:e instanceof Error?e.message:String(e)};}
 }
 
 async function inspectNbdGecko(retrievedAt:string){
@@ -123,7 +108,7 @@ async function inspectNbdGecko(retrievedAt:string){
   const pool=body?.data, attrs=pool?.attributes??{};
   const poolAddress=String(attrs.address??"");
   const baseId=relationshipTokenId(pool,"base_token"), quoteTokenId=relationshipTokenId(pool,"quote_token");
-  const baseIsNbd=matchesTokenId(baseId,token.address), quoteIsNbd=matchesTokenId(quoteTokenId,token.address);
+  const baseIsNbd=matchesTokenId(baseId,token.address,"solana"), quoteIsNbd=matchesTokenId(quoteTokenId,token.address,"solana");
   if(poolAddress!==poolAddressExpected || !(baseIsNbd||quoteIsNbd)){
    return {token:"NBD",ok:false,status:"pool_identity_mismatch",provider:"GeckoTerminal",pool_address:poolAddress||null,base_token_id:baseId||null,quote_token_id:quoteTokenId||null,expected_nbd_mint:token.address,reason:"The returned pool address and exact NBD mint did not both match. No valuation was saved."};
   }
@@ -132,9 +117,9 @@ async function inspectNbdGecko(retrievedAt:string){
   const txns=attrs.transactions?.h24??null;
   if(!price) return {token:"NBD",ok:false,status:"missing_positive_nbd_usd_price",provider:"GeckoTerminal",pool_address:poolAddress,reason:"Pool identity matched but GeckoTerminal returned no positive USD price for NBD."};
   const sourceQuoteId="geckoterminal-solana-"+poolAddress+"-"+retrievedAt.replace(/[:.]/g,"-");
-  const eligible=liquidity>=1000&&volume>=100;
+  const eligible=liquidity>=1000;
   const quality=qualityClass(liquidity,volume,txns);
-  const evidence={quote_status:"received",quote_asset:"USD_REFERENCE",token_identity_verified:true,source_independent:false,source_classification:"pool_aggregator_reference_not_independently_attested",provider:"GeckoTerminal",network:"solana",chain_id:SOL,pool_address:poolAddress,pool_name:attrs.name??null,base_token_id:baseId,quote_token_id:quoteTokenId,nbd_is_base_token:baseIsNbd,base_token_price_usd:attrs.base_token_price_usd??null,quote_token_price_usd:attrs.quote_token_price_usd??null,reserve_in_usd:attrs.reserve_in_usd??null,volume_24h_usd:attrs.volume_usd?.h24??null,transactions_24h:txns,retrieved_at:retrievedAt,eligible_liquidity_threshold_usd:1000,eligible_volume_24h_threshold_usd:100,eligible_for_cross_check:eligible,quality_classification:quality,warning:"Pool reference only; no recent swaps or thin liquidity can make displayed price non-executable. Registry status remains received."};
+  const evidence={quote_status:"received",quote_asset:"USD_REFERENCE",token_identity_verified:true,source_independent:false,source_classification:"pool_aggregator_reference_not_independently_attested",provider:"GeckoTerminal",network:"solana",chain_id:SOL,pool_address:poolAddress,pool_name:attrs.name??null,base_token_id:baseId,quote_token_id:quoteTokenId,nbd_is_base_token:baseIsNbd,base_token_price_usd:attrs.base_token_price_usd??null,quote_token_price_usd:attrs.quote_token_price_usd??null,reserve_in_usd:attrs.reserve_in_usd??null,volume_24h_usd:attrs.volume_usd?.h24??null,transactions_24h:txns,retrieved_at:retrievedAt,eligible_liquidity_threshold_usd:1000,post_launch_volume_threshold_usd:100,volume_gate:"post_launch_only",eligible_for_cross_check:eligible,quality_classification:quality,warning:"Pool reference only; thin liquidity can make displayed price non-executable; 24h volume is informational before launch. Registry status remains received."};
   const registry=await save(registryRow(token,price,liquidity,"GeckoTerminal NBD Solana pool reference",sourceQuoteId,retrievedAt,evidence));
   return {token:"NBD",ok:true,status:"received",provider:"GeckoTerminal",price_usd:price,liquidity_usd:liquidity,volume_24h_usd:volume,transactions_24h:txns,pool_address:poolAddress,pool_name:attrs.name??null,base_token_id:baseId,quote_token_id:quoteTokenId,nbd_is_base_token:baseIsNbd,eligible_for_cross_check:eligible,quality_classification:quality,registry};
  }catch(e){return {token:"NBD",ok:false,status:"provider_or_registry_error",provider:"GeckoTerminal",error:e instanceof Error?e.message:String(e)};}
@@ -147,5 +132,5 @@ Deno.serve(async(req:Request)=>{
  const retrievedAt=new Date().toISOString();
  const results=await Promise.all([inspectDex(TOKENS[0],retrievedAt),inspectNbdGecko(retrievedAt),inspectNbbGecko(retrievedAt),inspectDex(TOKENS[2],retrievedAt)]);
  const successful=results.filter((r:any)=>r.ok).length;
- return reply({ok:successful>0,collector:"round-cycle-independent-market-reference-collector",version:12,providers:{NBD:["DexScreener","GeckoTerminal"],NBB:"GeckoTerminal",USDG:"DexScreener"},read_only:true,retrieved_at:retrievedAt,results,summary:{tokens_checked:3,market_references_recorded:successful,failed:results.length-successful},verification_status:"RECEIVED_NOT_VERIFIED",blockers:["GeckoTerminal and DexScreener are market-data references, not independent attestations.","Market prices are not executable six-leg quotes.","Thin or inactive pools are flagged; minimum cross-check thresholds are $1,000 liquidity and $100 24h volume.","NBB pool token identities and pool address are checked exactly; pool imbalance still requires review.","USDG is not assumed to equal $1.00."],trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false},successful===0?502:200);
+ return reply({ok:successful>0,collector:"round-cycle-independent-market-reference-collector",version:13,providers:{NBD:["DexScreener","GeckoTerminal"],NBB:"Crius exact NBB/USDG price pool",USDG:"DexScreener"},read_only:true,retrieved_at:retrievedAt,results,summary:{tokens_checked:3,market_references_recorded:successful,failed:results.length-successful},verification_status:"RECEIVED_NOT_VERIFIED",blockers:["GeckoTerminal and DexScreener are market-data references, not independent attestations.","Market prices are not executable six-leg quotes.","Thin or inactive pools are flagged; pre-launch cross-check threshold is $1,000 liquidity; $100 24h volume is post-launch only.","NBB is priced only from the exact Crius NBB/USDG price pool; quote-side liquidity, pool fee, hook, block freshness and LP state are reported separately. Virtual curve reserves are not counted as real quote liquidity.","USDG is not assumed to equal $1.00."],trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false},successful===0?502:200);
 });

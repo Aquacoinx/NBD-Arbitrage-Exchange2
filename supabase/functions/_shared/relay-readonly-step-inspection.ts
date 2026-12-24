@@ -27,6 +27,9 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
   if (!Array.isArray(steps) || steps.length === 0) {
     return { valid: false, reason: "RELAY_V3_STEPS_MISSING", step_count: 0, transaction_step_count: 0, signature_step_count: 0, steps: [] };
   }
+  if (typeof requestId !== "string" || requestId.trim().length === 0) {
+    return { valid: false, reason: "RELAY_REQUEST_ID_MISSING", step_count: steps.length, transaction_step_count: 0, signature_step_count: 0, steps: [] };
+  }
   const inspected: RelayStepInspection["steps"] = [];
   let transactions = 0, signatures = 0, reason: string | null = null;
   for (let index = 0; index < steps.length; index++) {
@@ -37,13 +40,16 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     }
     const kind = step.kind.toLowerCase();
     const data = step.data;
-    const chainId = Number(data.chainId);
+    // Relay's Solana quote response can omit data.chainId while supplying
+    // transaction instructions. Infer only this unambiguous payload shape.
+    const hasSolanaInstructions = Array.isArray(data.instructions) && data.instructions.length > 0;
+    const chainId = data.chainId == null && hasSolanaInstructions ? 792703809 : Number(data.chainId);
     const chain_id = Number.isInteger(chainId) ? chainId : null;
     const recipient = typeof data.to === "string" && /^0x[a-fA-F0-9]{40}$/.test(data.to);
     const calldata = typeof data.data === "string" && data.data.length > 0;
     const solanaPayload = calldata || (typeof data.transaction === "string" && data.transaction.length > 0) ||
       isRecord(data.transaction) || (typeof data.serializedTransaction === "string" && data.serializedTransaction.length > 0) ||
-      (Array.isArray(data.instructions) && data.instructions.length > 0) || isRecord(data.transactionConfig);
+      hasSolanaInstructions || isRecord(data.transactionConfig);
     const calldataBytes = calldata && /^0x(?:[a-fA-F0-9]{2})*$/.test(data.data) ? Math.max(0, (data.data.length - 2) / 2) : 0;
     let permitEndpoint: string | null = null;
     if (kind === "transaction") {
@@ -64,8 +70,17 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     } else {
       reason ??= "RELAY_STEP_KIND_UNSUPPORTED";
     }
-    const check = isRecord(step.check) && typeof step.check.endpoint === "string" ? step.check.endpoint : null;
-    if (kind === "transaction" && (!check || !check.startsWith("/intents/status/v3?requestId=") || !requestId || !check.includes(String(requestId)))) reason ??= "RELAY_STATUS_CHECK_MISSING_OR_MISMATCHED";
+    // Captured Relay v3 quotes omit step.check for both Solana deposits and
+    // Robinhood approve/deposit transactions. Validate it when supplied;
+    // quote inspection does not substitute for settlement-time status polling.
+    const checkObject = isRecord(step.check) ? step.check : null;
+    const check = checkObject && typeof checkObject.endpoint === "string" ? checkObject.endpoint : null;
+    const checkMethod = checkObject && typeof checkObject.method === "string" ? checkObject.method.toUpperCase() : null;
+    // Relay v3 quote responses may omit step.check for deposits as well as approvals.
+    // The root requestId is retained for settlement-time status polling; validate a check only when supplied.
+    if (kind === "transaction" && check && (!check.startsWith("/intents/status/v3?requestId=") || checkMethod !== "GET" || !check.includes(requestId))) {
+      reason ??= "RELAY_STATUS_CHECK_MISMATCHED";
+    }
     inspected.push({
       index, id: String(step.id ?? ""), kind, status: String(step.status ?? ""),
       chain_id, recipient_present: recipient, payload_present: chain_id === 792703809 ? solanaPayload : calldata,
