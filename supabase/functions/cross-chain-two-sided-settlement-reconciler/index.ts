@@ -125,13 +125,15 @@ Deno.serve(async(req:Request)=>{
   const evidence={stage,relay_request_id:requestId,source,destination:destinationEvidence,relay,expected:{input_amount:expectedInput,output_amount:expectedOutput,input_token:sourceToken,output_token:destToken},actual:{input_amount:source.amount??null,output_amount:destinationEvidence.amount??null},amount_tolerance_bps:50,both_chain_sides_confirmed:bothChainSides,relay_linkage_verified:relay.ok,verified,observed_at:new Date().toISOString()};
   if(!verified)return out({ok:true,stage,settlement_verified:false,source_confirmed:source.confirmed===true,destination_confirmed:destinationEvidence.confirmed===true,source_amount_matches:sourceAmountMatches,destination_amount_matches:destinationAmountMatches,relay_linkage_verified:relay.ok,failed_checks:[...settlementGate.failedChecks,...(source.ok?[]:["SOURCE_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...(destinationEvidence.ok?[]:["DESTINATION_CHAIN_TX_OR_AMOUNT_UNVERIFIED"]),...relay.failed_checks],evidence,read_only:true,database_updated:false,cycle_execution_authorized:false,funds_moved:false});
   
-  const sixLegSettlement=forward?null:{
-   forward_source_tx_hash:String(t.forward_source_tx_hash??""),forward_destination_tx_hash:String(t.forward_destination_tx_hash??""),
-   forward_nbb_amount:String(t.forward_nbb_amount??""),return_source_tx_hash:sourceHash,
-   return_destination_tx_hash:destHash,return_nbd_amount:String(destinationEvidence.amount??""),settlement_evidence_verified:true
-  };
-  const sixLeg=await loadSixLegLinkage(String(t.round_trip_key??""),sixLegSettlement);
-  if(!sixLeg.verified)return out({ok:false,error:"SIX_LEG_ACCOUNTING_LINKAGE_NOT_VERIFIED",failed_checks:sixLeg.failedChecks,read_only:true,database_updated:false,funds_moved:false},409);
+  if(!forward){
+   const sixLegSettlement={
+    forward_source_tx_hash:String(t.forward_source_tx_hash??""),forward_destination_tx_hash:String(t.forward_destination_tx_hash??""),
+    forward_nbb_amount:String(t.forward_nbb_amount??""),return_source_tx_hash:sourceHash,
+    return_destination_tx_hash:destHash,return_nbd_amount:String(destinationEvidence.amount??""),settlement_evidence_verified:true
+   };
+   const sixLeg=await loadSixLegLinkage(String(t.round_trip_key??""),sixLegSettlement);
+   if(!sixLeg.verified)return out({ok:false,error:"SIX_LEG_ACCOUNTING_LINKAGE_NOT_VERIFIED",failed_checks:sixLeg.failedChecks,read_only:true,database_updated:false,funds_moved:false},409);
+  }
   if(forward){
    const ar=await db("round_trip_accounting?round_trip_key=eq."+encodeURIComponent(String(t.round_trip_key))+"&select=cycle_1_id&limit=2");
    if(!ar.ok||!Array.isArray(ar.data)||ar.data.length!==1)return out({ok:false,error:"SIX_LEG_ACCOUNTING_PARENT_MISSING_OR_AMBIGUOUS"},409);
