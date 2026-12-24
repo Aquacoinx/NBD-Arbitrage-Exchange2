@@ -25,10 +25,29 @@ Deno.test("rejects stale chain state", () => {
   const r=validateBondingCurveEvidence({...base,observed_at:"2026-12-24T09:00:00.000Z"},expected);
   assertEquals(r.failed_checks.includes("FRESH_CHAIN_STATE_REQUIRED"),true);
 });
-Deno.test("accepts Pons V2 only with protocol-native eth_call evidence", () => {
-  const p:BondingCurveSimulationEvidence={...base,protocol:"pons_v2",pool_address:"PonsPool",token_address:"NBB",quote_token_address:"USDG",input_decimals:6,output_decimals:18,simulation_method:"pons_v2_eth_call"};
+Deno.test("accepts Pons V2 sell quote as the sole NBB/ USDG valuation source", () => {
+  const p:BondingCurveSimulationEvidence={...base,protocol:"pons_v2",pool_address:"PonsPool",token_address:"NBB",quote_token_address:"USDG",input_raw:"1000000000000000000000",output_raw:"2860",input_decimals:18,output_decimals:6,simulation_method:"pons_v2_eth_call",independent_reference_verified:false,reference_source_count:0,source_quote_id:"",reference_token_price_usd:undefined,quote_token_price_usd:undefined};
   const r=validateBondingCurveEvidence(p,{protocol:"pons_v2",pool_address:"PonsPool",token_address:"NBB",quote_token_address:"USDG",now_ms:expected.now_ms});
   assertEquals(r.verified,true);
+  assertEquals(r.failed_checks,[]);
+  assertEquals(r.effective_price_quote_per_token,0.00000286);
+  assertEquals(r.input_value_usd,null);
+  assertEquals(r.output_value_usd,null);
+});
+
+Deno.test("accepts Pons V2 buy quote and normalizes USDG per NBB with opposite raw-amount orientation", () => {
+  const p:BondingCurveSimulationEvidence={...base,protocol:"pons_v2",pool_address:"PonsPool",token_address:"NBB",quote_token_address:"USDG",input_raw:"2860",output_raw:"922171669890067909338",input_decimals:6,output_decimals:18,simulation_method:"pons_v2_eth_call",independent_reference_verified:false,reference_source_count:0,source_quote_id:"",reference_token_price_usd:undefined,quote_token_price_usd:undefined};
+  const r=validateBondingCurveEvidence(p,{protocol:"pons_v2",pool_address:"PonsPool",token_address:"NBB",quote_token_address:"USDG",now_ms:expected.now_ms});
+  assertEquals(r.verified,true);
+  assertEquals(r.effective_price_quote_per_token !== null,true);
+  assertEquals(r.failed_checks,[]);
+});
+
+Deno.test("rejects Pons V2 evidence when the configured curve or quote token is wrong", () => {
+  const p:BondingCurveSimulationEvidence={...base,protocol:"pons_v2",pool_address:"WrongCurve",token_address:"NBB",quote_token_address:"USDG",input_raw:"1000000000000000000000",output_raw:"2860",input_decimals:18,output_decimals:6,simulation_method:"pons_v2_eth_call",independent_reference_verified:false,reference_source_count:0,source_quote_id:""};
+  const r=validateBondingCurveEvidence(p,{protocol:"pons_v2",pool_address:"PonsPool",token_address:"NBB",quote_token_address:"USDG",now_ms:expected.now_ms});
+  assertEquals(r.verified,false);
+  assertEquals(r.failed_checks.includes("POOL_IDENTITY_UNVERIFIED"),true);
 });
 Deno.test("rejects failed protocol-native simulation", () => {
   const r=validateBondingCurveEvidence({...base,simulation_succeeded:false},expected);
