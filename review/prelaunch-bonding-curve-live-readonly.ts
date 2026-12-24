@@ -256,25 +256,7 @@ try {
     readUint(NBB, "balanceOf", [WALLET]),
     readUint(NBB, "allowance", [WALLET, CURVE])
   ]);
-  const testInput = 1000000n;
   const slippageBps = 50n;
-  let buyOutputRaw: string | null = null;
-  let buyMinimumOutputRaw: string | null = null;
-  let buyGasEstimate: string | null = null;
-  let buySimulationStatus = "blocked_existing_balance_or_allowance_insufficient";
-  if (balance >= testInput && allowance >= testInput) {
-    const quoteData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [testInput, 0n, WALLET] });
-    const quoteResult = await ethCall(CURVE, quoteData, WALLET);
-    const quoteOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: quoteResult }));
-    assert(quoteOutput > 0n, "Pons V2 buy quote returned no positive output.");
-    const minOut = quoteOutput * (10000n - slippageBps) / 10000n;
-    const protectedData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [testInput, minOut, WALLET] });
-    const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
-    const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: protectedResult }));
-    assert(protectedOutput >= minOut, "Pons V2 protected buy simulation returned less than minTokensOut.");
-    buyOutputRaw = quoteOutput.toString(); buyMinimumOutputRaw = minOut.toString(); buyGasEstimate = String(gas);
-    buySimulationStatus = "read_only_protected_min_output_simulation_passed";
-  }
   const sellCapacity = nbbBalance < nbbAllowance ? nbbBalance : nbbAllowance;
   const sellInput = sellCapacity / 100n;
   let sellOutputRaw: string | null = null;
@@ -294,6 +276,25 @@ try {
     sellOutputRaw = quoteOutput.toString(); sellMinimumOutputRaw = minOut.toString(); sellGasEstimate = String(gas);
     sellSimulationStatus = "read_only_protected_min_output_simulation_passed";
   }
+  const linkedBuyInput = sellOutputRaw === null ? 0n : BigInt(sellOutputRaw);
+  let buyOutputRaw: string | null = null;
+  let buyMinimumOutputRaw: string | null = null;
+  let buyGasEstimate: string | null = null;
+  let buySimulationStatus = "blocked_linked_usdg_output_or_balance_or_allowance_unavailable";
+  if (linkedBuyInput > 0n && balance >= linkedBuyInput && allowance >= linkedBuyInput) {
+    const quoteData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [linkedBuyInput, 0n, WALLET] });
+    const quoteResult = await ethCall(CURVE, quoteData, WALLET);
+    const quoteOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: quoteResult }));
+    assert(quoteOutput > 0n, "Pons V2 linked buy quote returned no positive output.");
+    const minOut = quoteOutput * (10000n - slippageBps) / 10000n;
+    const protectedData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [linkedBuyInput, minOut, WALLET] });
+    const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
+    const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: protectedResult }));
+    assert(protectedOutput >= minOut, "Pons V2 linked protected buy simulation returned less than minTokensOut.");
+    buyOutputRaw = quoteOutput.toString(); buyMinimumOutputRaw = minOut.toString(); buyGasEstimate = String(gas);
+    buySimulationStatus = "read_only_linked_protected_min_output_simulation_passed";
+  }
+  const handoffExact = sellOutputRaw !== null && linkedBuyInput.toString() === sellOutputRaw;
   ponsResult.ok = true;
   Object.assign(ponsResult, {
     chain_id: Number(BigInt(chain)), block: BigInt(block).toString(), curve: CURVE,
@@ -302,9 +303,10 @@ try {
     central_wallet_usdg_balance_raw: balance.toString(), central_wallet_usdg_allowance_raw: allowance.toString(),
     central_wallet_nbb_balance_raw: nbbBalance.toString(), central_wallet_nbb_allowance_raw: nbbAllowance.toString(),
     slippage_tolerance_bps: Number(slippageBps),
-    buy: { input_usdg_raw: testInput.toString(), output_nbb_raw: buyOutputRaw, minimum_nbb_out_raw: buyMinimumOutputRaw, gas_estimate: buyGasEstimate, simulation_status: buySimulationStatus },
     sell: { input_nbb_raw: sellInput.toString(), output_usdg_raw: sellOutputRaw, minimum_usdg_out_raw: sellMinimumOutputRaw, gas_estimate: sellGasEstimate, simulation_status: sellSimulationStatus },
-    execution_ready: buySimulationStatus === "read_only_protected_min_output_simulation_passed" && sellSimulationStatus === "read_only_protected_min_output_simulation_passed",
+    buy: { input_usdg_raw: linkedBuyInput.toString(), output_nbb_raw: buyOutputRaw, minimum_nbb_out_raw: buyMinimumOutputRaw, gas_estimate: buyGasEstimate, simulation_status: buySimulationStatus },
+    usdg_handoff: { leg3_output_raw: sellOutputRaw, leg4_input_raw: linkedBuyInput.toString(), exact_match: handoffExact },
+    execution_ready: sellSimulationStatus === "read_only_protected_min_output_simulation_passed" && buySimulationStatus === "read_only_linked_protected_min_output_simulation_passed" && handoffExact,
     state_mutation: false
   });
 } catch (error) {
@@ -354,7 +356,8 @@ try {
   market.error = error instanceof Error ? error.message : String(error);
 }
 result.independent_market_references = market;
-const nbdReferences = Array.isArray(market.references?.NBD) ? market.references.NBD : [];
+const marketReferences = (market as Record<string, any>).references as Record<string, any> | undefined;
+const nbdReferences = Array.isArray(marketReferences?.NBD) ? marketReferences.NBD : [];
 const jupiterLeg1 = await jupiterOrderLeg(USDC, NBD, "300000", "output", nbdReferences);
 result.jupiter_leg1_usdc_to_nbd = jupiterLeg1;
 await new Promise((resolve) => setTimeout(resolve, 2300));
