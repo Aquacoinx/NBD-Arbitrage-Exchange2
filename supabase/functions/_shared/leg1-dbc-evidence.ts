@@ -79,7 +79,7 @@ export function validateLeg1DbcEvidence(
   if (![e.trading_fee_raw, e.protocol_fee_raw, e.referral_fee_raw].every(unsignedInteger)) failed_checks.push("SDK_FEE_BREAKDOWN_REQUIRED");
   if (!e.sdk_quote_succeeded || !e.unsigned_transaction_built || !e.simulation_ok) failed_checks.push("DBC_UNSIGNED_SIMULATION_FAILED");
   if (!Number.isFinite(e.price_impact_bps) || e.price_impact_bps === null || e.price_impact_bps < 0 || e.price_impact_bps > 10000 ||
-      e.price_impact_source !== "pre_trade_sqrt_price_vs_exact_in_average_execution_price") failed_checks.push("VALID_CURVE_PRICE_IMPACT_REQUIRED");
+      e.price_impact_source !== "pre_trade_vs_post_trade_sqrt_price_curve_movement") failed_checks.push("VALID_CURVE_PRICE_IMPACT_REQUIRED");
   const minimumSlippageBps = positive(e.output_raw) && positive(e.minimum_output_raw)
     ? Number((BigInt(e.output_raw) - BigInt(e.minimum_output_raw)) * 10000n / BigInt(e.output_raw)) : null;
   if (minimumSlippageBps === null || minimumSlippageBps <= 0 || minimumSlippageBps > (expected.max_slippage_bps ?? 50)) {
