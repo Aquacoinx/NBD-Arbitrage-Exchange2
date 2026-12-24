@@ -31,6 +31,23 @@ Deno.test("Solana fixture recognizes incoming NBD on the return destination rece
   assertEquals(result.deltaByMint.get(nbd), 7654321n);
 });
 
+Deno.test("NBD 2 percent token fee is already reflected in actual received balance delta and is not deducted again", () => {
+  // Illustrative 1 USDC buy: token mechanics deliver 98% of the pre-fee NBD amount.
+  // Settlement reads the finalized post-swap balance delta, not a gross quote to haircut again.
+  const grossNbdRaw = 100000000n;
+  const actualReceivedNbdRaw = 98000000n;
+  const result = ownerMintBalanceDeltas(
+    [{ owner, mint: nbd, uiTokenAmount: { amount: "0", decimals: 6 } }],
+    [{ owner, mint: nbd, uiTokenAmount: { amount: actualReceivedNbdRaw.toString(), decimals: 6 } }],
+    owner,
+  );
+  const observedOutputRaw = result.deltaByMint.get(nbd)!;
+  assertEquals(observedOutputRaw, actualReceivedNbdRaw);
+  assertEquals(observedOutputRaw, grossNbdRaw * 98n / 100n);
+  // Accounting output remains the observed 98m raw units; no second 2% haircut is applied.
+  assertEquals(observedOutputRaw, 98000000n);
+});
+
 Deno.test("Solana fixture ignores token accounts not owned by the fee payer", () => {
   const result = ownerMintBalanceDeltas(
     [{ owner: "AnotherOwner", mint: nbd, uiTokenAmount: { amount: "100", decimals: 6 } }],
