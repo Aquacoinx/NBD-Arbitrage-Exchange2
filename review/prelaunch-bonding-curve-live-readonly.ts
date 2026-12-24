@@ -23,7 +23,7 @@ const erc20Abi = parseAbi([
   "function balanceOf(address) view returns(uint256)",
   "function allowance(address,address) view returns(uint256)"
 ]);
-const result: Record<string, unknown> = { verifier_version: "1", checked_at: new Date().toISOString(), read_only: true };
+const result: Record<string, unknown> = { verifier_version: "2", checked_at: new Date().toISOString(), read_only: true };
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
