@@ -41,31 +41,20 @@ const pubkeyEq = (a: string, b: string) => a.trim() === b;
 
 export function calculateLeg1DbcPriceImpactBps(args: {
   direction: Leg1DbcDirection;
-  input_raw: string;
-  output_raw: string;
-  input_decimals: number;
-  output_decimals: number;
   pre_trade_sqrt_price: string;
+  post_trade_sqrt_price: string;
 }): number | null {
   try {
-    if (!positive(args.input_raw) || !positive(args.output_raw) ||
-        !positive(args.pre_trade_sqrt_price)) return null;
-    const q128 = 1n << 128n;
-    const sqrt = BigInt(args.pre_trade_sqrt_price);
-    const baseRaw = args.direction === "USDC_TO_NBD" ? BigInt(args.output_raw) : BigInt(args.input_raw);
-    const quoteRaw = args.direction === "USDC_TO_NBD" ? BigInt(args.input_raw) : BigInt(args.output_raw);
-    const baseDecimals = args.direction === "USDC_TO_NBD" ? args.output_decimals : args.input_decimals;
-    const quoteDecimals = args.direction === "USDC_TO_NBD" ? args.input_decimals : args.output_decimals;
-    // DBC sqrtPrice is Q64.64 sqrt(quote-token price per base token).
-    // Compare exact-in average execution price (fees included) with the
-    // pre-trade marginal curve price; fees are also reported separately.
-    const executionNumerator = quoteRaw * (10n ** BigInt(baseDecimals)) * q128;
-    const spotDenominator = baseRaw * (10n ** BigInt(quoteDecimals)) * sqrt * sqrt;
-    if (spotDenominator <= 0n) return null;
-    const delta = executionNumerator >= spotDenominator
-      ? executionNumerator - spotDenominator
-      : spotDenominator - executionNumerator;
-    const bps = Number(delta * 10000n / spotDenominator);
+    if (!positive(args.pre_trade_sqrt_price) || !positive(args.post_trade_sqrt_price)) return null;
+    const before = BigInt(args.pre_trade_sqrt_price);
+    const after = BigInt(args.post_trade_sqrt_price);
+    // Quote-to-base buys move DBC sqrtPrice upward; base-to-quote sells move it downward.
+    if ((args.direction === "USDC_TO_NBD" && after <= before) ||
+        (args.direction === "NBD_TO_USDC" && after >= before)) return null;
+    const beforePrice = before * before;
+    const afterPrice = after * after;
+    const delta = afterPrice >= beforePrice ? afterPrice - beforePrice : beforePrice - afterPrice;
+    const bps = Number(delta * 10000n / beforePrice);
     return Number.isSafeInteger(bps) && bps >= 0 ? bps : null;
   } catch {
     return null;
