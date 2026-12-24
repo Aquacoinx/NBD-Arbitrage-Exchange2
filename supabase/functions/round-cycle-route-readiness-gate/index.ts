@@ -125,7 +125,7 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const url = new URL(base + "/functions/v1/round-cycle-live-six-leg-preflight");
+    const url = new URL(base + "/functions/v1/round-cycle-diagnostic-quote-audit");
     url.searchParams.set("amount_usdc", String(amount));
     url.searchParams.set("target_profit_bps", String(targetBps));
     const response = await fetch(url, {
