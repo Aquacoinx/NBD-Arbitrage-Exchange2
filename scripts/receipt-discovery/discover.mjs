@@ -196,7 +196,11 @@ async function scanRobinhood() {
     { name: "Robinhood official public RPC", url: CONFIG.robinhoodRpc },
   ];
   let provider = null;
+  let nextRpcSlot = 0;
   async function call(url, method, params) {
+    const slot = Math.max(Date.now(), nextRpcSlot);
+    nextRpcSlot = slot + 350;
+    await sleep(Math.max(0, slot - Date.now()));
     const j = await requestJson(url, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -243,7 +247,8 @@ async function scanRobinhood() {
       }]);
       allLogs.push(...(logs ?? []));
     } catch (e) {
-      if (from < to && (to - from) > 1) {
+      const retryableRangeLimit = /too many results|query timeout|range.*too large|block range/i.test(e.message);
+      if (retryableRangeLimit && from < to && (to - from) > 1) {
         const mid = Math.floor((from + to) / 2);
         await queryRange(token, directionTopic, from, mid);
         await queryRange(token, directionTopic, mid + 1, to);
