@@ -91,7 +91,7 @@ jobs:
         run: >-
           deno run --node-modules-dir=auto
           --allow-net=api.mainnet-beta.solana.com,rpc.mainnet.chain.robinhood.com,repo.sourcify.dev,api.dexscreener.com,api.geckoterminal.com
-          --allow-env=WS_NO_BUFFER_UTIL,WS_NO_UTF_8_VALIDATE
+          --allow-env=WS_NO_BUFFER_UTIL,WS_NO_UTF_8_VALIDATE,ANCHOR_BROWSER
           review/prelaunch-bonding-curve-live-readonly.ts
 
   testnet-smoke:
