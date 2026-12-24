@@ -107,20 +107,26 @@ const meteoraPool=await meteoraPoolDiagnostics();
 const nbdDexPrice=await dexPrice(NBD,USDC);
 const geckoNbdPool=await (async()=>{
  try{
-  const response=await fetch("https://api.geckoterminal.com/api/v2/networks/solana/pools/"+DBC_POOL,{headers:{Accept:"application/json;version=20230203","User-Agent":"NBD-two-cycle-valuation/1.0"},signal:AbortSignal.timeout(15000)});
+  const response=await fetch("https://api.geckoterminal.com/api/v2/networks/solana/tokens/"+NBD+"/pools?page=1",{headers:{Accept:"application/json;version=20230302","User-Agent":"NBD-two-cycle-valuation/1.0"},signal:AbortSignal.timeout(15000)});
   const body:any=await response.json().catch(()=>null);
-  if(!response.ok||!body?.data?.attributes)return {ok:false,http_status:response.status,error:"GECKOTERMINAL_POOL_UNAVAILABLE"};
-  const a=body.data.attributes,rel=body.data.relationships??{};
+  if(!response.ok||!Array.isArray(body?.data))return {ok:false,http_status:response.status,error:"GECKOTERMINAL_NBD_TOKEN_POOLS_UNAVAILABLE",candidates:[]};
   const tokenId=(x:any)=>String(x?.data?.id??"").replace(/^solana_/,"");
-  const base=tokenId(rel.base_token),quote=tokenId(rel.quote_token);
-  const price=base===NBD?Number(a.base_token_price_usd):quote===NBD?Number(a.quote_token_price_usd):null;
-  const quoteUsd=quote===USDC?Number(a.quote_token_price_usd):base===USDC?Number(a.base_token_price_usd):null;
-  const liquidity=Number(a.reserve_in_usd),volume=Number(a.volume_usd?.h24);
-  const buys=Number(a.transactions?.h24?.buys??0),sells=Number(a.transactions?.h24?.sells??0);
-  const valid=price!==null&&Number.isFinite(price)&&price>0&&quoteUsd!==null&&Number.isFinite(quoteUsd)&&quoteUsd>=0.98&&quoteUsd<=1.02&&Number.isFinite(liquidity)&&liquidity>=1000;
-  return {ok:true,provider:"GeckoTerminal",pool_address:a.address??DBC_POOL,base_token:base,quote_token:quote,nbd_price_usd:price,usdc_price_usd:quoteUsd,liquidity_usd:liquidity,volume_24h_usd:volume,transactions_24h:{buys,sells},pool_created_at:a.pool_created_at??null,accepted:valid,checked_at:new Date().toISOString()};
- }catch(e){return {ok:false,error:e instanceof Error?e.message:String(e)};}
-})();
+  const candidates=body.data.map((pool:any)=>{
+   const a=pool?.attributes??{},rel=pool?.relationships??{};
+   const base=tokenId(rel.base_token),quote=tokenId(rel.quote_token);
+   const address=String(a.address??"");
+   const nbdIsBase=base===NBD,nbdIsQuote=quote===NBD;
+   const pairMatches=(nbdIsBase&&quote===USDC)||(nbdIsQuote&&base===USDC);
+   const price=nbdIsBase?Number(a.base_token_price_usd):nbdIsQuote?Number(a.quote_token_price_usd):null;
+   const usdcPrice=quote===USDC?Number(a.quote_token_price_usd):base===USDC?Number(a.base_token_price_usd):null;
+   const liquidity=Number(a.reserve_in_usd);
+   return {provider:"GeckoTerminal",pool_address:address,base_token:base,quote_token:quote,nbd_price_usd:price,usdc_price_usd:usdcPrice,liquidity_usd:liquidity,volume_24h_usd:Number(a.volume_usd?.h24),transactions_24h:{buys:Number(a.transactions?.h24?.buys??0),sells:Number(a.transactions?.h24?.sells??0)},pool_created_at:a.pool_created_at??null,pair_matches:pairMatches};
+  }).filter((p:any)=>p.pair_matches&&p.pool_address&&p.pool_address.toLowerCase()!==DBC_POOL.toLowerCase()&&Number.isFinite(p.nbd_price_usd)&&p.nbd_price_usd>0&&Number.isFinite(p.usdc_price_usd)&&p.usdc_price_usd>=0.98&&p.usdc_price_usd<=1.02&&Number.isFinite(p.liquidity_usd)&&p.liquidity_usd>=1000);
+  candidates.sort((a:any,b:any)=>b.liquidity_usd-a.liquidity_usd);
+  const selected=candidates[0]??null;
+  return {ok:true,provider:"GeckoTerminal token-pools discovery",candidates_seen:body.data.length,independent_pool_candidates:candidates,selected_pool:selected, pool_address:selected?.pool_address??null,base_token:selected?.base_token??null,quote_token:selected?.quote_token??null,nbd_price_usd:selected?.nbd_price_usd??null,usdc_price_usd:selected?.usdc_price_usd??null,liquidity_usd:selected?.liquidity_usd??null,volume_24h_usd:selected?.volume_24h_usd??null,transactions_24h:selected?.transactions_24h??null,pool_created_at:selected?.pool_created_at??null,accepted:selected!==null,checked_at:new Date().toISOString(),rejection_reason:selected?null:"NO_DISTINCT_NBD_USDC_POOL_WITH_MINIMUM_REAL_LIQUIDITY"};
+ }catch(e){return {ok:false,error:e instanceof Error?e.message:String(e),accepted:false};}
+})();;
 const priceIsTrusted=(p:any)=>p?.ok===true&&p.confidence==="high"&&p.thin_liquidity===false&&Number.isFinite(Number(p.usd))&&Number(p.usd)>0&&Number(p.meta?.lag_ms??999999)<=15000;
 const usdgUsd=priceIsTrusted(usdgPrice)?Number(usdgPrice.usd):null;
 const ethUsd=priceIsTrusted(usdgPrice)&&usdgUsd!==null?(Number(usdgPrice.eth_usd)>0?Number(usdgPrice.eth_usd):(Number(usdgPrice.eth)>0?usdgUsd/Number(usdgPrice.eth):null)):null;
@@ -134,7 +140,7 @@ const nbdDexUsd=nbdDexPrice.ok&&Number.isFinite(Number(nbdDexPrice.usd))&&Number
 const nbdDexPriceAccepted=nbdDexUsd!==null;
 const geckoNbdUsd=geckoNbdPool?.accepted===true?Number(geckoNbdPool.nbd_price_usd):null;
 const geckoPriceDifferenceBps=geckoNbdUsd!==null&&nbdDexUsd!==null?Math.round(Math.abs(geckoNbdUsd-nbdDexUsd)/nbdDexUsd*10000):null;
-const independentMarketAttestation=geckoNbdUsd!==null&&nbdDexPriceAccepted&&geckoPriceDifferenceBps!==null&&geckoPriceDifferenceBps<=100;
+const independentMarketAttestation=geckoNbdUsd!==null&&nbdDexPriceAccepted&&Boolean(geckoNbdPool?.pool_address)&&Boolean(nbdDexPrice.pair_address)&&geckoNbdPool.pool_address.toLowerCase()!==nbdDexPrice.pair_address.toLowerCase()&&geckoNbdPool.pool_address.toLowerCase()!==DBC_POOL.toLowerCase()&&geckoPriceDifferenceBps!==null&&geckoPriceDifferenceBps<=100;
 const nbdJupiterUsd=nbdDexPriceAccepted&&independentMarketAttestation?nbdJupiterCandidateUsd:null;
 const nbdUsd=nbdJupiterUsd??null;
 const nbdPriceSource=nbdJupiterUsd!==null?"Jupiter Price v3 corroborated by qualifying NBD/USDC pool":nbdDexUsd!==null?"DexScreener NBD/USDC external pool with pre-launch liquidity check":"unavailable_or_untrusted";
@@ -148,7 +154,7 @@ const nbdPriceSource=nbdJupiterUsd!==null?"Jupiter Price v3 corroborated by qual
   const mMin=meteoraExact.minimum_output_raw?BigInt(meteoraExact.minimum_output_raw):null;
   const quoteDiffBps=jOut!==null&&mOut!==null&&mOut>0n?Number((jOut>mOut?jOut-mOut:mOut-jOut)*10000n/mOut):null;
   const quotesAgree=quoteDiffBps!==null&&quoteDiffBps<=50;
-  const marketCrossCheck=nbdDexPriceAccepted&&independentMarketAttestation&&geckoNbdPool?.pool_address?.toLowerCase()===DBC_POOL.toLowerCase()&&nbdJupiterUsd!==null;
+  const marketCrossCheck=nbdDexPriceAccepted&&independentMarketAttestation&&geckoNbdPool?.pool_address?.toLowerCase()!==nbdDexPrice.pair_address?.toLowerCase()&&geckoNbdPool?.pool_address?.toLowerCase()!==DBC_POOL.toLowerCase()&&nbdJupiterUsd!==null;
   const conservative=jOut!==null&&mMin!==null?(jOut<mMin?jOut:mMin):null;
   const eligible=jupiterExact.ok===true&&meteoraExact.ok===true&&meteoraExact.simulation?.ok===true&&quotesAgree&&marketCrossCheck&&conservative!==null&&conservative>0n;
   exactAmountValuation={input_nbd_raw:valuationAmountRaw,input_nbd:fmt(BigInt(valuationAmountRaw),6),jupiter_exact_in:jupiterExact,meteora_dbc_sdk_exact_in:meteoraExact,provider_quote_difference_bps:quoteDiffBps,provider_quotes_agree_within_50bps:quotesAgree,market_cross_check:{jupiter_price_v3_usd:nbdJupiterCandidateUsd,dexscreener_price_usd:nbdDexPrice.usd??null,dex_liquidity_usd:nbdDexPrice.liquidity_usd??null,dex_volume_24h_usd:nbdDexPrice.volume_24h_usd??null,geckoterminal:geckoNbdPool,gecko_dexscreener_price_difference_bps:geckoPriceDifferenceBps,minimum_liquidity_usd:1000,post_launch_volume_threshold_usd:100,volume_gate:"post_launch_only",maximum_independent_price_difference_bps:100,passed:marketCrossCheck},conservative_value_usdc_raw:conservative?.toString()??null,conservative_value_usdc:conservative===null?null:fmt(conservative,6),valuation_eligible:eligible,valuation_verified:false,verification_note:"Quote agreement plus market cross-check is a candidate valuation only; it is not independently attested.",checked_at:new Date().toISOString()};
