@@ -1,8 +1,12 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { VersionedTransaction } from "npm:@solana/web3.js@1.98.4";
+import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const JUPITER_API_KEY = Deno.env.get("JUPITER_API_KEY") ?? "";
+const TAKER_WALLET = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
+const SOLANA_RPC = "https://api.mainnet-beta.solana.com";
 
 const TOKENS = {
   USDC: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
@@ -22,6 +26,48 @@ function respond(status: number, body: Record<string, unknown>) {
 
 function isUnsignedInteger(value: unknown): value is string {
   return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value);
+}
+
+function transactionFeePayer(transaction: string): string | null {
+  try {
+    const bytes = Uint8Array.from(atob(transaction), (char) => char.charCodeAt(0));
+    const decoded = VersionedTransaction.deserialize(bytes);
+    return decoded.message.staticAccountKeys[0]?.toBase58() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function simulateUnsignedOrder(transaction: string) {
+  try {
+    const response = await fetch(SOLANA_RPC, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "simulateTransaction", params: [transaction, { encoding: "base64", commitment: "confirmed", sigVerify: false, replaceRecentBlockhash: true, innerInstructions: false }] }),
+      signal: AbortSignal.timeout(25000),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || body?.error) return { ok: false, error: body?.error?.message ?? "SOLANA_SIMULATION_RPC_FAILED", units_consumed: null, logs: [] };
+    const value = body?.result?.value;
+    return { ok: value?.err === null, error: value?.err ?? null, units_consumed: value?.unitsConsumed ?? null, logs: value?.logs ?? [] };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error), units_consumed: null, logs: [] };
+  }
+}
+
+async function fetchIndependentNbdReference() {
+  try {
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/nbd-independent-inventory-evaluator`, {
+      headers: { apikey: SUPABASE_ANON_KEY, Accept: "application/json" },
+      signal: AbortSignal.timeout(60000),
+    });
+    const data = await response.json().catch(() => null);
+    const market = data?.market_prices?.solana_nbd;
+    const price = Number(market?.usd);
+    const verified = response.ok && data?.ok === true && market?.ok === true && market?.price_corroboration_gate?.passed === true && Number.isFinite(price) && price > 0;
+    return { verified, price_usd: verified ? price : null, price_source: market?.price_source ?? null, gate: market?.price_corroboration_gate ?? null, http_status: response.status, error: verified ? null : data?.error ?? "INDEPENDENT_NBD_REFERENCE_NOT_VERIFIED" };
+  } catch (error) {
+    return { verified: false, price_usd: null, price_source: null, gate: null, http_status: null, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -62,7 +108,7 @@ Deno.serve(async (req: Request) => {
 
   const inputMint = TOKENS[inputSymbol as keyof typeof TOKENS];
   const outputMint = TOKENS[outputSymbol as keyof typeof TOKENS];
-  const params = new URLSearchParams({ inputMint, outputMint, amount });
+  const params = new URLSearchParams({ inputMint, outputMint, amount, taker: TAKER_WALLET });
 
   try {
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -164,10 +210,34 @@ Deno.serve(async (req: Request) => {
     const rtseEvidenceAvailable = slippageBps !== null && slippageBps > 0;
     const thresholdConsistentWithSlippage =
       rtseEvidenceAvailable && BigInt(threshold) < BigInt(outAmount);
+    const requestId = typeof quote.requestId === "string" ? quote.requestId :
+      typeof quote.quoteId === "string" ? quote.quoteId : null;
+    const transaction = typeof quote.transaction === "string" ? quote.transaction : "";
+    const feePayer = transaction ? transactionFeePayer(transaction) : null;
+    const [simulation, marketReference] = await Promise.all([
+      transaction ? simulateUnsignedOrder(transaction) : Promise.resolve({ ok: false, error: "UNSIGNED_TRANSACTION_NOT_RETURNED", units_consumed: null, logs: [] }),
+      fetchIndependentNbdReference(),
+    ]);
+    const nbdAmountRaw = outputSymbol === "NBD" ? String(outAmount) : amount;
+    const nbdProviderUsd = outputSymbol === "NBD" ? Number(quote.outUsdValue) : Number(quote.inUsdValue);
+    const nbdReferenceValueUsd = marketReference.verified && Number.isFinite(nbdProviderUsd) && nbdProviderUsd > 0
+      ? Number(BigInt(nbdAmountRaw)) / 1e6 * Number(marketReference.price_usd) : null;
+    const referenceDifferenceBps = nbdReferenceValueUsd !== null && nbdReferenceValueUsd > 0
+      ? Math.round(Math.abs(nbdProviderUsd - nbdReferenceValueUsd) / nbdReferenceValueUsd * 10000) : null;
+    const independentMarketReferenceVerified = marketReference.verified && referenceDifferenceBps !== null && referenceDifferenceBps <= 100;
+    const validation = validateJupiterWalletOrder({
+      quote: { ...quote, requestId: requestId ?? "" },
+      expectedInputMint: inputMint,
+      expectedOutputMint: outputMint,
+      expectedInputAmount: amount,
+      takerWallet: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET ? feePayer : "",
+      expectedTakerWallet: TAKER_WALLET,
+      simulationOk: simulation.ok,
+      independentMarketReferenceVerified,
+    });
     const priceImpactUsable = priceImpactAvailable;
     const quoteValueUsable = outUsdValue !== null;
-    const acceptedForLeg = priceImpactUsable && quoteValueUsable &&
-      rtseEvidenceAvailable && thresholdConsistentWithSlippage;
+    const acceptedForLeg = validation.verified;
     const quoteReceivedAt = new Date().toISOString();
 
     return respond(200, {
@@ -192,10 +262,30 @@ Deno.serve(async (req: Request) => {
       price_impact_pct_legacy: legacyPriceImpactPct,
       price_impact_raw: priceImpactRaw,
       route_plan: Array.isArray(quote.routePlan) ? quote.routePlan : null,
-      request_id: quote.requestId ?? null,
+      request_id: requestId,
+      taker_wallet: TAKER_WALLET,
       quote_expires_at: expiresAt,
       quote_received_at: new Date().toISOString(),
-      transaction_returned: Boolean(quote.transaction),
+      transaction_returned: Boolean(transaction),
+      execution_readiness: {
+        transaction_returned: Boolean(transaction),
+        transaction_fee_payer: feePayer,
+        central_wallet_taker_verified: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET,
+        unsigned_simulation: simulation,
+        independent_nbd_reference: {
+          verified: independentMarketReferenceVerified,
+          source_price_usd: marketReference.price_usd,
+          source: marketReference.price_source,
+          provider_value_usd: Number.isFinite(nbdProviderUsd) ? nbdProviderUsd : null,
+          reference_value_usd: nbdReferenceValueUsd,
+          difference_bps: referenceDifferenceBps,
+          source_gate: marketReference.gate,
+          error: marketReference.error,
+        },
+        ready_for_separate_authorization: validation.verified,
+        signing_enabled: false,
+        broadcasting_enabled: false,
+      },
       quote_validation: {
         structural_valid: true,
         accepted_for_leg: acceptedForLeg,
@@ -205,6 +295,10 @@ Deno.serve(async (req: Request) => {
           output_usd_value_positive: quoteValueUsable,
           rtse_slippage_positive: rtseEvidenceAvailable,
           minimum_output_below_quote: thresholdConsistentWithSlippage,
+          central_wallet_taker_verified: feePayer === TAKER_WALLET && quote.taker === TAKER_WALLET,
+          unsigned_simulation_passed: simulation.ok,
+          independent_market_reference_verified: independentMarketReferenceVerified,
+          failed_checks: validation.failedChecks,
         },
         threshold_not_above_output: thresholdWithinOutput,
         threshold_equals_output_no_slippage_buffer: thresholdEqualsOutput,
@@ -226,6 +320,8 @@ Deno.serve(async (req: Request) => {
         router: quote.router ?? null,
         mode: quote.mode ?? null,
         guaranteedPrice: quote.guaranteedPrice ?? null,
+        taker: quote.taker ?? null,
+        quoteId: quote.quoteId ?? null,
         inUsdValue: quote.inUsdValue ?? null,
         outUsdValue: quote.outUsdValue ?? null,
         feeMint: quote.feeMint ?? null,

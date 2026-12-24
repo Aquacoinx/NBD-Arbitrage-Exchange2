@@ -26,7 +26,7 @@ export function validateJupiterWalletOrder(input: JupiterWalletOrderInput): {
   if (minimum === null || minimum <= 0n || out === null || minimum >= out) {
     failedChecks.push("POSITIVE_MINIMUM_OUTPUT_BUFFER_REQUIRED");
   }
-  if (typeof q.requestId !== "string" || !q.requestId.trim()) failedChecks.push("JUPITER_REQUEST_ID_REQUIRED");
+  if (!([q.requestId, q.quoteId].some((value) => typeof value === "string" && value.trim()))) failedChecks.push("JUPITER_REQUEST_ID_REQUIRED");
   if (typeof q.router !== "string" || !q.router.trim()) failedChecks.push("JUPITER_ROUTER_REQUIRED");
   if (typeof q.transaction !== "string" || !q.transaction.trim()) failedChecks.push("UNSIGNED_TRANSACTION_REQUIRED");
 
@@ -45,7 +45,7 @@ export function validateJupiterWalletOrder(input: JupiterWalletOrderInput): {
     Number.isFinite(Number(impactPct)) && Number(impactPct) > -1 && Number(impactPct) <= 1;
   if (!hasImpact && !legacyImpact) failedChecks.push("USABLE_PRICE_IMPACT_REQUIRED");
 
-  if (!input.takerWallet || input.takerWallet !== input.expectedTakerWallet) {
+  if (String(q.taker ?? "") !== input.expectedTakerWallet || !input.takerWallet || input.takerWallet !== input.expectedTakerWallet) {
     failedChecks.push("CENTRAL_WALLET_TAKER_MISMATCH");
   }
   if (input.simulationOk !== true) failedChecks.push("UNSIGNED_ORDER_SIMULATION_FAILED");

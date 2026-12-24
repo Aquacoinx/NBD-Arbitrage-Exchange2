@@ -8,7 +8,8 @@ const base = {
     inAmount: "300000",
     outAmount: "28000000",
     otherAmountThreshold: "27800000",
-    requestId: "request-1",
+    quoteId: "quote-1",
+    taker: "CentralWallet",
     router: "Jupiter",
     transaction: "base64-unsigned-transaction",
     slippageBps: 50,
@@ -30,6 +31,8 @@ Deno.test("wallet-bound Jupiter order passes only with protected output and succ
 
 Deno.test("Jupiter order without a central-wallet taker is rejected", () => {
   assertEquals(validateJupiterWalletOrder({...base, takerWallet: ""}).failedChecks.includes("CENTRAL_WALLET_TAKER_MISMATCH"), true);
+  const quote = {...base.quote, taker: "OtherWallet"};
+  assertEquals(validateJupiterWalletOrder({...base, quote}).failedChecks.includes("CENTRAL_WALLET_TAKER_MISMATCH"), true);
 });
 
 Deno.test("Jupiter order without minimum-output buffer is rejected", () => {

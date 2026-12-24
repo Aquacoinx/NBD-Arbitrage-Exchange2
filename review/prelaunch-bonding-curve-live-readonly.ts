@@ -14,6 +14,7 @@ const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
 const WALLET = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const curveAbi = parseAbi([
   "function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)",
+  "function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)",
   "function pairToken() view returns(address)",
   "function token() view returns(address)",
   "function isNativeQuote() view returns(bool)"
@@ -149,28 +150,62 @@ try {
   assert(BigInt(nativeRaw) === 0n, "Pons curve reports native quote; configured USDG quote is incorrect.");
   assert(quoteDecimals === 6 && tokenDecimals === 18, "Pons quote/token decimals mismatch.");
   assert(!verifiedContractName || verifiedContractName === "PonsV2BondingCurve", "Sourcify contract name is not PonsV2BondingCurve.");
-  const [balance, allowance] = await Promise.all([
+  const [balance, allowance, nbbBalance, nbbAllowance] = await Promise.all([
     readUint(USDG, "balanceOf", [WALLET]),
-    readUint(USDG, "allowance", [WALLET, CURVE])
+    readUint(USDG, "allowance", [WALLET, CURVE]),
+    readUint(NBB, "balanceOf", [WALLET]),
+    readUint(NBB, "allowance", [WALLET, CURVE])
   ]);
   const testInput = 1000000n;
+  const slippageBps = 50n;
   let buyOutputRaw: string | null = null;
-  let simulationStatus = "blocked_existing_balance_or_allowance_insufficient";
+  let buyMinimumOutputRaw: string | null = null;
+  let buyGasEstimate: string | null = null;
+  let buySimulationStatus = "blocked_existing_balance_or_allowance_insufficient";
   if (balance >= testInput && allowance >= testInput) {
-    const buyData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [testInput, 0n, WALLET] });
-    const buyResult = await ethCall(CURVE, buyData, WALLET);
-    buyOutputRaw = String(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: buyResult }));
-    assert(BigInt(buyOutputRaw) > 0n, "Pons V2 buy eth_call returned no positive output.");
-    simulationStatus = "read_only_eth_call_passed";
+    const quoteData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [testInput, 0n, WALLET] });
+    const quoteResult = await ethCall(CURVE, quoteData, WALLET);
+    const quoteOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: quoteResult }));
+    assert(quoteOutput > 0n, "Pons V2 buy quote returned no positive output.");
+    const minOut = quoteOutput * (10000n - slippageBps) / 10000n;
+    const protectedData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [testInput, minOut, WALLET] });
+    const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
+    const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: protectedResult }));
+    assert(protectedOutput >= minOut, "Pons V2 protected buy simulation returned less than minTokensOut.");
+    buyOutputRaw = quoteOutput.toString(); buyMinimumOutputRaw = minOut.toString(); buyGasEstimate = String(gas);
+    buySimulationStatus = "read_only_protected_min_output_simulation_passed";
+  }
+  const sellCapacity = nbbBalance < nbbAllowance ? nbbBalance : nbbAllowance;
+  const sellInput = sellCapacity / 100n;
+  let sellOutputRaw: string | null = null;
+  let sellMinimumOutputRaw: string | null = null;
+  let sellGasEstimate: string | null = null;
+  let sellSimulationStatus = "blocked_existing_nbb_balance_or_allowance_insufficient";
+  if (sellInput > 0n) {
+    const quoteData = encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellInput, 0n, WALLET] });
+    const quoteResult = await ethCall(CURVE, quoteData, WALLET);
+    const quoteOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: quoteResult }));
+    assert(quoteOutput > 0n, "Pons V2 sell quote returned no positive output.");
+    const minOut = quoteOutput * (10000n - slippageBps) / 10000n;
+    const protectedData = encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [sellInput, minOut, WALLET] });
+    const [protectedResult, gas] = await Promise.all([ethCall(CURVE, protectedData, WALLET), evm("eth_estimateGas", [{ from: WALLET, to: CURVE, data: protectedData }])]);
+    const protectedOutput = BigInt(decodeFunctionResult({ abi: curveAbi, functionName: "sell", data: protectedResult }));
+    assert(protectedOutput >= minOut, "Pons V2 protected sell simulation returned less than minQuoteOut.");
+    sellOutputRaw = quoteOutput.toString(); sellMinimumOutputRaw = minOut.toString(); sellGasEstimate = String(gas);
+    sellSimulationStatus = "read_only_protected_min_output_simulation_passed";
   }
   ponsResult.ok = true;
   Object.assign(ponsResult, {
     chain_id: Number(BigInt(chain)), block: BigInt(block).toString(), curve: CURVE,
     verified_contract_name: verifiedContractName, token: token, pair_token: pairToken,
     native_quote_flag: String(nativeRaw), quote_decimals: quoteDecimals, token_decimals: tokenDecimals,
-    central_wallet_usdg_balance_raw: balance.toString(), central_wallet_allowance_raw: allowance.toString(),
-    test_input_usdg_raw: testInput.toString(), buy_output_nbb_raw: buyOutputRaw,
-    buy_simulation_status: simulationStatus, state_mutation: false
+    central_wallet_usdg_balance_raw: balance.toString(), central_wallet_usdg_allowance_raw: allowance.toString(),
+    central_wallet_nbb_balance_raw: nbbBalance.toString(), central_wallet_nbb_allowance_raw: nbbAllowance.toString(),
+    slippage_tolerance_bps: Number(slippageBps),
+    buy: { input_usdg_raw: testInput.toString(), output_nbb_raw: buyOutputRaw, minimum_nbb_out_raw: buyMinimumOutputRaw, gas_estimate: buyGasEstimate, simulation_status: buySimulationStatus },
+    sell: { input_nbb_raw: sellInput.toString(), output_usdg_raw: sellOutputRaw, minimum_usdg_out_raw: sellMinimumOutputRaw, gas_estimate: sellGasEstimate, simulation_status: sellSimulationStatus },
+    execution_ready: buySimulationStatus === "read_only_protected_min_output_simulation_passed" && sellSimulationStatus === "read_only_protected_min_output_simulation_passed",
+    state_mutation: false
   });
 } catch (error) {
   ponsResult.ok = false;
