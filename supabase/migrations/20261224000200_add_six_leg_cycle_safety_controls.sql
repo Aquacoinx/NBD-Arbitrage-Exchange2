@@ -650,3 +650,74 @@ begin
    'trading_enabled',false,'signing_enabled',false,'broadcasting_enabled',false,'payouts_enabled',false);
 end $function$
 
+
+
+-- Pause worker claims as well as new admissions while any required provider/RPC is unhealthy.
+CREATE OR REPLACE FUNCTION arbitrage.claim_next_trade(p_worker_id text)
+ RETURNS SETOF arbitrage.trade_queue
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  v_controls arbitrage.queue_controls%rowtype;
+  v_active integer;
+  v_gate jsonb;
+begin
+  if p_worker_id is null or length(trim(p_worker_id)) < 8 then
+    raise exception 'A valid worker identifier is required';
+  end if;
+
+  select * into v_controls
+  from arbitrage.queue_controls
+  where singleton=true
+  for update;
+
+  if not coalesce(v_controls.queue_enabled,false) then
+    return;
+  end if;
+
+  v_gate := arbitrage.provider_admission_gate();
+  if coalesce((v_gate->>'admitted')::boolean,false) is not true then
+    return;
+  end if;
+
+  update arbitrage.trade_queue
+  set status='expired', failure_reason='Queue entry expired before worker claim',
+      lease_owner=null, lease_until=null, updated_at=now()
+  where status='queued' and expires_at <= now();
+
+  update arbitrage.trade_queue
+  set status='failed', failure_reason='Worker lease expired; manual review required',
+      lease_owner=null, lease_until=null, updated_at=now()
+  where status='checking' and lease_until <= now();
+
+  select count(*) into v_active
+  from arbitrage.trade_queue
+  where status in ('checking','awaiting_signature','executing','partial')
+    and (lease_until is null or lease_until > now());
+
+  if v_active >= v_controls.max_concurrent_cycles then
+    return;
+  end if;
+
+  return query
+  with candidate as (
+    select id
+    from arbitrage.trade_queue
+    where status='queued' and expires_at > now()
+    order by created_at asc, queue_position asc, id asc
+    for update skip locked
+    limit 1
+  )
+  update arbitrage.trade_queue q
+  set status='checking',
+      lease_owner=p_worker_id,
+      lease_until=now()+interval '30 seconds',
+      attempts=attempts+1,
+      updated_at=now()
+  from candidate c
+  where q.id=c.id
+  returning q.*;
+end;
+$function$
+
