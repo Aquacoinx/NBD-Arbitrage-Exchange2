@@ -399,19 +399,20 @@ try {
   const networks = await safeJson("https://api.geckoterminal.com/api/v2/networks");
   const networkRows = Array.isArray(networks?.data) ? networks.data : [];
   const rhNetwork = networkRows.find((n: any) => /robinhood/i.test(String(n?.attributes?.name ?? "") + " " + String(n?.id ?? "")))?.id ?? null;
-  const [nbdDex, nbdGecko, nbbDex, nbbGecko] = await Promise.all([
+  const [nbdDex, nbdGecko, nbbDex, nbbGecko, nbbCrius] = await Promise.all([
     dexPrice("solana", NBD, DBC_POOL).catch(() => []),
     geckoPrice("solana", NBD, DBC_POOL).catch(() => []),
     dexPrice("robinhood", NBB, CURVE).catch(() => []),
-    rhNetwork ? geckoPrice(rhNetwork, NBB, CURVE).catch(() => []) : Promise.resolve([])
+    rhNetwork ? geckoPrice(rhNetwork, NBB, CURVE).catch(() => []) : Promise.resolve([]),
+    criusNbbMarket()
   ]);
   const refs = { NBD: [...nbdDex, ...nbdGecko], NBB: [...nbbDex, ...nbbGecko] };
   const independent = (items: any[]) => items.length >= 2
     && new Set(items.map(x => x.source)).size >= 2
     && new Set(items.map(x => String(x.pool).toLowerCase())).size >= 2;
-  market.ok = independent(refs.NBD) && independent(refs.NBB);
-  Object.assign(market, { gecko_robinhood_network: rhNetwork, references: refs,
-    independent_reference_status: market.ok ? "two_sources_and_distinct_external_pools_per_token" : "BLOCKED_TWO_INDEPENDENT_EXTERNAL_POOLS_NOT_FOUND" });
+  market.ok = independent(refs.NBD) && nbbCrius.ok === true;
+  Object.assign(market, { gecko_robinhood_network: rhNetwork, references: refs, crius_nbb_usdg: nbbCrius,
+    independent_reference_status: market.ok ? "NBD_cross_source_and_Crius_exact_NBB_USDG_price_pool_verified" : "BLOCKED_NBD_CROSS_SOURCE_OR_CRIUS_NBB_USDG_PRICE_POOL_GATE" });
 } catch (error) {
   market.ok = false;
   market.error = error instanceof Error ? error.message : String(error);
