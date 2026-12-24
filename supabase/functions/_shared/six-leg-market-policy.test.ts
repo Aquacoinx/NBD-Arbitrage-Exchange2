@@ -12,8 +12,9 @@ function pons(direction: "NBB_TO_USDG" | "USDG_TO_NBB"): PonsCurveQuoteEvidence 
     output_raw: buy ? "900000000000000000" : "950000",
     minimum_output_raw: buy ? "895500000000000000" : "945250",
     input_decimals: buy ? 6 : 18, output_decimals: buy ? 18 : 6,
-    fee_base_raw: "1000", fee_creator_raw: "3000", fee_total_raw: "4000",
-    fee_schedule_verified: true, fee_source: "mocked-onchain-fee-getters",
+    fee_base_bps: 100, fee_creator_bps: 300, fee_total_bps: 400,
+    fee_schedule_verified: true, fees_included_in_output: true,
+    fee_source: "PonsFamily on-chain feeBps()/creatorTaxBps() getters",
     price_impact_bps: 25, price_impact_source: "same_pons_curve_small_trade_reference",
     observed_at: "2026-12-24T11:59:30Z", block_number: "123456",
     quote_method: "pons_family_eth_call", protected_simulation_succeeded: true, quote_id: "mock-pons-quote",
@@ -31,7 +32,7 @@ Deno.test("PonsFamily validator rejects another curve or external quote source",
 });
 Deno.test("PonsFamily validator rejects stale state, missing fees, impact and minimum protection", () => {
   const e = pons("USDG_TO_NBB");
-  const invalid = validatePonsFamilyQuote({ ...e, observed_at: "2026-12-24T11:00:00Z", fee_schedule_verified: false, price_impact_bps: null, minimum_output_raw: "0" }, { direction: e.direction, input_raw: e.input_raw, now_ms: now });
+  const invalid = validatePonsFamilyQuote({ ...e, observed_at: "2026-12-24T11:00:00Z", fee_schedule_verified: false, fees_included_in_output: false, price_impact_bps: null, minimum_output_raw: "0" }, { direction: e.direction, input_raw: e.input_raw, now_ms: now });
   assertEquals(invalid.verified, false);
   assertEquals(invalid.failed_checks.includes("PONS_CHAIN_STATE_STALE"), true);
   assertEquals(invalid.failed_checks.includes("PONS_ONCHAIN_FEE_BREAKDOWN_UNVERIFIED"), true);
