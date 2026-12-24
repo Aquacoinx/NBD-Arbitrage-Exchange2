@@ -2,7 +2,7 @@ import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
 import {
   calculateVerifiedNetPnl,
   reconcileVerifiedCosts,
-  verifyTwoSidedSettlement,
+  verifyTwoSidedSettlement,\n  verifySixLegRoundTripLinkage,
 } from "./nbd-nbb-evidence-contract.ts";
 
 const forwardSource = { ok: true, found: true, confirmed: true, success: true, raw_amount: "100000000" };
@@ -173,4 +173,35 @@ Deno.test("NBD entry and exit use actual receipt deltas in round-trip P&L withou
   assert(pnl.verified);
   assertEquals(pnl.netPnlUsd, -0.04);
   assertFalse(pnl.targetMet);
+});
+
+
+Deno.test("six-leg ledger linkage requires confirmed ordered legs, USDG handoff and both NBD-NBB receipts", () => {
+  const cycle1 = { id: "cycle-1", cycle_type: "cycle_1_usdc_to_usdg" as const, status: "settled", start_asset: "USDC", end_asset: "USDG", start_amount: 100, end_amount: 97 };
+  const cycle2 = { id: "cycle-2", cycle_type: "cycle_2_usdg_to_usdc" as const, status: "settled", start_asset: "USDG", end_asset: "USDC", start_amount: 97, end_amount: 104 };
+  const legs1 = [
+    { cycle_id: "cycle-1", leg_number: 1, from_asset: "USDC", to_asset: "NBD", input_amount: 100, output_amount: 9800000, status: "confirmed", tx_hash: "jupiter-buy" },
+    { cycle_id: "cycle-1", leg_number: 2, from_asset: "NBD", to_asset: "NBB", input_amount: 9800000, output_amount: 250, status: "confirmed", source_tx_hash: "fwd-sol", destination_tx_hash: "fwd-rh" },
+    { cycle_id: "cycle-1", leg_number: 3, from_asset: "NBB", to_asset: "USDG", input_amount: 250, output_amount: 97, status: "confirmed", tx_hash: "pons-sell" },
+  ];
+  const legs2 = [
+    { cycle_id: "cycle-2", leg_number: 1, from_asset: "USDG", to_asset: "NBB", input_amount: 97, output_amount: 251, status: "confirmed", tx_hash: "pons-buy" },
+    { cycle_id: "cycle-2", leg_number: 2, from_asset: "NBB", to_asset: "NBD", input_amount: 251, output_amount: 10100000, status: "confirmed", source_tx_hash: "ret-rh", destination_tx_hash: "ret-sol" },
+    { cycle_id: "cycle-2", leg_number: 3, from_asset: "NBD", to_asset: "USDC", input_amount: 10100000, output_amount: 104, status: "confirmed", tx_hash: "jupiter-sell" },
+  ];
+  const settlement = { forward_source_tx_hash: "fwd-sol", forward_destination_tx_hash: "fwd-rh", forward_nbb_amount: 250, return_source_tx_hash: "ret-rh", return_destination_tx_hash: "ret-sol", return_nbd_amount: 10100000, settlement_evidence_verified: true };
+  const result = verifySixLegRoundTripLinkage({
+    cycle1, cycle2, cycle1Legs: legs1, cycle2Legs: legs2,
+    roundTrip: { cycle_1_id: "cycle-1", cycle_2_id: "cycle-2", usdg_link_amount: 97 },
+    settlement,
+  });
+  assert(result.verified, result.failedChecks.join(","));
+  const broken = verifySixLegRoundTripLinkage({
+    cycle1, cycle2, cycle1Legs: legs1,
+    cycle2Legs: legs2.map(x => x.leg_number === 1 ? { ...x, input_amount: 96 } : x),
+    roundTrip: { cycle_1_id: "cycle-1", cycle_2_id: "cycle-2", usdg_link_amount: 97 },
+    settlement,
+  });
+  assertFalse(broken.verified);
+  assert(broken.failedChecks.includes("USDG_HANDOFF_AMOUNT_CONTINUITY_BROKEN"));
 });
