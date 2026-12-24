@@ -52,3 +52,10 @@ Deno.test("does not add a bonus when the conservative base return is already wit
  assertEquals(result.status,"NO_BONUS_REQUIRED");
  assertEquals(result.requiredBonusNbdRaw,"0");
 });
+
+Deno.test("allows a zero-inventory no-bonus result when the cycle already meets target",async()=>{
+ const result=await calculateNbdBonusByExactDbcQuote({...base,finalNbdBeforeBonusRaw:"103000002",maxBonusNbdRaw:"0"});
+ assertEquals(result.ok,true);
+ assertEquals(result.status,"NO_BONUS_REQUIRED");
+ assertEquals(result.requiredBonusNbdRaw,"0");
+});
