@@ -74,10 +74,10 @@ jobs:
       - name: Check out the exact commit being tested
         uses: actions/checkout@v4
 
-      - name: Set up Deno
-        uses: denoland/setup-deno@v2
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
-          deno-version: v2.x
+          node-version: 20
 
       - name: Verify testnet RPC chain identities and health
-        run: deno run --allow-net --allow-env testnet/network-smoke.ts
+        run: node testnet/network-smoke.mjs
