@@ -89,6 +89,7 @@ jobs:
           supabase/functions/nbd-solana-cycle-evaluator/index.ts
           supabase/functions/round-cycle-route-readiness-gate/index.ts
           supabase/functions/round-cycle-diagnostic-quote-audit/index.ts
+          supabase/functions/return-cycle-scheduler-worker/index.ts
           supabase/functions/round-cycle-independent-market-reference-collector/index.ts
           supabase/functions/round-cycle-diagnostic-quote-audit/index.ts
 
