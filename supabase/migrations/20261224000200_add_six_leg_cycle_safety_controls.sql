@@ -200,8 +200,8 @@ declare
   v_max integer;
   v_active integer;
 begin
-  perform pg_advisory_xact_lock(hashtextextended(new.round_cycle_key,0));
   perform pg_advisory_xact_lock(hashtext('round-cycle-inventory-reservations'));
+  perform pg_advisory_xact_lock(hashtextextended(new.round_cycle_key,0));
 
   v_gate:=arbitrage.provider_admission_gate();
   if coalesce((v_gate->>'admitted')::boolean,false) is not true then
