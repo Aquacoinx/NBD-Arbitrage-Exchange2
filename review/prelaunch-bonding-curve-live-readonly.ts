@@ -511,6 +511,7 @@ const ponsNbbPriceUsdg = ponsSellInput > 0n && ponsSellOutput > 0n
   : null;
 const ponsNbbPriceReady = ponsResult.ok === true
   && ponsSell.simulation_status === "read_only_protected_min_output_simulation_passed"
+  && ponsResult.protected_simulations_passed === true
   && ponsNbbPriceUsdg !== null && Number.isFinite(ponsNbbPriceUsdg) && ponsNbbPriceUsdg > 0;
 result.pons_nbb_usdg_valuation = {
   ok: ponsNbbPriceReady,
