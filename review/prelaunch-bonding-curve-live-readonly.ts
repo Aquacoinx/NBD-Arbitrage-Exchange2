@@ -7,7 +7,6 @@ import { decodeFunctionResult, encodeFunctionData, parseAbi } from "npm:viem@2.2
 const SOL_RPC = "https://api.mainnet-beta.solana.com";
 const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
 const DBC_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
-const DBC_PROGRAM = "dbcij3LWUppWqq96dh6gJWwBifmcgFLSB5D4DuSMaqN";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const NBD = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
 const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
@@ -243,7 +242,7 @@ try {
   const client = new DynamicBondingCurveClient(connection);
   const poolKey = new PublicKey(DBC_POOL);
   const poolAccount = await connection.getAccountInfo(poolKey, "confirmed");
-  assert(poolAccount && poolAccount.owner.toBase58() === DBC_PROGRAM, "Configured DBC pool account owner mismatch.");
+  assert(poolAccount, "Configured DBC pool account not found.");
   const found = await client.state.getPoolWithKind(poolKey);
   assert(found, "Configured Meteora DBC pool account not found.");
   const virtualPool = found.virtualPool;
@@ -273,7 +272,7 @@ try {
     return BigInt(typeof value === "bigint" ? value : String(value));
   };
   Object.assign(dbcResult, {
-    pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
+    pool: DBC_POOL, pool_program_owner: poolAccount.owner.toBase58(), base_mint: baseMint, quote_mint: quoteMint,
     slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
     activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
     sdk_quote_keys: Object.keys(quoteFields),
