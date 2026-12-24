@@ -83,10 +83,10 @@ try {
     currentPoint: new BN(String(currentPoint)), slippageBps: 50, ...transferFees
   });
   const quoteFields = quote as unknown as Record<string, unknown>;
-  const quoteRaw = (key: string) => {
-    const value = quoteFields[key];
-    assert(typeof value === "string" || typeof value === "number" || typeof value === "bigint", `Meteora SDK quote field missing or invalid: ${key}`);
-    return BigInt(value);
+  const quoteRaw = (...keys: string[]) => {
+    const value = keys.map(key => quoteFields[key]).find(candidate => candidate !== undefined && candidate !== null);
+    assert(value !== undefined && value !== null, `Meteora SDK quote field missing: ${keys.join("/")}; returned keys: ${Object.keys(quoteFields).join(",")}`);
+    return BigInt(typeof value === "bigint" ? value : String(value));
   };
   Object.assign(dbcResult, {
     pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
