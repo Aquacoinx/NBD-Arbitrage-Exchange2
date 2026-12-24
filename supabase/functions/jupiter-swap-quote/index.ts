@@ -64,6 +64,10 @@ async function buildAndSimulateDbcExactIn(
   const owner = new PublicKey(CENTRAL_WALLET);
   const swapBaseForQuote = direction === "NBD_TO_USDC";
 
+  const poolAccount = await connection.getAccountInfo(poolKey, "confirmed");
+  if (!poolAccount || poolAccount.owner.toBase58() !== DBC_PROGRAM) {
+    throw new Error("DBC_POOL_PROGRAM_OWNER_MISMATCH");
+  }
   const state = await client.state.getPoolWithKind(poolKey);
   if (!state?.virtualPool) throw new Error("DBC_POOL_STATE_NOT_FOUND");
   const virtualPool = state.virtualPool;
@@ -87,6 +91,10 @@ async function buildAndSimulateDbcExactIn(
     throw new Error("DBC_CURRENT_BLOCK_TIME_UNAVAILABLE");
   }
   const currentPoint = activationType === 1 ? Number(blockTime) : slot;
+  const activationPoint = Number(virtualPool.poolState.activationPoint);
+  if (!Number.isSafeInteger(activationPoint) || activationPoint <= 0 || currentPoint < activationPoint) {
+    throw new Error("DBC_POOL_NOT_ACTIVE_AT_CONFIRMED_CURRENT_POINT");
+  }
   const observedAt = new Date().toISOString();
 
   const [baseMintInfo, quoteMintInfo] = await Promise.all([
