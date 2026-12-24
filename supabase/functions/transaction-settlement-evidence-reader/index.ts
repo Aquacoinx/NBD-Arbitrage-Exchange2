@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { isValidRawFee, isZeroSponsorshipComponent, reconcileVerifiedCosts } from "../_shared/nbd-nbb-evidence-contract.ts";
 import { valueHistoricalGasFeeWithDependencies } from "../_shared/receipt-fee-valuation.ts";
 import { recordReceiptFeeWithDependencies } from "../_shared/receipt-fee-recorder.ts";
+import { TRANSFER_TOPIC } from "../robinhood-transaction-trace-attribution/transfer-attribution.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -13,7 +14,7 @@ const SOL_WALLET = "6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY";
 const RH_WALLET = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa".toLowerCase();
 const NBD_MINT = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
 const NBB_TOKEN = "0xfc786a3d29753aea901020c628e57354a1361690";
-const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952adf163c4a11628f55a4df523b3ef";
+
 const ZERO = "0x0000000000000000000000000000000000000000";
 const H = {
   "content-type": "application/json",
