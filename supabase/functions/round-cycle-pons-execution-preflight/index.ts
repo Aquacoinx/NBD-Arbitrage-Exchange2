@@ -162,7 +162,6 @@ Deno.serve(async (req: Request) => {
       estimated_total_pons_gas_units: (sellGasBig + buyGasBig).toString(),
       estimated_total_pons_gas_cost_wei: ((sellGasBig + buyGasBig) * gasPriceBig).toString(),
       gas_cost_usd: null, all_in_costs_confirmed: false, executable_route_confirmed: false,
-      market_price_source: "PonsFamily launchpad curve only",
       independent_nbb_or_usdg_market_reference_required: false,
       fee_breakdown_verified: true,
       unresolved: [
