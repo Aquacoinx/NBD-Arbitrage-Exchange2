@@ -105,10 +105,16 @@ Deno.serve(async(req:Request)=>{
   const isForward=stage==="forward",amount=u.searchParams.get(isForward?"nbd_amount":"nbb_amount")??"",roundTripId=u.searchParams.get("round_trip_id");
   if(!roundTripId)return reply({ok:false,error:"ROUND_TRIP_ID_REQUIRED"},400);
   if(!uuid(roundTripId))return reply({ok:false,error:"INVALID_ROUND_TRIP_ID"},400);
-  const query=await db("nbd_nbb_round_trips?id=eq."+roundTripId+"&select=id,queue_id,participant_user_id,status,initial_nbd_amount,forward_nbb_amount,forward_settled_at,forward_linkage_verified,return_quote_expires_at,return_quote_at&limit=1");
+  const query=await db("nbd_nbb_round_trips?id=eq."+roundTripId+"&select=id,round_trip_key,queue_id,participant_user_id,status,initial_nbd_amount,forward_nbb_amount,forward_settled_at,forward_linkage_verified,return_quote_expires_at,return_quote_at&limit=1");
   const trip=Array.isArray(query.data)?query.data[0]:null;
   if(!query.ok||!trip)return reply({ok:false,error:"ROUND_TRIP_LOOKUP_FAILED",status:query.status},404);
-  if(uid!=="internal_scheduler"&&trip.participant_user_id!==uid)return reply({ok:false,error:"ROUND_TRIP_NOT_OWNED_BY_USER"},403);
+  if(uid!=="internal_scheduler"){
+   if(String(trip.round_trip_key??"").startsWith("central-nbd-nbb-")){
+    const adminLookup=await db("nbd_nbb_round_trip_admin_registry?user_id=eq."+encodeURIComponent(uid)+"&is_active=eq.true&select=user_id,reviewer_role,is_active&limit=1");
+    const admins=Array.isArray(adminLookup.data)?adminLookup.data:[];
+    if(!adminLookup.ok||!canCreateCentralWalletRoundTrip(uid,admins))return reply({ok:false,error:"ACTIVE_PROJECT_ADMIN_REQUIRED_FOR_CENTRAL_WALLET_ROUND_TRIP",status:adminLookup.status},403);
+   }else if(trip.participant_user_id!==uid)return reply({ok:false,error:"ROUND_TRIP_NOT_OWNED_BY_USER"},403);
+  }
   if(isForward&&!canRequestForwardQuote({status:trip.status,plannedNbdAmount:String(trip.initial_nbd_amount),requestedNbdAmount:amount}))return reply({ok:false,error:"FORWARD_QUOTE_MUST_MATCH_PLANNED_INITIAL_NBD_AMOUNT"},409);
   const expiry=trip.return_quote_expires_at?Date.parse(String(trip.return_quote_expires_at)):NaN;
   const quoteAt=trip.return_quote_at?Date.parse(String(trip.return_quote_at)):NaN;
