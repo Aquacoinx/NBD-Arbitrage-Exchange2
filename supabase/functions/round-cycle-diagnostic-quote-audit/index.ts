@@ -2,8 +2,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54";
 import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
 import { validateBondingCurveEvidence, type BondingCurveSimulationEvidence } from "../_shared/bonding-curve-evidence.ts";
-import { createSolanaRpc, address } from "npm:@solana/kit@8.6.0";
-import { DynamicBondingCurveClient, SwapMode, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@3.0.0";
+import { Connection, PublicKey } from "npm:@solana/web3.js@1.98.4";
+import { DynamicBondingCurveClient, SwapMode, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
 const DBC_POOL="3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
@@ -96,9 +96,9 @@ async function collectBondingCurveSimulations(observations:any[]){
  const usdgRef=deriveMarketReference({observations},"USDG");
  const referenceMeta=(r:any)=>({reference_token_price_usd:r.price_usd,independent_reference_verified:r.verified===true,reference_source_count:r.source_count??0,source_quote_id:(r.sources??[]).map((x:any)=>typeof x==="string"?x:x.source+":"+x.source_quote_id).join("|")});
  try{
-  const solRpc=createSolanaRpc(SOL_RPC);
+  const solRpc=new Connection(SOL_RPC,"confirmed");
   const dbc=new DynamicBondingCurveClient(solRpc);
-  const poolAddress=address(DBC_POOL);
+  const poolAddress=new PublicKey(DBC_POOL);
   const found=await dbc.state.getPoolWithKind(poolAddress);
   if(!found)throw new Error("Meteora DBC pool account not found.");
   const virtualPool=found.virtualPool;
@@ -106,8 +106,8 @@ async function collectBondingCurveSimulations(observations:any[]){
   if(!config)throw new Error("Meteora DBC pool config not found.");
   const baseMint=String(virtualPool.poolState.baseMint),quoteMint=String(config.quoteMint);
   if(baseMint!==NBD||quoteMint!==USDC)throw new Error("Meteora DBC base/quote mint identity mismatch.");
-  const slot=await solRpc.getSlot({commitment:"confirmed"}).send();
-  const transferFees=await getSwapQuoteTransferFees(solRpc,config,{baseMint:address(NBD)});
+  const slot=await solRpc.getSlot("confirmed");
+  const transferFees=await getSwapQuoteTransferFees(solRpc,config,{baseMint:new PublicKey(NBD)});
   const inputRaw=300000n;
   const quote=dbc.pool.swapQuote2({virtualPool,config,swapBaseForQuote:false,amountIn:inputRaw,swapMode:SwapMode.ExactIn,currentPoint:BigInt(slot),slippageBps:50,...transferFees});
   if(typeof quote.outputAmount!=="bigint"||quote.outputAmount<=0n)throw new Error("Meteora DBC SDK returned no positive executable output.");
