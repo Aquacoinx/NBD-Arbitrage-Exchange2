@@ -84,6 +84,15 @@ jobs:
           supabase/functions/round-cycle-independent-market-reference-collector/index.ts
           supabase/functions/round-cycle-diagnostic-quote-audit/index.ts
 
+      - name: Type-check bounded live read-only bonding-curve verifier
+        run: deno check --node-modules-dir=auto review/prelaunch-bonding-curve-live-readonly.ts
+
+      - name: Verify current Meteora DBC and Pons V2 state with read-only RPC calls
+        run: >-
+          deno run --node-modules-dir=auto
+          --allow-net=api.mainnet-beta.solana.com,rpc.mainnet.chain.robinhood.com,repo.sourcify.dev,api.dexscreener.com,api.geckoterminal.com
+          review/prelaunch-bonding-curve-live-readonly.ts
+
   testnet-smoke:
     name: Read-only Robinhood Testnet and Solana Devnet smoke check
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
