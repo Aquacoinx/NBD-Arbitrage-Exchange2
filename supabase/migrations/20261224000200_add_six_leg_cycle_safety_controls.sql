@@ -261,11 +261,11 @@ begin
 
   select max_concurrent_cycles into v_max
     from arbitrage.queue_controls where singleton=true;
-  select count(distinct queue_id) into v_active
+  select count(distinct round_cycle_key) into v_active
     from arbitrage.round_cycle_asset_reservations
    where status in ('reserved','pending')
      and (status='pending' or expires_at>now())
-     and queue_id<>new.queue_id;
+     and round_cycle_key<>new.round_cycle_key;
   if v_active >= coalesce(v_max,1) then
     raise exception 'maximum_concurrent_round_cycles_reached';
   end if;
