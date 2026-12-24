@@ -55,8 +55,11 @@ export function calculateLeg1DbcPriceImpactBps(args: {
     const beforePrice = before * before;
     const afterPrice = after * after;
     const delta = afterPrice >= beforePrice ? afterPrice - beforePrice : beforePrice - afterPrice;
-    const bps = Number(delta * 10000n / beforePrice);
-    return Number.isSafeInteger(bps) && bps >= 0 ? bps : null;
+    // Preserve sub-basis-point curve movement: floor to 0.001 bps rather than
+    // truncating every impact below 1 bps to zero.
+    const bpsMilli = delta * 10000000n / beforePrice;
+    const bps = Number(bpsMilli) / 1000;
+    return Number.isFinite(bps) && bps >= 0 ? bps : null;
   } catch {
     return null;
   }
