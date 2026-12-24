@@ -112,14 +112,15 @@ async function verifyPonsV2Launch(){
  const curveFactory="0x"+String(factoryRaw).slice(-40);
  if(curveFactory.toLowerCase()!==PONS_V2_FACTORY.toLowerCase())throw new Error("Configured NBB curve is not wired to the official Pons V2 factory.");
  const data=encodeFunctionData({abi:ponsFactoryAbi,functionName:"getLaunchedToken",args:[NBB]});
- const decoded:any=decodeFunctionResult({abi:ponsFactoryAbi,functionName:"getLaunchedToken",data:await call(PONS_V2_FACTORY,data)});
+ const [recordRaw,baseFeeRaw,creatorTaxRaw]=await Promise.all([call(PONS_V2_FACTORY,data),call(CURVE,encodeFunctionData({abi,functionName:"feeBps"})),call(CURVE,encodeFunctionData({abi,functionName:"creatorTaxBps"}))]);
+ const decoded:any=decodeFunctionResult({abi:ponsFactoryAbi,functionName:"getLaunchedToken",data:recordRaw});
  const record=Array.isArray(decoded)&&decoded.length===1?decoded[0]:decoded;
  const field=(name:string,index:number)=>record?.[name]??record?.[index];
  const exists=field("exists",14)===true||BigInt(field("exists",14)??0)===1n;
  const token=String(field("token",0)??""),curve=String(field("curve",1)??""),pair=String(field("pairToken",4)??"");
  const phase=Number(BigInt(field("phase",10)??255));
  if(!exists||token.toLowerCase()!==NBB.toLowerCase()||curve.toLowerCase()!==CURVE.toLowerCase()||pair.toLowerCase()!==USDG.toLowerCase()||phase!==0)throw new Error("Pons V2 factory launch record does not prove NBB belongs to the configured live USDG curve.");
- return {factory:curveFactory,token,curve,pair_token:pair,phase,exists};
+ return {factory:curveFactory,token,curve,pair_token:pair,phase,exists,base_fee_bps:String(decodeFunctionResult({abi,functionName:"feeBps",data:baseFeeRaw})),creator_tax_bps:String(decodeFunctionResult({abi,functionName:"creatorTaxBps",data:creatorTaxRaw}))};
 }
 async function dec(a:string){return Number(BigInt(await call(a,encodeFunctionData({abi:erc,functionName:"decimals"}))));}
 function response(x:any,status=200){return new Response(JSON.stringify(x),{status,headers:H});}
@@ -265,15 +266,15 @@ function buildCostAudit(legs:any[],startUsdcRaw:string,finalUsdcRaw:string,relay
   const disclosed:any[]=[];
   if(q.provider==="Relay"){const d:any=relayById.get(q.id);for(const f of d?.disclosed_fee_items??[])disclosed.push({...f,classification:"PROVIDER_DISCLOSED_SEMANTICS_UNCONFIRMED"});}
   else if(q.provider==="Jupiter"){for(const f of q.fees??[])disclosed.push({raw_fee_field:f,currency:null,amount:null,amount_usd:null,classification:"UNPARSED_PROVIDER_FEE_FIELD"});}
-  else if(q.provider==="Pons eth_call")disclosed.push({classification:"NO_FEE_ITEMIZATION_RETURNED",amount_usd:null});
+  else if(q.provider==="Pons eth_call")disclosed.push({classification:"PONS_V2_QUOTE_SIDE_FEES_FROM_LAUNCHPAD_CURVE",currency_symbol:"USDG",base_fee_bps:q.pons_base_fee_bps??null,creator_tax_bps:q.pons_creator_tax_bps??null,fee_currency:q.pons_fee_currency??USDG,included_in_curve_output:true,deduct_again:false,exact_fee_amount_confirmed:false});
   const assetSymbol=(chain:number,address:string)=>{const a=String(address??"").toLowerCase();if(chain===SOL&&a===USDC.toLowerCase())return "USDC";if(chain===SOL&&a===NBD.toLowerCase())return "NBD";if(chain===RH&&a===NBB.toLowerCase())return "NBB";if(chain===RH&&a===USDG.toLowerCase())return "USDG";return "UNKNOWN";};const it=assetSymbol(q.input_chain_id,q.input_asset),ot=assetSymbol(q.output_chain_id,q.output_asset);
   const ia=Number(formatUnitsRaw(q.input_raw,q.input_decimals)),oa=Number(formatUnitsRaw(q.output_raw,q.output_decimals));
   const ip=prices[it]??null,op=prices[ot]??null,iv=ip===null?null:ia*ip,ov=op===null?null:oa*op,diff=iv===null||ov===null?null:iv-ov;
-  const pct=ot==="NBD"?2:ot==="NBB"?4:0;
+  const pct=ot==="NBD"?2:0;
   return {leg_id:q.id,provider:q.provider,input_asset:q.input_asset,input_amount:formatUnitsRaw(q.input_raw,q.input_decimals),input_amount_raw:q.input_raw,input_decimals:q.input_decimals,output_asset:q.output_asset,output_amount:formatUnitsRaw(q.output_raw,q.output_decimals),output_amount_raw:q.output_raw,output_decimals:q.output_decimals,reference_input_price_usd:ip,reference_output_price_usd:op,reference_input_value_usd:iv===null?null:iv.toFixed(8),reference_output_value_usd:ov===null?null:ov.toFixed(8),indicative_mark_to_market_difference_usd:diff===null?null:diff.toFixed(8),indicative_mark_to_market_loss_usd:diff===null?null:Math.max(0,diff).toFixed(8),user_stated_output_token_fee_assumption_pct:pct,assumed_fee_amount_output_tokens:pct?(oa*pct/100).toFixed(12):"0",assumed_fee_value_usd:pct&&op!==null?(oa*pct/100*op).toFixed(8):null,fee_assumption_note:pct?"User-stated 2% NBD / 4% NBB assumption shown only; not deducted because quote may already be net of token tax.":"No user-stated token fee assumption applies to this output asset.",quote_id:q.route_id??q.request_id??null,quote_time:q.quoted_at??null,quote_verified:q.quote_verified===true,disclosed_fee_items:disclosed,fee_inclusion_in_quote:"UNKNOWN_NOT_ADDED_AGAIN",cost_confirmation:"UNCONFIRMED"};
  });
  const delta=BigInt(finalUsdcRaw)-BigInt(startUsdcRaw);
- return {status:"PER_LEG_REFERENCE_VALUE_AUDIT_NOT_REALIZED_PNL",comparable_start_asset:"USDC",starting_usdc:formatUnitsRaw(startUsdcRaw,6),quoted_final_usdc:formatUnitsRaw(finalUsdcRaw,6),quoted_difference_usdc:formatUnitsRaw(delta.toString(),6),quote_difference_is_not_confirmed_profit:true,market_reference_status:marketStatus,reference_prices_usd:prices,reference_price_evidence:priceEvidence,legs:rows,relay_disclosed_fee_summary:relayDiagnostics,token_fee_assumptions:{NBD_output_transfer_fee_pct:2,NBB_output_transfer_fee_pct:4,source:"user-stated assumptions",counted_against_cycle_pnl:false,reason:"May already be reflected in quoted token output; shown separately to avoid double counting."},separately_deducted_fees_usd:"0",reason_no_fee_deduction:"Provider and token fee inclusion semantics are not independently confirmed, so no second deduction is applied.",unresolved_cost_categories:["Jupiter fee-field meaning and inclusion","Relay fee inclusion and settlement currency","Pons execution gas and curve transaction costs","wallet/network gas on all legs","bridge/relayer settlement and failure/refund costs","slippage between quote and execution","quote expiry and block movement","whether 2% NBD and 4% NBB are transfer taxes, swap taxes, or network gas"],all_in_costs_confirmed:false,read_only:true,execution_authorized:false};
+ return {status:"PER_LEG_REFERENCE_VALUE_AUDIT_NOT_REALIZED_PNL",comparable_start_asset:"USDC",starting_usdc:formatUnitsRaw(startUsdcRaw,6),quoted_final_usdc:formatUnitsRaw(finalUsdcRaw,6),quoted_difference_usdc:formatUnitsRaw(delta.toString(),6),quote_difference_is_not_confirmed_profit:true,market_reference_status:marketStatus,reference_prices_usd:prices,reference_price_evidence:priceEvidence,legs:rows,relay_disclosed_fee_summary:relayDiagnostics,token_fee_assumptions:{NBD_output_transfer_fee_pct:2,source:"user-stated NBD assumption",counted_against_cycle_pnl:false,reason:"May already be reflected in quoted token output; shown separately to avoid double counting."},separately_deducted_fees_usd:"0",reason_no_fee_deduction:"Provider and token fee inclusion semantics are not independently confirmed, so no second deduction is applied.",unresolved_cost_categories:["Jupiter fee-field meaning and inclusion","Relay fee inclusion and settlement currency","Pons execution gas and curve transaction costs","wallet/network gas on all legs","bridge/relayer settlement and failure/refund costs","slippage between quote and execution","quote expiry and block movement","whether the user-stated 2% NBD assumption is a transfer tax, swap tax, or network gas"],all_in_costs_confirmed:false,read_only:true,execution_authorized:false};
 }
 
 Deno.serve(async(req:Request)=>{
@@ -309,7 +310,7 @@ Deno.serve(async(req:Request)=>{
   const cMin=cRaw*9950n/10000n;
   const cProtected=decodeFunctionResult({abi,functionName:"sell",data:await call(CURVE,encodeFunctionData({abi,functionName:"sell",args:[bRaw,cMin,RW]}),RW)}) as bigint;
   if(cMin<=0n||cProtected<cMin)throw new Error("Pons sell protected minimum-output simulation failed.");
-  legs.push(normalize(stage,"Pons eth_call",RH,RH,NBB,USDG,bRaw.toString(),cRaw.toString(),"pons:"+CURVE+":block:"+blockNo+":sell",[],{observed_block:blockNo,diagnostic_only:true,min_output_raw:cMin.toString(),protected_output_raw:cProtected.toString(),slippage_bps:50,protected_minimum_output_passed:true,curve_launch_record:launchRecord}));
+  legs.push(normalize(stage,"Pons eth_call",RH,RH,NBB,USDG,bRaw.toString(),cRaw.toString(),"pons:"+CURVE+":block:"+blockNo+":sell",[],{observed_block:blockNo,diagnostic_only:true,min_output_raw:cMin.toString(),protected_output_raw:cProtected.toString(),slippage_bps:50,protected_minimum_output_passed:true,curve_launch_record:launchRecord,pons_base_fee_bps:launchRecord.base_fee_bps,pons_creator_tax_bps:launchRecord.creator_tax_bps,pons_fee_currency:USDG,pons_fee_inclusion:"charged on quote side and reflected in Pons curve output; do not deduct again"}));
   stage="return_usdg_to_nbb";
   const buyHex=await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,0n,RW]}),RW);
   const dRaw=decodeFunctionResult({abi,functionName:"buy",data:buyHex}) as bigint;
@@ -317,7 +318,7 @@ Deno.serve(async(req:Request)=>{
   const dMin=dRaw*9950n/10000n;
   const dProtected=decodeFunctionResult({abi,functionName:"buy",data:await call(CURVE,encodeFunctionData({abi,functionName:"buy",args:[cRaw,dMin,RW]}),RW)}) as bigint;
   if(dMin<=0n||dProtected<dMin)throw new Error("Pons buy protected minimum-output simulation failed.");
-  legs.push(normalize(stage,"Pons eth_call",RH,RH,USDG,NBB,cRaw.toString(),dRaw.toString(),"pons:"+CURVE+":block:"+blockNo+":buy",[],{observed_block:blockNo,diagnostic_only:true,min_output_raw:dMin.toString(),protected_output_raw:dProtected.toString(),slippage_bps:50,protected_minimum_output_passed:true,curve_launch_record:launchRecord}));
+  legs.push(normalize(stage,"Pons eth_call",RH,RH,USDG,NBB,cRaw.toString(),dRaw.toString(),"pons:"+CURVE+":block:"+blockNo+":buy",[],{observed_block:blockNo,diagnostic_only:true,min_output_raw:dMin.toString(),protected_output_raw:dProtected.toString(),slippage_bps:50,protected_minimum_output_passed:true,curve_launch_record:launchRecord,pons_base_fee_bps:launchRecord.base_fee_bps,pons_creator_tax_bps:launchRecord.creator_tax_bps,pons_fee_currency:USDG,pons_fee_inclusion:"charged on quote side and reflected in Pons curve output; do not deduct again"}));
   stage="return_nbb_to_nbd";const e=await relay(RH,SOL,RW,SW,NBB,NBD,dRaw.toString(),rk,stage);legs.push(e);
   if(!e.quote_verified)throw new Error("Relay return quote unavailable or wallet identity unverified.");
   if(Number(e.reported_output_currency?.chainId)!==SOL||String(e.reported_output_currency?.address??"").toLowerCase()!==NBD.toLowerCase())throw new Error("Relay return output token identity mismatch.");
