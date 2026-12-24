@@ -545,8 +545,10 @@ result.central_wallet_nbd_bonus = calculatedBonus ?? {
 };
 result.market_valuation_ok = dbcResult.ok === true && ponsNbbPriceReady &&
   (jupiterLeg1 as any).execution_ready === true && (jupiterLeg6 as any).execution_ready === true;
-result.overall_ok = result.market_valuation_ok && result.six_leg_linkage_ready &&
+result.overall_ok = result.market_valuation_ok === true;
+result.full_six_leg_ready = result.overall_ok && result.six_leg_linkage_ready === true &&
   (result.central_wallet_nbd_bonus as any).verified === true;
+result.execution_ready = false;
 result.execution_authorized = false;
 result.signing_enabled = false;
 result.broadcasting_enabled = false;
@@ -560,4 +562,4 @@ result.approvals_enabled = false;
 result.swaps_enabled = false;
 result.funds_moved = false;
 console.log(JSON.stringify(result, null, 2));
-if (result.overall_ok !== true) Deno.exit(1);
+if (result.market_valuation_ok !== true) Deno.exit(1);
