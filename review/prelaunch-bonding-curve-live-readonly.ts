@@ -1,11 +1,13 @@
-import { Connection, PublicKey, VersionedTransaction } from "npm:@solana/web3.js@1.98.4";
-import { DynamicBondingCurveClient, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import { Connection, PublicKey, Transaction, VersionedTransaction } from "npm:@solana/web3.js@1.98.4";
+import { DynamicBondingCurveClient, getSwapQuoteTransferFees, SwapMode } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import { calculateLeg1DbcPriceImpactBps, validateLeg1DbcEvidence } from "../supabase/functions/_shared/leg1-dbc-evidence.ts";
 import BN from "npm:bn.js@5.2.1";
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
 
 const SOL_RPC = "https://api.mainnet-beta.solana.com";
 const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
 const DBC_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
+const DBC_PROGRAM = "dbcij3LWUppWqq96dh6gJWwBifmcgFLSB5D4DuSMaqN";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const NBD = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
 const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
@@ -144,11 +146,104 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
   }
 }
 
+
+async function directDbcExactIn(
+  connection: Connection,
+  client: any,
+  poolKey: PublicKey,
+  owner: PublicKey,
+  virtualPool: any,
+  config: any,
+  amountRaw: string,
+  direction: "USDC_TO_NBD" | "NBD_TO_USDC",
+  currentPoint: number,
+  activationType: number,
+  slot: number,
+) {
+  const swapBaseForQuote = direction === "NBD_TO_USDC";
+  const quote: any = client.pool.swapQuote2({
+    virtualPool, config, swapBaseForQuote, swapMode: SwapMode.ExactIn,
+    amountIn: new BN(amountRaw), slippageBps: 50, hasReferral: false,
+    currentPoint: new BN(String(currentPoint)),
+  });
+  assert(quote?.outputAmount != null && quote?.minimumAmountOut != null && quote?.nextSqrtPrice != null,
+    `DBC ${direction} ExactIn quote omitted required fields`);
+  const outputRaw = BigInt(quote.outputAmount.toString());
+  const minimumOutputRaw = BigInt(quote.minimumAmountOut.toString());
+  assert(outputRaw > 0n && minimumOutputRaw > 0n && minimumOutputRaw < outputRaw,
+    `DBC ${direction} minimum-output protection invalid`);
+  const amountLeft = BigInt(quote.amountLeft?.toString?.() ?? "0");
+  assert(amountLeft === 0n, `DBC ${direction} exact-input quote left unfilled input`);
+
+  const preTradeSqrtPrice = String(virtualPool.poolState.sqrtPrice ?? "");
+  const priceImpactBps = calculateLeg1DbcPriceImpactBps({
+    direction, pre_trade_sqrt_price: preTradeSqrtPrice,
+    post_trade_sqrt_price: quote.nextSqrtPrice.toString(),
+  });
+  const built = await client.pool.swap2({
+    pool: poolKey, owner, payer: owner, amountIn: new BN(amountRaw),
+    minimumAmountOut: quote.minimumAmountOut, swapBaseForQuote,
+    swapMode: SwapMode.ExactIn, referralTokenAccount: null,
+  });
+  assert(Array.isArray(built?.instructions) && built.instructions.length > 0,
+    `DBC ${direction} unsigned swap instructions missing`);
+  const latest = await connection.getLatestBlockhash("confirmed");
+  const transaction = new Transaction({ feePayer: owner, recentBlockhash: latest.blockhash })
+    .add(...built.instructions);
+  const serialized = transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
+  let binary = "";
+  for (const byte of serialized) binary += String.fromCharCode(byte);
+  const simulated = await solanaRpc("simulateTransaction", [btoa(binary), {
+    encoding: "base64", commitment: "confirmed", sigVerify: false,
+    replaceRecentBlockhash: true, innerInstructions: false,
+  }]);
+  const simulation = {
+    ok: simulated?.value?.err === null,
+    error: simulated?.value?.err ?? null,
+    units_consumed: simulated?.value?.unitsConsumed ?? null,
+    logs: simulated?.value?.logs ?? [],
+    signature_verification: false,
+  };
+  const buy = direction === "USDC_TO_NBD";
+  const evidence = {
+    direction, pool_address: DBC_POOL, base_mint: NBD, quote_mint: USDC,
+    input_mint: buy ? USDC : NBD, output_mint: buy ? NBD : USDC,
+    input_raw: amountRaw, output_raw: outputRaw.toString(),
+    minimum_output_raw: minimumOutputRaw.toString(),
+    input_decimals: 6, output_decimals: 6, price_impact_bps: priceImpactBps,
+    price_impact_source: "pre_trade_vs_post_trade_sqrt_price_curve_movement",
+    trading_fee_raw: quote.tradingFee?.toString?.() ?? "",
+    protocol_fee_raw: quote.protocolFee?.toString?.() ?? "",
+    referral_fee_raw: quote.referralFee?.toString?.() ?? "",
+    observed_at: new Date().toISOString(), slot, current_point: currentPoint,
+    activation_type: activationType, simulation_ok: simulation.ok,
+    unsigned_transaction_built: true, sdk_quote_succeeded: true,
+  };
+  const validation = validateLeg1DbcEvidence(evidence, {
+    direction, input_raw: amountRaw, max_age_seconds: 60, max_slippage_bps: 50,
+  });
+  return {
+    direction, input_raw: amountRaw, output_raw: outputRaw.toString(),
+    minimum_output_raw: minimumOutputRaw.toString(),
+    trading_fee_raw: evidence.trading_fee_raw,
+    protocol_fee_raw: evidence.protocol_fee_raw,
+    referral_fee_raw: evidence.referral_fee_raw,
+    price_impact_bps: priceImpactBps,
+    pre_trade_sqrt_price: preTradeSqrtPrice,
+    next_sqrt_price: quote.nextSqrtPrice.toString(),
+    amount_left_raw: amountLeft.toString(),
+    transaction_instruction_count: built.instructions.length,
+    simulation, validation, verified: validation.verified,
+  };
+}
+
 const dbcResult: Record<string, unknown> = {};
 try {
   const connection = new Connection(SOL_RPC, "confirmed");
   const client = new DynamicBondingCurveClient(connection);
   const poolKey = new PublicKey(DBC_POOL);
+  const poolAccount = await connection.getAccountInfo(poolKey, "confirmed");
+  assert(poolAccount && poolAccount.owner.toBase58() === DBC_PROGRAM, "Configured DBC pool account owner mismatch.");
   const found = await client.state.getPoolWithKind(poolKey);
   assert(found, "Configured Meteora DBC pool account not found.");
   const virtualPool = found.virtualPool;
@@ -195,7 +290,21 @@ try {
   assert(outputRaw > 0n, "Meteora DBC SDK returned non-positive output.");
   assert(minimumOutputRaw > 0n && minimumOutputRaw < outputRaw, "Meteora DBC SDK returned invalid minimum output.");
   dbcResult.ok = true;
+  const buyExactIn = await directDbcExactIn(connection, client, poolKey, new PublicKey(SOL_WALLET), virtualPool, config, inputRaw.toString(), "USDC_TO_NBD", Number(currentPoint), activationType, slot);
+  assert(buyExactIn.verified, "Direct DBC USDC-to-NBD exact-input simulation or validation failed: " + JSON.stringify(buyExactIn.validation));
+  const nbdWalletBalanceRaw = await solanaTokenBalance(NBD);
+  assert(nbdWalletBalanceRaw >= BigInt(buyExactIn.output_raw), "Central wallet NBD balance is insufficient to simulate the matched reverse DBC exact-input size.");
+  const sellExactIn = await directDbcExactIn(connection, client, poolKey, new PublicKey(SOL_WALLET), virtualPool, config, buyExactIn.output_raw, "NBD_TO_USDC", Number(currentPoint), activationType, slot);
+  assert(sellExactIn.verified, "Direct DBC NBD-to-USDC exact-input simulation or validation failed: " + JSON.stringify(sellExactIn.validation));
   Object.assign(dbcResult, {
+    direct_exact_in: {
+      source: "Meteora Dynamic Bonding Curve SDK 2.0.1; unsigned simulateTransaction only",
+      buy_usdc_to_nbd: buyExactIn,
+      sell_nbd_to_usdc: sellExactIn,
+      matched_size: { buy_input_usdc_raw: inputRaw.toString(), buy_output_nbd_raw: buyExactIn.output_raw, sell_input_nbd_raw: sellExactIn.input_raw, sell_output_usdc_raw: sellExactIn.output_raw, reverse_input_matches_buy_output: sellExactIn.input_raw === buyExactIn.output_raw },
+      both_directions_verified: buyExactIn.verified && sellExactIn.verified,
+      signing_enabled: false, broadcasting_enabled: false,
+    },
     pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
     slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
     activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
