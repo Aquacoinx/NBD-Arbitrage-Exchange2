@@ -412,7 +412,9 @@ try {
     sell: { input_nbb_raw: sellInput.toString(), output_usdg_raw: sellOutputRaw, minimum_usdg_out_raw: sellMinimumOutputRaw, gas_estimate: sellGasEstimate, simulation_status: sellSimulationStatus, price_impact_bps: sellImpactBps, price_impact_source: "same_pons_curve_small_trade_reference" },
     buy: { input_usdg_raw: linkedBuyInput.toString(), output_nbb_raw: buyOutputRaw, minimum_nbb_out_raw: buyMinimumOutputRaw, gas_estimate: buyGasEstimate, simulation_status: buySimulationStatus, price_impact_bps: buyImpactBps, price_impact_source: "same_pons_curve_small_trade_reference" },
     usdg_handoff: { leg3_output_raw: sellOutputRaw, leg4_input_raw: linkedBuyInput.toString(), exact_match: handoffExact },
-    execution_ready: sellSimulationStatus === "read_only_protected_min_output_simulation_passed" && buySimulationStatus === "read_only_linked_protected_min_output_simulation_passed" && handoffExact,
+    pons_quotes_ready: sellSimulationStatus === "read_only_protected_min_output_simulation_passed" && buySimulationStatus === "read_only_linked_protected_min_output_simulation_passed" && handoffExact,
+    execution_ready: false,
+    execution_authorized: false,
     state_mutation: false
   });
 } catch (error) {
@@ -482,7 +484,7 @@ result.pons_nbb_usdg_valuation = {
   buy_validation: ponsBuyValidation,
   external_price_sources_required: false,
   usd_conversion_claimed: false,
-  fee_breakdown_verified: false,
+  fee_breakdown_verified: (ponsResult as any).fee_breakdown?.verified === true,
   readiness_note: "PonsFamily exact-size prices and impacts are calculated; valuation remains blocked until on-chain fee getter evidence is verified."
 };
 result.valuation_gates = {
