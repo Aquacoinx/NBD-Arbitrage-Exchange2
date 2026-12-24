@@ -2,6 +2,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54";
 import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
 import { validateBondingCurveEvidence, type BondingCurveSimulationEvidence } from "../_shared/bonding-curve-evidence.ts";
+import { inspectRelayQuoteSteps } from "../_shared/relay-readonly-step-inspection.ts";
+import { checkRelayQuoteDirection } from "../_shared/relay-quote-direction.ts";
 import { Connection, PublicKey } from "npm:@solana/web3.js@1.98.4";
 import { DynamicBondingCurveClient, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
 import BN from "npm:bn.js@5.2.1";
@@ -81,8 +83,31 @@ async function jup(input:string,output:string,amount:string,key:string,id:string
  if(!validation.verified)q.error="Jupiter wallet-bound order failed validation: "+validation.failedChecks.join(",");
  return q;
 }
-function relayOut(b:any){const a=[b?.details?.currencyOut?.amount,b?.quote?.currencyOut?.amount,b?.details?.amountOut,b?.amountOut,...(b?.steps??[]).flatMap((s:any)=>(s?.items??[]).map((i:any)=>i?.data?.amountOut))];const x=a.find(v=>v!==null&&v!==undefined);return x===undefined?null:String(x);}
-async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,oa:string,amount:string,key:string,id:string){if(!key)throw new Error("RELAY_API_KEY secret missing");const r=await fetch("https://api.relay.link/quote/v2",{method:"POST",headers:{"content-type":"application/json","accept":"application/json","x-api-key":key},body:JSON.stringify({user,recipient,originChainId:oc,destinationChainId:dc,originCurrency:ia,destinationCurrency:oa,amount,tradeType:"EXACT_INPUT"}),signal:AbortSignal.timeout(25000)});const b:any=await r.json().catch(()=>({})),out=relayOut(b),co=b?.details?.currencyOut??b?.quote?.currencyOut??b?.metadata?.currencyOut??b?.details?.route?.quoted?.destination?.outputCurrency??b?.route?.quoted?.destination?.outputCurrency??null,c=co?.currency??co?.token??co,rid=b.requestId??b.quoteId??null;const q=normalize(id,"Relay",oc,dc,ia,oa,amount,out??"0",rid,b.fees??b.details?.fees,{http_status:r.status,request_id:rid,steps_found:b.steps?.length??0,reported_output_currency:c?{chainId:c.chainId??c.chain_id??null,address:c.address??c.contractAddress??c.mint??null,symbol:c.symbol??null,decimals:c.decimals??null}:null,relay_response_keys:Object.keys(b??{}),relay_details_keys:Object.keys(b?.details??{}),relay_details_diagnostics:{totalImpact:b?.details?.totalImpact??null,swapImpact:b?.details?.swapImpact??null,expandedPriceImpact:b?.details?.expandedPriceImpact??null,rate:b?.details?.rate??null,slippageTolerance:b?.details?.slippageTolerance??null,timeEstimate:b?.details?.timeEstimate??null,isFixedRate:b?.details?.isFixedRate??null,marketRateCharge:b?.details?.marketRateCharge??null,operation:b?.details?.operation??null,route_summary:b?.details?.route?{keys:Object.keys(b.details.route),quoted:b.details.route.quoted??null}:null},relay_party_identity:{requested_user:user,requested_recipient:recipient,reported_sender:b?.details?.sender??null,reported_recipient:b?.details?.recipient??null,sender_match:b?.details?.sender?String(b.details.sender).toLowerCase()===String(user).toLowerCase():null,recipient_match:b?.details?.recipient?String(b.details.recipient).toLowerCase()===String(recipient).toLowerCase():null},relay_currency_out_keys:Object.keys(co??{}),relay_step_item_keys:(b?.steps??[]).flatMap((s:any)=>(s?.items??[]).map((i:any)=>Object.keys(i?.data??{}))).slice(0,4),quote_found:r.ok&&(b.steps?.length??0)>0&&!!out,error:r.ok?(out?null:"No recognized output amount"):String(b.message??b.error?.message??"Relay request failed").slice(0,300)});const senderMatch=b?.details?.sender?String(b.details.sender).toLowerCase()===String(user).toLowerCase():null,recipientMatch=b?.details?.recipient?String(b.details.recipient).toLowerCase()===String(recipient).toLowerCase():null;q.relay_party_identity_verified=senderMatch===true&&recipientMatch===true;q.quote_verified=!!(r.ok&&out&&rid&&(b.steps?.length??0)>0&&BigInt(out)>0n&&q.relay_party_identity_verified);if(r.ok&&out&&(!q.relay_party_identity_verified))q.error="Relay quote party identity not verified: expected details.sender and details.recipient to match the requested wallets.";return q;}
+function sameRelayAddress(chainId:number,actual:unknown,expected:string){
+ if(typeof actual!=="string")return false;
+ return chainId===RH?actual.toLowerCase()===expected.toLowerCase():actual===expected;
+}
+async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,oa:string,amount:string,key:string,id:string){
+ if(!key)throw new Error("RELAY_API_KEY secret missing");
+ const r=await fetch("https://api.relay.link/quote/v3",{method:"POST",headers:{"content-type":"application/json","accept":"application/json","x-api-key":key},body:JSON.stringify({user,recipient,originChainId:oc,destinationChainId:dc,originCurrency:ia,destinationCurrency:oa,amount,tradeType:"EXACT_INPUT",subsidizeFees:false}),signal:AbortSignal.timeout(25000)});
+ const b:any=await r.json().catch(()=>({}));
+ const details=b?.details??{},input=details?.currencyIn??{},output=details?.currencyOut??{};
+ const inputCurrency=input?.currency??{},outputCurrency=output?.currency??{};
+ const inputRaw=input?.amount==null?null:String(input.amount),out=output?.amount==null?null:String(output.amount);
+ const rid=typeof b?.requestId==="string"?b.requestId:null,steps=Array.isArray(b?.steps)?b.steps.length:0;
+ const directionCheck=checkRelayQuoteDirection(b,{originChainId:oc,destinationChainId:dc,inputToken:ia,outputToken:oa},amount);
+ const stepInspection=inspectRelayQuoteSteps(b?.steps,rid);
+ const outputValid=out!==null&&/^\\d+$/.test(out)&&BigInt(out)>0n;
+ const quoteFound=r.ok&&steps>0&&outputValid;
+ const quoteVerified=quoteFound&&directionCheck.valid&&stepInspection.valid;
+ const q=normalize(id,"Relay",oc,dc,ia,oa,amount,out??"0",rid,b?.fees??details?.fees,{http_status:r.status,request_id:rid,steps_found:steps,input_amount_raw:inputRaw,input_amount_matches_request:inputRaw===amount,reported_output_currency:{chainId:outputCurrency?.chainId??null,address:outputCurrency?.address??null,symbol:outputCurrency?.symbol??null,decimals:outputCurrency?.decimals??null},reported_input_currency:{chainId:inputCurrency?.chainId??null,address:inputCurrency?.address??null,symbol:inputCurrency?.symbol??null,decimals:inputCurrency?.decimals??null},direction_check:directionCheck,step_inspection:stepInspection,quote_expires_at:details?.quoteExpiresAt??null,transaction_payload_received:stepInspection.steps.some((x:any)=>x.payload_present),transaction_submitted:false});
+ q.quote_found=quoteFound;q.quote_verified=quoteVerified;
+ if(!r.ok)q.error=String(b?.message??b?.error?.message??"Relay v3 request failed").slice(0,400);
+ else if(!directionCheck.valid)q.error="Relay v3 returned a mismatched chain, token, or input amount: "+directionCheck.mismatches.join(",");
+ else if(!stepInspection.valid)q.error="Relay v3 transaction payload inspection failed: "+String(stepInspection.reason);
+ else if(!outputValid)q.error="Relay v3 output amount is missing or invalid.";
+ return q;
+}
 async function rpc(m:string,p:any[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:m,params:p}),signal:AbortSignal.timeout(20000)});const b:any=await r.json().catch((e:any)=>({parse_error:String(e)}));if(!r.ok||b.error){const er=b.error??{};const tx=p?.[0]??{};throw new Error(JSON.stringify({rpc_method:m,http_status:r.status,rpc_code:er.code??null,rpc_message:er.message??"RH RPC failure",rpc_data:er.data??null,call_to:tx.to??null,call_from:tx.from??null,call_selector:typeof tx.data==="string"?tx.data.slice(0,10):null,block_tag:p?.[1]??null}));}return b.result;}
 async function call(to:string,data:string,from?:string){return rpc("eth_call",[from?{to,data,from}:{to,data},"latest"]);}
 async function dec(a:string){return Number(BigInt(await call(a,encodeFunctionData({abi:erc,functionName:"decimals"}))));}
