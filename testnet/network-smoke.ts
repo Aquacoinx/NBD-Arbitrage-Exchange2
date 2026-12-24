@@ -1,5 +1,6 @@
-const RH_RPC = Deno.env.get("RH_TESTNET_RPC_URL") ?? "https://rpc.testnet.chain.robinhood.com";
-const SOLANA_RPC = Deno.env.get("SOLANA_DEVNET_RPC_URL") ?? "https://api.devnet.solana.com";
+const runtime = (globalThis as unknown as { Deno: { env: { get(name: string): string | undefined } } }).Deno;
+const RH_RPC = runtime.env.get("RH_TESTNET_RPC_URL") ?? "https://rpc.testnet.chain.robinhood.com";
+const SOLANA_RPC = runtime.env.get("SOLANA_DEVNET_RPC_URL") ?? "https://api.devnet.solana.com";
 
 async function jsonRpc(url: string, method: string, params: unknown[] = []) {
   const response = await fetch(url, {
