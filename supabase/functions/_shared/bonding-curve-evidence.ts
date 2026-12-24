@@ -18,9 +18,13 @@ export interface BondingCurveSimulationEvidence {
   token_identity_verified: boolean;
   pool_identity_verified: boolean;
   quote_identity_verified: boolean;
-  independent_reference_verified: boolean;
+  /** Both prices are derived from this protocol-native curve, never an external market. */
+  native_curve_price_verified: boolean;
+  /** Fee amounts are already reflected in output_raw and are separately evidenced. */
+  fee_evidence_verified: boolean;
+  minimum_output_raw: string;
+  price_impact_bps: number;
   source_quote_id: string;
-  reference_source_count: number;
 }
 
 export interface BondingCurveValidation {
@@ -65,15 +69,25 @@ export function validateBondingCurveEvidence(
   }
   const expectedMethod = expected.protocol === "meteora_dbc" ? "meteora_dbc_sdk" : "pons_v2_eth_call";
   if (evidence.simulation_method !== expectedMethod || evidence.simulation_succeeded !== true) failed_checks.push("PROTOCOL_NATIVE_SIMULATION_REQUIRED");
-  if (evidence.independent_reference_verified !== true ||
+  if (evidence.native_curve_price_verified !== true ||
       !finitePositive(evidence.reference_token_price_usd) ||
       !finitePositive(evidence.quote_token_price_usd) ||
-      typeof evidence.source_quote_id !== "string" || !evidence.source_quote_id.trim() || !Number.isInteger(evidence.reference_source_count) || evidence.reference_source_count < 2) failed_checks.push("FRESH_INDEPENDENT_REFERENCE_REQUIRED");
+      typeof evidence.source_quote_id !== "string" || !evidence.source_quote_id.trim()) {
+    failed_checks.push("NATIVE_CURVE_PRICE_REQUIRED");
+  }
+  if (!positiveRaw(evidence.minimum_output_raw) ||
+      !positiveRaw(evidence.output_raw) ||
+      BigInt(evidence.minimum_output_raw) >= BigInt(evidence.output_raw)) {
+    failed_checks.push("PROTECTED_MINIMUM_OUTPUT_REQUIRED");
+  }
+  if (evidence.fee_evidence_verified !== true) failed_checks.push("PROTOCOL_FEE_EVIDENCE_REQUIRED");
+  if (!Number.isFinite(evidence.price_impact_bps) || evidence.price_impact_bps < 0 ||
+      evidence.price_impact_bps > 10000) failed_checks.push("CURVE_PRICE_IMPACT_REQUIRED");
 
   const observed = Date.parse(evidence.observed_at);
   const now = expected.now_ms ?? Date.now();
   const ageSeconds = Number.isFinite(observed) ? (now - observed) / 1000 : Infinity;
-  if (ageSeconds < 0 || ageSeconds > (expected.max_age_seconds ?? 600) ||
+  if (ageSeconds < 0 || ageSeconds > (expected.max_age_seconds ?? 60) ||
       (typeof evidence.state_slot_or_block !== "string" || !evidence.state_slot_or_block.trim())) failed_checks.push("FRESH_CHAIN_STATE_REQUIRED");
 
   let inputValue: number | null = null;
@@ -89,7 +103,7 @@ export function validateBondingCurveEvidence(
     inputValue = input * evidence.quote_token_price_usd;
     outputValue = output * evidence.reference_token_price_usd;
     effectivePrice = output > 0 ? inputValue / output : null;
-    impact = inputValue > 0 ? ((inputValue - outputValue) / inputValue) * 100 : null;
+    impact = Number.isFinite(evidence.price_impact_bps) ? evidence.price_impact_bps / 100 : null;
     if (![inputValue, outputValue, effectivePrice, impact].every(Number.isFinite) ||
         inputValue <= 0 || outputValue <= 0) {
       failed_checks.push("FINITE_EXECUTION_METRICS_REQUIRED");
