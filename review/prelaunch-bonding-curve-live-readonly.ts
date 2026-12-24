@@ -82,17 +82,29 @@ try {
     virtualPool, config, swapBaseForQuote: false, amountIn: new BN(inputRaw.toString()),
     currentPoint: new BN(String(currentPoint)), slippageBps: 50, ...transferFees
   });
-  assert(BigInt(String(quote.outputAmount)) > 0n, "Meteora DBC SDK returned non-positive output.");
-  assert(BigInt(String(quote.minimumAmountOut)) > 0n, "Meteora DBC SDK returned non-positive min output.");
+  const quoteFields = quote as unknown as Record<string, unknown>;
+  const quoteRaw = (key: string) => {
+    const value = quoteFields[key];
+    assert(typeof value === "string" || typeof value === "number" || typeof value === "bigint", `Meteora SDK quote field missing or invalid: ${key}`);
+    return BigInt(value);
+  };
+  const outputRaw = quoteRaw("outputAmount");
+  const minimumOutputRaw = quoteRaw("minimumAmountOut");
+  const actualInputRaw = quoteRaw("actualInputAmount");
+  const tradingFeeRaw = quoteRaw("tradingFee");
+  const protocolFeeRaw = quoteRaw("protocolFee");
+  const referralFeeRaw = quoteRaw("referralFee");
+  assert(outputRaw > 0n, "Meteora DBC SDK returned non-positive output.");
+  assert(minimumOutputRaw > 0n && minimumOutputRaw < outputRaw, "Meteora DBC SDK returned invalid minimum output.");
   dbcResult.ok = true;
   Object.assign(dbcResult, {
     pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
     slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
     activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
-    input_raw: inputRaw.toString(), output_raw: String(quote.outputAmount),
-    minimum_output_raw: String(quote.minimumAmountOut), actual_input_raw: String(quote.actualInputAmount),
-    trading_fee_raw: String(quote.tradingFee), protocol_fee_raw: String(quote.protocolFee),
-    referral_fee_raw: String(quote.referralFee), current_epoch: transferFees.currentEpoch?.toString() ?? null,
+    input_raw: inputRaw.toString(), output_raw: outputRaw.toString(),
+    minimum_output_raw: minimumOutputRaw.toString(), actual_input_raw: actualInputRaw.toString(),
+    trading_fee_raw: tradingFeeRaw.toString(), protocol_fee_raw: protocolFeeRaw.toString(),
+    referral_fee_raw: referralFeeRaw.toString(), current_epoch: transferFees.currentEpoch?.toString() ?? null,
     transfer_hook_pool: found.isTransferHookPool
   });
 } catch (error) {
