@@ -139,7 +139,8 @@ async function loadMarketReferenceSnapshot(){
  const expected=[
   {symbol:"NBD",chain:SOL,address:NBD.toLowerCase()},
   {symbol:"NBB",chain:RH,address:NBB.toLowerCase()},
-  {symbol:"USDG",chain:RH,address:USDG.toLowerCase()}
+  {symbol:"USDG",chain:RH,address:USDG.toLowerCase()},
+   {symbol:"USDC",chain:SOL,address:USDC.toLowerCase()}
  ];
  const selected:any[]=[];
  for(const t of expected){
@@ -171,7 +172,7 @@ async function loadMarketReferenceSnapshot(){
  });
  if(curveChecks.some(x=>!x.verified))blockers.push("One or more bonding-curve executable-size simulations are missing or failed.");
 
- return {ok:true,status:"reference_snapshot_only",read_only:true,independent_attestation:false,executable_quotes:false,checked_at:new Date().toISOString(),minimum_liquidity_usd:null,minimum_volume_24h_usd:null,prelaunch_policy:"BONDING_CURVE_SIMULATION_REQUIRED_VOLUME_DEFERRED_UNTIL_POST_LAUNCH",observations:selected,bonding_curve_checks:curveChecks,post_launch_volume_monitoring:{enabled:true,applies_when:"POST_LAUNCH",minimum_volume_24h_usd:100,volume_is_not_a_prelaunch_swap_eligibility_requirement:true,observations:selected.map((x:any)=>({token:x.token,source:x.source,volume_24h_usd:x.volume_24h_usd,transactions_24h:x.transactions_24h}))},blockers};
+ return {ok:true,status:"reference_snapshot_only",read_only:true,independent_attestation:false,executable_quotes:false,checked_at:new Date().toISOString(),minimum_liquidity_usd:null,minimum_volume_24h_usd:null,prelaunch_policy:"BONDING_CURVE_SIMULATION_REQUIRED_VOLUME_DEFERRED_UNTIL_POST_LAUNCH",observations:selected,bonding_curve_simulation_evidence:curveEvidence,bonding_curve_checks:curveChecks,prelaunch_validation_passed:blockers.length===0&&curveChecks.every((x:any)=>x.verified),post_launch_volume_monitoring:{enabled:true,applies_when:"POST_LAUNCH",minimum_volume_24h_usd:100,volume_is_not_a_prelaunch_swap_eligibility_requirement:true,observations:selected.map((x:any)=>({token:x.token,source:x.source,volume_24h_usd:x.volume_24h_usd,transactions_24h:x.transactions_24h}))},blockers};
 }
 function relayFeeDiagnostics(legs:any[]){
  const categories=["gas","relayer","relayerGas","relayerService","app","subsidized"];
@@ -216,9 +217,10 @@ Deno.serve(async(req:Request)=>{
  const legs:any[]=[];let stage="starting",allowanceReadiness:any=null,market:any={ok:false,status:"unavailable"};
  try{
   stage="market_reference_snapshot";market=await loadMarketReferenceSnapshot();
+  if(market.prelaunch_validation_passed!==true)return response({ok:false,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:"PRELAUNCH_BONDING_CURVE_EVIDENCE_BLOCKED",read_only:true,diagnostic_only:true,market_reference_snapshot:market,execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});
   const raw=BigInt(Math.round(usd*1e6)).toString(),jk=Deno.env.get("JUPITER_API_KEY")??"",rk=Deno.env.get("RELAY_API_KEY")??"";
   stage="entry_usdc_to_nbd";const a=await jup(USDC,NBD,raw,jk,stage,market);legs.push(a);
-  if(leg1Only)return response({ok:a.quote_verified,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:a.quote_verified?"LEG1_WALLET_ORDER_SIMULATED_DIAGNOSTIC_ONLY":"LEG1_WALLET_ORDER_NOT_VERIFIED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,leg1:a,checks:{central_wallet_taker_bound:a.taker_wallet===SW,unsigned_order_constructed:a.wallet_order_constructed===true,minimum_output_buffer_verified:a.wallet_order_validation?.failedChecks?.includes("POSITIVE_MINIMUM_OUTPUT_BUFFER_REQUIRED")===false,slippage_verified:a.wallet_order_validation?.failedChecks?.includes("POSITIVE_SLIPPAGE_BPS_REQUIRED")===false,output_usd_value_verified:a.wallet_order_validation?.failedChecks?.includes("POSITIVE_OUTPUT_USD_VALUE_REQUIRED")===false,read_only_simulation_passed:a.read_only_simulation?.ok===true,failed_checks:a.wallet_order_validation?.failedChecks??[]},execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});
+  if(leg1Only)return response({ok:a.quote_verified&&market.prelaunch_validation_passed===true,evaluator:"round_cycle_diagnostic_quote_audit",version:6,status:a.quote_verified&&market.prelaunch_validation_passed===true?"LEG1_WALLET_ORDER_SIMULATED_DIAGNOSTIC_ONLY":"LEG1_WALLET_ORDER_NOT_VERIFIED",read_only:true,diagnostic_only:true,amount_usdc:usd,market_reference_snapshot:market,leg1:a,checks:{central_wallet_taker_bound:a.taker_wallet===SW,unsigned_order_constructed:a.wallet_order_constructed===true,minimum_output_buffer_verified:a.wallet_order_validation?.failedChecks?.includes("POSITIVE_MINIMUM_OUTPUT_BUFFER_REQUIRED")===false,slippage_verified:a.wallet_order_validation?.failedChecks?.includes("POSITIVE_SLIPPAGE_BPS_REQUIRED")===false,output_usd_value_verified:a.wallet_order_validation?.failedChecks?.includes("POSITIVE_OUTPUT_USD_VALUE_REQUIRED")===false,read_only_simulation_passed:a.read_only_simulation?.ok===true,failed_checks:a.wallet_order_validation?.failedChecks??[]},execution_authorized:false,trading_enabled:false,signing_enabled:false,broadcasting_enabled:false,approvals_enabled:false,swaps_enabled:false,funds_moved:false});
   if(!a.quote_verified)throw new Error("Jupiter entry wallet-bound order or unsigned simulation failed.");
   stage="entry_nbd_to_nbb";const b=await relay(SOL,RH,SW,RW,NBD,NBB,a.output_raw,rk,stage);legs.push(b);
   if(!b.quote_verified)throw new Error("Relay entry quote unavailable or wallet identity unverified.");
