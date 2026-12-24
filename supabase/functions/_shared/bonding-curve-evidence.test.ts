@@ -3,12 +3,12 @@ import { validateBondingCurveEvidence, type BondingCurveSimulationEvidence } fro
 
 const base: BondingCurveSimulationEvidence = {
   protocol: "meteora_dbc", pool_address: "PoolA", token_address: "NBD", quote_token_address: "USDC",
-  input_raw: "300000", output_raw: "28000000", input_decimals: 6, output_decimals: 6,
+  input_raw: "300000", output_raw: "28000000", minimum_output_raw: "27860000", input_decimals: 6, output_decimals: 6,
   reference_token_price_usd: 0.0000105, quote_token_price_usd: 1,
   observed_at: "2026-12-24T10:00:00.000Z", state_slot_or_block: "123456",
   simulation_method: "meteora_dbc_sdk", simulation_succeeded: true,
   token_identity_verified: true, pool_identity_verified: true, quote_identity_verified: true,
-  independent_reference_verified: true, source_quote_id: "independent-ref-1+2", reference_source_count: 2,
+  native_curve_price_verified: true, fee_evidence_verified: true, price_impact_bps: 35, source_quote_id: "native-curve-quote-1",
 };
 const expected = { protocol:"meteora_dbc" as const, pool_address:"PoolA", token_address:"NBD", quote_token_address:"USDC", now_ms:Date.parse("2026-12-24T10:01:00.000Z") };
 
@@ -34,14 +34,15 @@ Deno.test("rejects failed protocol-native simulation", () => {
   const r=validateBondingCurveEvidence({...base,simulation_succeeded:false},expected);
   assertEquals(r.failed_checks.includes("PROTOCOL_NATIVE_SIMULATION_REQUIRED"),true);
 });
-Deno.test("rejects missing independent reference", () => {
-  const r=validateBondingCurveEvidence({...base,independent_reference_verified:false},expected);
-  assertEquals(r.failed_checks.includes("FRESH_INDEPENDENT_REFERENCE_REQUIRED"),true);
+Deno.test("accepts native curve valuation without any independent market reference", () => {
+  const r=validateBondingCurveEvidence(base,expected);
+  assertEquals(r.verified,true);
 });
-
-Deno.test("rejects a single independent reference source", () => {
-  const r=validateBondingCurveEvidence({...base,reference_source_count:1},expected);
-  assertEquals(r.failed_checks.includes("FRESH_INDEPENDENT_REFERENCE_REQUIRED"),true);
+Deno.test("rejects missing native curve valuation, fees or price impact", () => {
+  const r=validateBondingCurveEvidence({...base,native_curve_price_verified:false,fee_evidence_verified:false,price_impact_bps:NaN},expected);
+  assertEquals(r.failed_checks.includes("NATIVE_CURVE_PRICE_REQUIRED"),true);
+  assertEquals(r.failed_checks.includes("PROTOCOL_FEE_EVIDENCE_REQUIRED"),true);
+  assertEquals(r.failed_checks.includes("CURVE_PRICE_IMPACT_REQUIRED"),true);
 });
 Deno.test("rejects protocol adapter mismatch", () => {
   const r=validateBondingCurveEvidence({...base,simulation_method:"pons_v2_eth_call"},expected);
