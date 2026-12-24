@@ -26,9 +26,18 @@ Deno.test("rejects missing transaction calldata, unsupported chains and legacy p
   assertFalse(inspectRelayQuoteSteps([], "req").valid);
   assertEquals(inspectRelayQuoteSteps([{ kind: "transaction", data: { chainId: 1, to: "0x1111111111111111111111111111111111111111", data: "0x", value: "0" } }], "req").reason, "RELAY_TRANSACTION_CHAIN_UNSUPPORTED");
   assertEquals(inspectRelayQuoteSteps([
-    { kind: "transaction", data: { chainId: 4663, to: "0x1111111111111111111111111111111111111111", data: "0x", value: "0" } },
+    { kind: "transaction", data: { chainId: 4663, to: "0x1111111111111111111111111111111111111111", data: "0x", value: "0" }, check: { endpoint: "/intents/status/v3?requestId=req", method: "GET" } },
     { kind: "signature", data: { sign: {}, post: { endpoint: "/execute/permits", method: "POST", body: {} } } },
   ], "req").reason, "RELAY_PERMIT_STEP_INVALID");
+});
+
+Deno.test("accepts a Solana Relay transaction payload without EVM calldata fields", () => {
+  const result = inspectRelayQuoteSteps([{
+    kind: "transaction", data: { chainId: 792703809, transaction: "base64-serialized-transaction" },
+    check: { endpoint: "/intents/status/v3?requestId=sol", method: "GET" },
+  }], "sol");
+  assert(result.valid);
+  assertEquals(result.steps[0].payload_present, true);
 });
 
 Deno.test("rejects a mismatched Relay status request id", () => {
