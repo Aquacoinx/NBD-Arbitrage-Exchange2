@@ -38,6 +38,7 @@
     "node_modules",
     "archive/**/*.ts",
     "review/route-comparison-return-profit-v1/**/*.ts",
-    "supabase/functions/**/*.ts"
+    "supabase/functions/**/*.ts",
+    "review/prelaunch-bonding-curve-live-readonly.ts"
   ]
 }
