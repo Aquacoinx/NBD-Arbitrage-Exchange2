@@ -67,6 +67,7 @@ jobs:
           supabase/functions/_shared/round-trip-accounting.test.ts
           supabase/functions/_shared/leg1-configuration.test.ts
           supabase/functions/_shared/jupiter-wallet-order-contract.test.ts
+          supabase/functions/_shared/bonding-curve-evidence.test.ts
           supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
 
       - name: Type-check recovered Leg 1 Edge Function sources
