@@ -128,7 +128,6 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
     const differenceBps = referenceValueUsd !== null && referenceValueUsd > 0 && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0
       ? Math.round(Math.abs(providerTradeUsd - referenceValueUsd) / referenceValueUsd * 10000) : null;
     const independentReferenceVerified = referencePrice !== null && referenceValueUsd !== null && differenceBps !== null && differenceBps <= 100;
-    const nbdAmountRaw = nbdSide === "output" ? outputRaw : BigInt(amountRaw);
     const nbdAmount = Number(nbdAmountRaw) / 1e6;
     const nbdExecutionValueUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
     const nbdImpliedPriceUsd = Number.isFinite(nbdExecutionValueUsd) && nbdExecutionValueUsd > 0 && nbdAmount > 0
