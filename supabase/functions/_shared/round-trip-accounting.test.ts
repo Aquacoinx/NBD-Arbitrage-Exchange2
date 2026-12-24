@@ -2,7 +2,8 @@ import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
 import {
   calculateVerifiedNetPnl,
   reconcileVerifiedCosts,
-  verifyTwoSidedSettlement,\n  verifySixLegRoundTripLinkage,
+  verifyTwoSidedSettlement,
+  verifySixLegRoundTripLinkage,
 } from "./nbd-nbb-evidence-contract.ts";
 
 const forwardSource = { ok: true, found: true, confirmed: true, success: true, raw_amount: "100000000" };
