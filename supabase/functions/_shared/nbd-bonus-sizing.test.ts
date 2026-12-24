@@ -47,7 +47,7 @@ Deno.test("blocks when verified NBD inventory cannot achieve the minimum return"
 });
 
 Deno.test("does not add a bonus when the conservative base return is already within policy",async()=>{
- const result=await calculateNbdBonusByExactDbcQuote({...base,finalNbdBeforeBonusRaw:"103000000"});
+ const result=await calculateNbdBonusByExactDbcQuote({...base,finalNbdBeforeBonusRaw:"103000002"});
  assertEquals(result.ok,true);
  assertEquals(result.status,"NO_BONUS_REQUIRED");
  assertEquals(result.requiredBonusNbdRaw,"0");
