@@ -143,7 +143,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = arbitrage, pg_catalog
-as $
+as $$
 begin
   if nullif(trim(coalesce(p_probe_key,'')),'') is null or p_ttl_seconds<15 or p_ttl_seconds>180 then
     return jsonb_build_object('ok',false,'claimed',false,'reason','invalid_probe_lease_parameters');
@@ -161,14 +161,14 @@ begin
   return jsonb_build_object('ok',true,'claimed',true,'probe_lease_key',p_probe_key,
     'probe_lease_until',now()+make_interval(secs=>p_ttl_seconds));
 end;
-$;
+$$;
 
 create or replace function arbitrage.release_provider_health_probe(p_probe_key text)
 returns jsonb
 language plpgsql
 security definer
 set search_path = arbitrage, pg_catalog
-as $
+as $$
 declare v_released integer;
 begin
   update arbitrage.provider_circuit_breakers
@@ -177,7 +177,7 @@ begin
   get diagnostics v_released=row_count;
   return jsonb_build_object('ok',true,'released_rows',v_released);
 end;
-$;
+$$;
 
 revoke all on function arbitrage.claim_provider_health_probe(text,integer) from public, anon, authenticated;
 revoke all on function arbitrage.release_provider_health_probe(text) from public, anon, authenticated;
