@@ -52,4 +52,5 @@ jobs:
           supabase/functions/_shared/nbd-nbb-evidence-contract.test.ts
           supabase/functions/_shared/receipt-fee-valuation.test.ts
           supabase/functions/_shared/receipt-fee-recorder.test.ts
+          supabase/functions/_shared/solana-token-deltas.test.ts
           supabase/functions/robinhood-transaction-trace-attribution/transfer-attribution.test.ts
