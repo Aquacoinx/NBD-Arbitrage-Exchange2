@@ -128,6 +128,11 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
     const differenceBps = referenceValueUsd !== null && referenceValueUsd > 0 && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0
       ? Math.round(Math.abs(providerTradeUsd - referenceValueUsd) / referenceValueUsd * 10000) : null;
     const independentReferenceVerified = referencePrice !== null && referenceValueUsd !== null && differenceBps !== null && differenceBps <= 100;
+    const nbdAmountRaw = nbdSide === "output" ? outputRaw : BigInt(amountRaw);
+    const nbdAmount = Number(nbdAmountRaw) / 1e6;
+    const nbdExecutionValueUsd = nbdSide === "output" ? inUsdValue : outUsdValue;
+    const nbdImpliedPriceUsd = Number.isFinite(nbdExecutionValueUsd) && nbdExecutionValueUsd > 0 && nbdAmount > 0
+      ? nbdExecutionValueUsd / nbdAmount : null;
     const valuationReady = impactValid && Number.isFinite(providerTradeUsd) && providerTradeUsd > 0 && independentReferenceVerified;
     const takerMatches = feePayer === SOL_WALLET && (quote.taker == null || quote.taker === SOL_WALLET);
     const quoteOk = tokenMatch && Boolean(requestId) && typeof quote.router === "string" && quote.router.length > 0 &&
@@ -142,6 +147,10 @@ async function jupiterOrderLeg(inputMint: string, outputMint: string, amountRaw:
       price_impact: Number.isFinite(priceImpact) ? priceImpact : null,
       price_impact_valid: impactValid,
       valuation_ready: valuationReady,
+      valuation_source: "quote_implied_usdc_side_value_not_independent_market_reference",
+      nbd_amount: nbdAmount,
+      nbd_execution_value_usd: Number.isFinite(nbdExecutionValueUsd) && nbdExecutionValueUsd > 0 ? nbdExecutionValueUsd : null,
+      nbd_implied_price_usd: nbdImpliedPriceUsd,
       out_usd_value: Number.isFinite(outUsdValue) ? outUsdValue : null,
       in_usd_value: Number.isFinite(inUsdValue) ? inUsdValue : null,
       router: quote.router ?? null, response_taker: quote.taker ?? null, taker_matches_central_wallet: takerMatches,
@@ -428,6 +437,20 @@ const jupiterLeg6 = nbdWalletBalance > 100n
   ? await jupiterOrderLeg(NBD, USDC, (nbdWalletBalance / 100n).toString(), "input", nbdReferences)
   : { quote_ok: null, execution_ready: false, status: "BLOCKED_NO_NBD_INVENTORY", nbd_balance_raw: nbdWalletBalance.toString(), signing_enabled: false, broadcasting_enabled: false };
 result.jupiter_leg6_nbd_to_usdc = jupiterLeg6;
+const leg1ImpliedPrice = Number((jupiterLeg1 as any).nbd_implied_price_usd);
+const leg6ImpliedPrice = Number((jupiterLeg6 as any).nbd_implied_price_usd);
+const impliedPriceDifferenceBps = Number.isFinite(leg1ImpliedPrice) && leg1ImpliedPrice > 0 && Number.isFinite(leg6ImpliedPrice) && leg6ImpliedPrice > 0
+  ? Math.round(Math.abs(leg1ImpliedPrice - leg6ImpliedPrice) / leg1ImpliedPrice * 10000) : null;
+result.jupiter_quote_implied_valuation = {
+  leg1_nbd_execution_value_usd: (jupiterLeg1 as any).nbd_execution_value_usd ?? null,
+  leg1_nbd_implied_price_usd: (jupiterLeg1 as any).nbd_implied_price_usd ?? null,
+  leg6_nbd_execution_value_usd: (jupiterLeg6 as any).nbd_execution_value_usd ?? null,
+  leg6_nbd_implied_price_usd: (jupiterLeg6 as any).nbd_implied_price_usd ?? null,
+  cross_leg_implied_price_difference_bps: impliedPriceDifferenceBps,
+  maximum_difference_bps: 100,
+  passed: impliedPriceDifferenceBps !== null && impliedPriceDifferenceBps <= 100,
+  note: "Stablecoin-side quote values provide execution-implied NBD values only; they are not independent spot-price attestations."
+};
 result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && ponsResult.execution_ready === true && market.ok === true && jupiterLeg1.execution_ready === true && jupiterLeg6.execution_ready === true;
 result.execution_authorized = false;
 result.signing_enabled = false;
