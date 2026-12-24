@@ -11,6 +11,7 @@ declare
   v_outcome text;
   v_timer text;
   v_scheduler text;
+  v_probe_claim text;
 begin
   update arbitrage.provider_circuit_breakers
      set state='closed',consecutive_failures=0,open_until=null,
@@ -34,6 +35,7 @@ begin
   select pg_get_functiondef('arbitrage.record_round_cycle_leg_submission_outcome(uuid,text,text,text,text)'::regprocedure) into v_outcome;
   select pg_get_functiondef('arbitrage.expire_round_cycle_leg_submission_deadlines()'::regprocedure) into v_timer;
   select pg_get_functiondef('arbitrage.run_return_cycle_scheduler_tick()'::regprocedure) into v_scheduler;
+  select pg_get_functiondef('arbitrage.claim_provider_health_probe(text,integer)'::regprocedure) into v_probe_claim;
 
   if position('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' in v_reserve)=0 then
     raise exception 'TEST FAILED: reservation function must use the canonical USDC mint';
@@ -55,6 +57,9 @@ begin
   end if;
   if position('expire_round_cycle_leg_submission_deadlines' in v_scheduler)=0 then
     raise exception 'TEST FAILED: existing minute scheduler must run per-leg timeout handling';
+  end if;
+  if position('provider_probe_lease_key' in v_probe_claim)=0 then
+    raise exception 'TEST FAILED: health probes must be serialized by a database lease';
   end if;
   if not exists (
     select 1 from pg_trigger
