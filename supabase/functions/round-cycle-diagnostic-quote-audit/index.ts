@@ -108,9 +108,15 @@ async function collectBondingCurveSimulations(observations:any[]){
   const baseMint=String(virtualPool.poolState.baseMint),quoteMint=String(config.quoteMint);
   if(baseMint!==NBD||quoteMint!==USDC)throw new Error("Meteora DBC base/quote mint identity mismatch.");
   const slot=await solRpc.getSlot("confirmed");
+  const blockTime=await solRpc.getBlockTime(slot);
+  const activationType=Number(config.activationType);
+  const currentPoint=activationType===0?slot:activationType===1?blockTime:null;
+  if(currentPoint===null||!Number.isSafeInteger(currentPoint)||currentPoint<=0)throw new Error("Meteora DBC activation type or current slot/timestamp could not be resolved.");
+  const activationPoint=Number(virtualPool.activationPoint);
+  if(!Number.isSafeInteger(activationPoint)||activationPoint<=0||currentPoint<activationPoint)throw new Error("Meteora DBC pool is not activated at the correct slot/timestamp point.");
   const transferFees=await getSwapQuoteTransferFees(solRpc,config,{baseMint:new PublicKey(NBD)});
   const inputRaw=300000n;
-  const quote=dbc.pool.swapQuote({virtualPool,config,swapBaseForQuote:false,amountIn:new BN(inputRaw.toString()),currentPoint:new BN(String(slot)),slippageBps:50,...transferFees});
+  const quote=dbc.pool.swapQuote({virtualPool,config,swapBaseForQuote:false,amountIn:new BN(inputRaw.toString()),currentPoint:new BN(String(currentPoint)),slippageBps:50,...transferFees});
   // SDK 2.0.1's generated declarations differ across the legacy and v2 quote result shapes.
   // Read the documented serialized field spellings defensively and fail closed if absent.
   const quoteFields=quote as unknown as Record<string,unknown>;
@@ -122,7 +128,7 @@ async function collectBondingCurveSimulations(observations:any[]){
   const referralFeeRaw=quoteRaw("referralFee","referral_fee");
   const minimumOutputRaw=quoteRaw("minimumAmountOut","minimum_amount_out");
   if(outputRaw<=0n)throw new Error("Meteora DBC SDK returned no positive executable output.");
-  out.push({protocol:"meteora_dbc",pool_address:DBC_POOL,token_address:NBD,quote_token_address:USDC,input_raw:inputRaw.toString(),output_raw:outputRaw.toString(),input_decimals:6,output_decimals:6,quote_token_price_usd:usdcRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:String(slot),simulation_method:"meteora_dbc_sdk",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbdRef),sdk_quote:{actual_input_raw:actualInputRaw.toString(),trading_fee_raw:tradingFeeRaw.toString(),protocol_fee_raw:protocolFeeRaw.toString(),referral_fee_raw:referralFeeRaw.toString(),minimum_output_raw:minimumOutputRaw.toString(),pool_transfer_hook:found.isTransferHookPool,current_epoch:transferFees.currentEpoch?.toString()??null,base_transfer_fee_bps:config.transferFeeBasisPoints}});
+  out.push({protocol:"meteora_dbc",pool_address:DBC_POOL,token_address:NBD,quote_token_address:USDC,input_raw:inputRaw.toString(),output_raw:outputRaw.toString(),input_decimals:6,output_decimals:6,quote_token_price_usd:usdcRef.price_usd,observed_at:new Date().toISOString(),state_slot_or_block:String(slot),activation_type:activationType===0?"slot":"timestamp",activation_type_raw:activationType,activation_point:String(activationPoint),current_point:String(currentPoint),current_block_time:blockTime,simulation_method:"meteora_dbc_sdk",simulation_succeeded:true,token_identity_verified:true,pool_identity_verified:true,quote_identity_verified:true,...referenceMeta(nbdRef),sdk_quote:{actual_input_raw:actualInputRaw.toString(),trading_fee_raw:tradingFeeRaw.toString(),protocol_fee_raw:protocolFeeRaw.toString(),referral_fee_raw:referralFeeRaw.toString(),minimum_output_raw:minimumOutputRaw.toString(),pool_transfer_hook:found.isTransferHookPool,current_epoch:transferFees.currentEpoch?.toString()??null,base_transfer_fee_bps:config.transferFeeBasisPoints}});
  }catch(e){out.push({protocol:"meteora_dbc",verified:false,error:e instanceof Error?e.message:String(e),failed_checks:["METEORA_DBC_SDK_SIMULATION_FAILED"]});}
  try{
   const [chain,block,pairRaw,tokenRaw,nativeRaw,qd,td]=await Promise.all([rpc("eth_chainId",[]),rpc("eth_blockNumber",[]),call(CURVE,encodeFunctionData({abi,functionName:"pairToken"})),call(CURVE,encodeFunctionData({abi,functionName:"token"})),call(CURVE,encodeFunctionData({abi,functionName:"isNativeQuote"})),dec(USDG),dec(NBB)]);
