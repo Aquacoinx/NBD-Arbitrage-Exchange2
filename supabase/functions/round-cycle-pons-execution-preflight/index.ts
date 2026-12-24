@@ -14,6 +14,10 @@ const ERC20 = parseAbi([
   "function balanceOf(address) view returns(uint256)",
   "function allowance(address,address) view returns(uint256)"
 ]);
+const PONS_FEES = parseAbi([
+  "function feeBps() view returns(uint256)",
+  "function creatorTaxBps() view returns(uint256)"
+]);
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type",
@@ -83,12 +87,21 @@ Deno.serve(async (req: Request) => {
       return reply({ ok: false, status: "BLOCKED_PONS_QUOTE_IDENTITY_OR_AMOUNT", sell, buy, read_only: true, execution_authorized: false, funds_moved: false });
     }
 
-    const [chain, block, gasPrice, nbbBalance, nbbAllowance, usdgBalance, usdgAllowance] = await Promise.all([
+    const [chain, block, gasPrice, nbbBalance, nbbAllowance, usdgBalance, usdgAllowance, feeBaseRaw, feeCreatorRaw] = await Promise.all([
       rpc("eth_chainId", []), rpc("eth_blockNumber", []), rpc("eth_gasPrice", []),
       readToken(NBB, "balanceOf"), readToken(NBB, "allowance"),
-      readToken(USDG, "balanceOf"), readToken(USDG, "allowance")
+      readToken(USDG, "balanceOf"), readToken(USDG, "allowance"),
+      rpc("eth_call", [{ to: CURVE, data: encodeFunctionData({ abi: PONS_FEES, functionName: "feeBps" }) }, "latest"]),
+      rpc("eth_call", [{ to: CURVE, data: encodeFunctionData({ abi: PONS_FEES, functionName: "creatorTaxBps" }) }, "latest"])
     ]);
     if (Number(BigInt(chain)) !== 4663) throw new Error("Robinhood chain identity mismatch.");
+    const feeBaseBps = Number(BigInt(String(feeBaseRaw)));
+    const feeCreatorBps = Number(BigInt(String(feeCreatorRaw)));
+    const feeTotalBps = feeBaseBps + feeCreatorBps;
+    if (!Number.isInteger(feeBaseBps) || !Number.isInteger(feeCreatorBps) ||
+        feeBaseBps < 0 || feeCreatorBps < 0 || feeTotalBps > 10000) {
+      throw new Error("PonsFamily on-chain fee getters returned an invalid fee schedule.");
+    }
 
     const sellInput = BigInt(sell.input_amount_raw), buyInput = BigInt(buy.input_amount_raw);
     const balances = {
@@ -125,6 +138,13 @@ Deno.serve(async (req: Request) => {
       ok: true, validator: "round_cycle_pons_execution_preflight", version: 2,
       status: "READ_ONLY_PONS_CURVE_QUOTES_PASSED_ALL_IN_COSTS_UNVERIFIED",
       chain_id: 4663, curve: CURVE, wallet: WALLET,
+      market_price_source: "PonsFamily launchpad curve only",
+      pons_fee_schedule: {
+        verified: true, base_fee_bps: feeBaseBps, creator_tax_bps: feeCreatorBps, total_fee_bps: feeTotalBps,
+        source: "PonsFamily on-chain feeBps()/creatorTaxBps() getters",
+        fees_already_included_in_quote_output: true,
+        additional_fee_deduction_required: false
+      },
       quote_probe_block: String(BigInt(probe.observed_block)), observed_block: String(BigInt(block)),
       slippage_tolerance_bps: slippageBps, balances_and_allowances: balances,
       usdg_handoff: { leg3_output_raw: sell.output_amount_raw, leg4_input_raw: buy.input_amount_raw, exact_match: buy.input_amount_raw === sell.output_amount_raw },
@@ -144,10 +164,9 @@ Deno.serve(async (req: Request) => {
       gas_cost_usd: null, all_in_costs_confirmed: false, executable_route_confirmed: false,
       market_price_source: "PonsFamily launchpad curve only",
       independent_nbb_or_usdg_market_reference_required: false,
-      fee_breakdown_verified: false,
+      fee_breakdown_verified: true,
       unresolved: [
-        "PonsFamily on-chain base/creator fee getter evidence is not yet verified.",
-        "Gas token USD conversion is not verified using the approved market-price sources.",
+        "Gas token USD conversion is not yet verified; do not assume USDG parity or use external NBB/USDG market prices.",
         "Pons curve state can change before execution; the quote must be refreshed at execution time.",
         "Relay and Jupiter fees, cross-chain settlement and refund costs remain unconfirmed.",
         "The final participant NBD bonus must be sized separately using an exact-size Meteora DBC NBD-to-USDC quote."
