@@ -14,6 +14,27 @@ const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2
 const H={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, OPTIONS","Content-Type":"application/json","Cache-Control":"no-store"};
 const abi=parseAbi(["function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)","function sell(uint256 tokensIn,uint256 minQuoteOut,address recipient) returns(uint256 quoteOut)","function isNativeQuote() view returns(bool)","function pairToken() view returns(address)","function token() view returns(address)","function feeBps() view returns(uint256)","function creatorTaxBps() view returns(uint256)"]);
 const erc=parseAbi(["function decimals() view returns(uint8)","function allowance(address owner,address spender) view returns(uint256)","function balanceOf(address account) view returns(uint256)"]);
+async function rpc(m:string,p:any[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:m,params:p}),signal:AbortSignal.timeout(20000)});const b:any=await r.json().catch((e:any)=>({parse_error:String(e)}));if(!r.ok||b.error){const er=b.error??{};const tx=p?.[0]??{};throw new Error(JSON.stringify({rpc_method:m,http_status:r.status,rpc_code:er.code??null,rpc_message:er.message??"RH RPC failure",rpc_data:er.data??null,call_to:tx.to??null,call_from:tx.from??null,call_selector:typeof tx.data==="string"?tx.data.slice(0,10):null,block_tag:p?.[1]??null}));}return b.result;}
+async function call(to:string,data:string,from?:string,blockTag:string="latest"){return rpc("eth_call",[from?{to,data,from}:{to,data},blockTag]);}
+async function dec(a:string){return Number(BigInt(await call(a,encodeFunctionData({abi:erc,functionName:"decimals"}))));}
+function response(x:any,status=200){return new Response(JSON.stringify(x),{status,headers:H});}
+function formatUnitsRaw(raw:string,decimals:number){const n=BigInt(raw),negative=n<0n,abs=negative?-n:n,base=10n**BigInt(decimals),whole=abs/base,frac=(abs%base).toString().padStart(decimals,"0").replace(/0+$/,"");return (negative?"-":"")+whole.toString()+(frac?"."+frac:"");}
+async function relay(oc:number,dc:number,user:string,recipient:string,ia:string,oa:string,amount:string,key:string,id:string){
+ if(!key)throw new Error("RELAY_API_KEY secret missing");
+ const r=await fetch("https://api.relay.link/quote/v3",{method:"POST",headers:{"content-type":"application/json","accept":"application/json","x-api-key":key},body:JSON.stringify({user,recipient,originChainId:oc,destinationChainId:dc,originCurrency:ia,destinationCurrency:oa,amount,tradeType:"EXACT_INPUT",subsidizeFees:false}),signal:AbortSignal.timeout(25000)});
+ const b:any=await r.json().catch(()=>({})),details=b?.details??{},input=details?.currencyIn??{},output=details?.currencyOut??{},inputCurrency=input?.currency??{},outputCurrency=output?.currency??{};
+ const inputRaw=input?.amount==null?null:String(input.amount),out=output?.amount==null?null:String(output.amount),rid=typeof b?.requestId==="string"?b.requestId:null,steps=Array.isArray(b?.steps)?b.steps.length:0;
+ const directionCheck=checkRelayQuoteDirection(b,{originChainId:oc,destinationChainId:dc,inputToken:ia,outputToken:oa,user,recipient},amount),stepInspection=inspectRelayQuoteSteps(b?.steps,rid);
+ const outputValid=out!==null&&/^\d+$/.test(out)&&BigInt(out)>0n,quoteFound=r.ok&&steps>0&&outputValid,quoteVerified=quoteFound&&directionCheck.valid&&stepInspection.valid;
+ const q=normalize(id,"Relay",oc,dc,ia,oa,amount,out??"0",rid,b?.fees??details?.fees,{http_status:r.status,request_id:rid,steps_found:steps,input_amount_raw:inputRaw,input_amount_matches_request:inputRaw===amount,reported_output_currency:{chainId:outputCurrency?.chainId??null,address:outputCurrency?.address??null,symbol:outputCurrency?.symbol??null,decimals:outputCurrency?.decimals??null},reported_input_currency:{chainId:inputCurrency?.chainId??null,address:inputCurrency?.address??null,symbol:inputCurrency?.symbol??null,decimals:inputCurrency?.decimals??null},direction_check:directionCheck,step_inspection:stepInspection,quote_expires_at:details?.quoteExpiresAt??null,transaction_payload_received:stepInspection.steps.some((x:any)=>x.payload_present),transaction_submitted:false});
+ q.quote_found=quoteFound;q.quote_verified=quoteVerified;
+ if(!r.ok)q.error=String(b?.message??b?.error?.message??"Relay v3 request failed").slice(0,400);
+ else if(!directionCheck.valid)q.error="Relay v3 returned a mismatched chain, token, or input amount: "+directionCheck.mismatches.join(",");
+ else if(!stepInspection.valid)q.error="Relay v3 transaction payload inspection failed: "+String(stepInspection.reason);
+ else if(!outputValid)q.error="Relay v3 output amount is missing or invalid.";
+ return q;
+}
+
 async function rpc(method:string,params:any[]){const r=await fetch(RPC,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:"six-leg-read-only",method,params}),signal:AbortSignal.timeout(12000)});const j:any=await r.json().catch(()=>({}));if(!r.ok||j?.error)throw new Error(j?.error?.message??("Robinhood RPC "+method+" failed"));return j.result;}
 async function call(to:string,data:string,from?:string,blockTag:string="latest"){return rpc("eth_call",[from?{to,data,from}:{to,data},blockTag]);}
 async function dec(address:string){return Number(decodeFunctionResult({abi:erc,functionName:"decimals",data:await call(address,encodeFunctionData({abi:erc,functionName:"decimals"}))}));}
@@ -50,7 +71,7 @@ async function loadMarketReferenceSnapshot(){
   blockers:[]
  };
 }
-async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean){
+async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean):Promise<any>{
  try{
   const connection=new Connection(SOL_RPC,"confirmed"),client=new DynamicBondingCurveClient(connection,"confirmed");
   const poolKey=new PublicKey(DBC_POOL),owner=new PublicKey(SW);
@@ -95,7 +116,7 @@ async function meteoraSdkExactInQuote(amountRaw:string,swapBaseForQuote:boolean)
    simulation_ok:simulationOk,unsigned_transaction_built:true,sdk_quote_succeeded:true
   };
   const validation=validateLeg1DbcEvidence(evidence,{direction,input_raw:amountRaw,max_age_seconds:60,max_slippage_bps:50});
-  return {ok:validation.verified,direction,...evidence,validation,actual_input_raw:String(quote.actualInputAmount??amountRaw),amount_left_raw:String(quote.amountLeft??"0"),unsigned_simulation:simulated,sole_market_source:"Meteora DBC",external_market_reference_required:false,signing_enabled:false,broadcasting_enabled:false};
+  return {ok:validation.verified,...evidence,validation,actual_input_raw:String(quote.actualInputAmount??amountRaw),amount_left_raw:String(quote.amountLeft??"0"),unsigned_simulation:simulated,sole_market_source:"Meteora DBC",external_market_reference_required:false,signing_enabled:false,broadcasting_enabled:false};
  }catch(e){return {ok:false,error:e instanceof Error?e.message:String(e),sole_market_source:"Meteora DBC"};}
 }
 async function jup(input:string,output:string,amount:string,key:string,id:string){
@@ -117,7 +138,7 @@ async function jup(input:string,output:string,amount:string,key:string,id:string
  const out=b.outAmount==null?null:String(b.outAmount),rid=b.requestId??null;
  const transactionReady=typeof b.transaction==="string"&&b.transaction.length>0&&typeof rid==="string"&&rid.length>0;
  const simulation=transactionReady?await simulateUnsignedOrder(b.transaction):null;
- const dbc=await meteoraSdkExactInQuote(amount,input===NBD);
+ const dbc:any=await meteoraSdkExactInQuote(amount,input===NBD);
  const curveOutput=dbc.ok&&dbc.output_raw?BigInt(dbc.output_raw):0n;
  const jupiterOutput=out&&/^\d+$/.test(out)?BigInt(out):0n;
  const differenceBps=curveOutput>0n&&jupiterOutput>0n?Number((curveOutput>jupiterOutput?curveOutput-jupiterOutput:jupiterOutput-curveOutput)*10000n/curveOutput):null;
