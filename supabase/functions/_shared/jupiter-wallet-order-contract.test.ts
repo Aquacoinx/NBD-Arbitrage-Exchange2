@@ -1,0 +1,48 @@
+import { assertEquals } from "jsr:@std/assert@1";
+import { validateJupiterWalletOrder } from "./jupiter-wallet-order-contract.ts";
+
+const base = {
+  quote: {
+    inputMint: "USDC_MINT",
+    outputMint: "NBD_MINT",
+    inAmount: "300000",
+    outAmount: "28000000",
+    otherAmountThreshold: "27800000",
+    requestId: "request-1",
+    router: "Jupiter",
+    transaction: "base64-unsigned-transaction",
+    slippageBps: 50,
+    outUsdValue: 0.30,
+    priceImpact: 0.2
+  },
+  expectedInputMint: "USDC_MINT",
+  expectedOutputMint: "NBD_MINT",
+  expectedInputAmount: "300000",
+  takerWallet: "CentralWallet",
+  expectedTakerWallet: "CentralWallet",
+  simulationOk: true
+};
+
+Deno.test("wallet-bound Jupiter order passes only with protected output and successful simulation", () => {
+  assertEquals(validateJupiterWalletOrder(base).verified, true);
+});
+
+Deno.test("Jupiter order without a central-wallet taker is rejected", () => {
+  assertEquals(validateJupiterWalletOrder({...base, takerWallet: ""}).failedChecks.includes("CENTRAL_WALLET_TAKER_MISMATCH"), true);
+});
+
+Deno.test("Jupiter order without minimum-output buffer is rejected", () => {
+  const quote = {...base.quote, otherAmountThreshold: "28000000"};
+  assertEquals(validateJupiterWalletOrder({...base, quote}).failedChecks.includes("POSITIVE_MINIMUM_OUTPUT_BUFFER_REQUIRED"), true);
+});
+
+Deno.test("Jupiter order without output USD value or slippage is rejected", () => {
+  const quote = {...base.quote, outUsdValue: null, slippageBps: 0};
+  const failed = validateJupiterWalletOrder({...base, quote}).failedChecks;
+  assertEquals(failed.includes("POSITIVE_OUTPUT_USD_VALUE_REQUIRED"), true);
+  assertEquals(failed.includes("POSITIVE_SLIPPAGE_BPS_REQUIRED"), true);
+});
+
+Deno.test("Jupiter order is rejected when unsigned transaction simulation fails", () => {
+  assertEquals(validateJupiterWalletOrder({...base, simulationOk: false}).failedChecks.includes("UNSIGNED_ORDER_SIMULATION_FAILED"), true);
+});
