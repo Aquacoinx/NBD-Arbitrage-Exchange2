@@ -20,7 +20,8 @@ const base = {
   expectedInputAmount: "300000",
   takerWallet: "CentralWallet",
   expectedTakerWallet: "CentralWallet",
-  simulationOk: true
+  simulationOk: true,
+  independentMarketReferenceVerified: true
 };
 
 Deno.test("wallet-bound Jupiter order passes only with protected output and successful simulation", () => {
@@ -45,4 +46,15 @@ Deno.test("Jupiter order without output USD value or slippage is rejected", () =
 
 Deno.test("Jupiter order is rejected when unsigned transaction simulation fails", () => {
   assertEquals(validateJupiterWalletOrder({...base, simulationOk: false}).failedChecks.includes("UNSIGNED_ORDER_SIMULATION_FAILED"), true);
+});
+
+Deno.test("Jupiter order is rejected without an independently verified NBD market reference", () => {
+  const result = validateJupiterWalletOrder({...base, independentMarketReferenceVerified: false});
+  assertEquals(result.failedChecks.includes("INDEPENDENT_MARKET_REFERENCE_REQUIRED"), true);
+});
+
+Deno.test("Jupiter order rejects the -100 percent price-impact sentinel", () => {
+  const quote = {...base.quote, priceImpact: -100, priceImpactPct: "-1"};
+  const result = validateJupiterWalletOrder({...base, quote});
+  assertEquals(result.failedChecks.includes("USABLE_PRICE_IMPACT_REQUIRED"), true);
 });
