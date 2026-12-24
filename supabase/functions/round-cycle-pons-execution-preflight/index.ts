@@ -38,7 +38,7 @@ async function readToken(token: string, method: "balanceOf" | "allowance") {
     ? encodeFunctionData({ abi: ERC20, functionName: "balanceOf", args: [WALLET] })
     : encodeFunctionData({ abi: ERC20, functionName: "allowance", args: [WALLET, CURVE] });
   const result = String(await rpc("eth_call", [{ to: token, data }, "latest"]));
-  return BigInt(decodeFunctionResult({ abi: ERC20, functionName: method, data: result }));
+  return BigInt(decodeFunctionResult({ abi: ERC20, functionName: method, data: result as `0x${string}` }));
 }
 function floorBps(raw: string, bps: number) {
   return (BigInt(raw) * BigInt(10000 - bps) / 10000n).toString();
@@ -114,8 +114,8 @@ Deno.serve(async (req: Request) => {
       rpc("eth_call", [{ from: WALLET, to: CURVE, data: sellData }, "latest"]),
       rpc("eth_call", [{ from: WALLET, to: CURVE, data: buyData }, "latest"])
     ]);
-    const sellProtectedOutput = BigInt(decodeFunctionResult({ abi: ABI, functionName: "sell", data: String(sellCall) }));
-    const buyProtectedOutput = BigInt(decodeFunctionResult({ abi: ABI, functionName: "buy", data: String(buyCall) }));
+    const sellProtectedOutput = BigInt(decodeFunctionResult({ abi: ABI, functionName: "sell", data: String(sellCall) as `0x${string}` }));
+    const buyProtectedOutput = BigInt(decodeFunctionResult({ abi: ABI, functionName: "buy", data: String(buyCall) as `0x${string}` }));
     if (sellProtectedOutput < BigInt(sellMinimum) || buyProtectedOutput < BigInt(buyMinimum)) {
       throw new Error("Protected Pons simulation returned less than its required minimum output.");
     }
