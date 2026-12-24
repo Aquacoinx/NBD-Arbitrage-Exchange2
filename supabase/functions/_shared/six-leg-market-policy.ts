@@ -30,10 +30,11 @@ export interface PonsCurveQuoteEvidence {
   minimum_output_raw: string;
   input_decimals: number;
   output_decimals: number;
-  fee_base_raw: string | null;
-  fee_creator_raw: string | null;
-  fee_total_raw: string | null;
+  fee_base_bps: number | null;
+  fee_creator_bps: number | null;
+  fee_total_bps: number | null;
   fee_schedule_verified: boolean;
+  fees_included_in_output: boolean;
   fee_source: string | null;
   price_impact_bps: number | null;
   price_impact_source: string | null;
@@ -80,10 +81,12 @@ export function validatePonsFamilyQuote(
       !/^[1-9][0-9]*$/.test(e.block_number) || !e.quote_id.trim()) {
     failed_checks.push("PONS_NATIVE_PROTECTED_SIMULATION_REQUIRED");
   }
-  if (!e.fee_schedule_verified || !e.fee_source ||
-      !positiveRaw(e.fee_base_raw) && e.fee_base_raw !== "0" ||
-      !positiveRaw(e.fee_creator_raw) && e.fee_creator_raw !== "0" ||
-      !positiveRaw(e.fee_total_raw) && e.fee_total_raw !== "0") {
+  const feeRatesValid = Number.isInteger(e.fee_base_bps) && e.fee_base_bps !== null && e.fee_base_bps >= 0 &&
+    Number.isInteger(e.fee_creator_bps) && e.fee_creator_bps !== null && e.fee_creator_bps >= 0 &&
+    Number.isInteger(e.fee_total_bps) && e.fee_total_bps !== null &&
+    e.fee_total_bps === e.fee_base_bps + e.fee_creator_bps && e.fee_total_bps <= 10000;
+  if (!e.fee_schedule_verified || !feeRatesValid || e.fees_included_in_output !== true ||
+      e.fee_source !== "PonsFamily on-chain feeBps()/creatorTaxBps() getters") {
     failed_checks.push("PONS_ONCHAIN_FEE_BREAKDOWN_UNVERIFIED");
   }
   if (!Number.isFinite(e.price_impact_bps) || e.price_impact_bps === null ||
