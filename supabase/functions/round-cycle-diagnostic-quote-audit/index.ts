@@ -1,47 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {encodeFunctionData,decodeFunctionResult,parseAbi} from "npm:viem@2.21.54";
-function validateJupiterWalletOrder(input: JupiterWalletOrderInput): {
-  verified: boolean;
-  failedChecks: string[];
-} {
-  const failedChecks: string[] = [];
-  const q = input.quote;
-  const raw = (value: unknown) => typeof value === "string" && /^\d+$/.test(value) ? BigInt(value) : null;
-  const out = raw(q.outAmount);
-  const minimum = raw(q.otherAmountThreshold);
-
-  if (String(q.inputMint ?? "") !== input.expectedInputMint) failedChecks.push("INPUT_MINT_MISMATCH");
-  if (String(q.outputMint ?? "") !== input.expectedOutputMint) failedChecks.push("OUTPUT_MINT_MISMATCH");
-  if (String(q.inAmount ?? "") !== input.expectedInputAmount) failedChecks.push("INPUT_AMOUNT_MISMATCH");
-  if (out === null || out <= 0n) failedChecks.push("POSITIVE_OUTPUT_AMOUNT_REQUIRED");
-  if (minimum === null || minimum <= 0n || out === null || minimum >= out) {
-    failedChecks.push("POSITIVE_MINIMUM_OUTPUT_BUFFER_REQUIRED");
-  }
-  if (typeof q.requestId !== "string" || !q.requestId.trim()) failedChecks.push("JUPITER_REQUEST_ID_REQUIRED");
-  if (typeof q.router !== "string" || !q.router.trim()) failedChecks.push("JUPITER_ROUTER_REQUIRED");
-  if (typeof q.transaction !== "string" || !q.transaction.trim()) failedChecks.push("UNSIGNED_TRANSACTION_REQUIRED");
-
-  const slippageBps = Number(q.slippageBps);
-  if (!Number.isFinite(slippageBps) || slippageBps <= 0 || slippageBps > 10000) {
-    failedChecks.push("POSITIVE_SLIPPAGE_BPS_REQUIRED");
-  }
-  const outUsdValue = Number(q.outUsdValue);
-  if (!Number.isFinite(outUsdValue) || outUsdValue <= 0) failedChecks.push("POSITIVE_OUTPUT_USD_VALUE_REQUIRED");
-
-  const impact = q.priceImpact;
-  const impactPct = q.priceImpactPct;
-  const hasImpact = typeof impact === "number" && Number.isFinite(impact) && impact > -100 && impact <= 100;
-  const legacyImpact = typeof impactPct === "string" && impactPct.trim() !== "" &&
-    Number.isFinite(Number(impactPct)) && Number(impactPct) > -1 && Number(impactPct) <= 1;
-  if (!hasImpact && !legacyImpact) failedChecks.push("USABLE_PRICE_IMPACT_REQUIRED");
-
-  if (!input.takerWallet || input.takerWallet !== input.expectedTakerWallet) {
-    failedChecks.push("CENTRAL_WALLET_TAKER_MISMATCH");
-  }
-  if (input.simulationOk !== true) failedChecks.push("UNSIGNED_ORDER_SIMULATION_FAILED");
-
-  return { verified: failedChecks.length === 0, failedChecks };
-}
+import { validateJupiterWalletOrder } from "../_shared/jupiter-wallet-order-contract.ts";
 const SOL=792703809,RH=4663,SW="6P9oq2LBcY47gE2mZ71RzHdC2QgyW8MWAvrNDpMmiGEY",RW="0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
 const SOL_RPC="https://api.mainnet-beta.solana.com";
 const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",NBD="Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx",USDG="0x5fc5360d0400a0fd4f2af552add042d716f1d168",NBB="0xfc786a3d29753aea901020c628e57354a1361690",CURVE="0x5a2e89e8b759468c5e87cfb043fe42668fcd277b",RPC="https://rpc.mainnet.chain.robinhood.com";
@@ -104,9 +63,9 @@ async function jup(input:string,output:string,amount:string,key:string,id:string
  const simulation=transactionReady?await simulateUnsignedOrder(b.transaction):null;
  const reference=deriveNbdMarketReference(market);
  const inputUi=Number(amount)/1e6,outputUi=Number(out??"0")/1e6;
- const referencePrice=reference.verified&&reference.price_usd!==null?reference.price_usd:null;
- const inputUsd=input===USDC?inputUi:input===NBD&&referencePrice!==null?inputUi*referencePrice:null;
- const outputUsd=output===USDC?outputUi:output===NBD&&referencePrice!==null?outputUi*referencePrice:null;
+ const referencePrice:number|null=reference.verified&&typeof reference.price_usd==="number"&&Number.isFinite(reference.price_usd)&&reference.price_usd>0?reference.price_usd:null;
+ const inputUsd:number|null=input===USDC?inputUi:input===NBD&&referencePrice!==null?inputUi*referencePrice:null;
+ const outputUsd:number|null=output===USDC?outputUi:output===NBD&&referencePrice!==null?outputUi*referencePrice:null;
  const independentlyDerivedImpact=typeof inputUsd==="number"&&inputUsd>0&&typeof outputUsd==="number"&&outputUsd>0?((inputUsd-outputUsd)/inputUsd)*100:null;
  const metricsVerified=independentlyDerivedImpact!==null;
  const validationQuote={...b,outUsdValue:metricsVerified?outputUsd:null,priceImpact:metricsVerified?independentlyDerivedImpact:null,priceImpactPct:metricsVerified?String(independentlyDerivedImpact/100):null};
