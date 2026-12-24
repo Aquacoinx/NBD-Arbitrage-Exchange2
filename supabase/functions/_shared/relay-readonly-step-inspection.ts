@@ -11,7 +11,7 @@ export type RelayStepInspection = {
     status: string;
     chain_id: number | null;
     recipient_present: boolean;
-    calldata_present: boolean;
+    payload_present: boolean;
     calldata_bytes: number;
     value: string | null;
     permit_endpoint: string | null;
@@ -41,6 +41,9 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     const chain_id = Number.isInteger(chainId) ? chainId : null;
     const recipient = typeof data.to === "string" && /^0x[a-fA-F0-9]{40}$/.test(data.to);
     const calldata = typeof data.data === "string" && data.data.length > 0;
+    const solanaPayload = calldata || (typeof data.transaction === "string" && data.transaction.length > 0) ||
+      isRecord(data.transaction) || (typeof data.serializedTransaction === "string" && data.serializedTransaction.length > 0) ||
+      (Array.isArray(data.instructions) && data.instructions.length > 0) || isRecord(data.transactionConfig);
     const calldataBytes = calldata && /^0x(?:[a-fA-F0-9]{2})*$/.test(data.data) ? Math.max(0, (data.data.length - 2) / 2) : 0;
     let permitEndpoint: string | null = null;
     if (kind === "transaction") {
@@ -49,7 +52,7 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
       if (chain_id === 4663 && (!recipient || !/^0x(?:[a-fA-F0-9]{2})*$/.test(String(data.data ?? "")) || typeof data.value !== "string" || !/^\d+$/.test(data.value))) {
         reason ??= "RELAY_EVM_TRANSACTION_PAYLOAD_INVALID";
       }
-      if (chain_id === 792703809 && !calldata) reason ??= "RELAY_SOLANA_TRANSACTION_PAYLOAD_MISSING";
+      if (chain_id === 792703809 && !solanaPayload) reason ??= "RELAY_SOLANA_TRANSACTION_PAYLOAD_MISSING";
     } else if (kind === "signature") {
       signatures++;
       const post = isRecord(data.post) ? data.post : null;
@@ -65,7 +68,7 @@ export function inspectRelayQuoteSteps(steps: unknown, requestId: unknown): Rela
     if (kind === "transaction" && (!check || !check.startsWith("/intents/status/v3?requestId=") || !requestId || !check.includes(String(requestId)))) reason ??= "RELAY_STATUS_CHECK_MISSING_OR_MISMATCHED";
     inspected.push({
       index, id: String(step.id ?? ""), kind, status: String(step.status ?? ""),
-      chain_id, recipient_present: recipient, calldata_present: calldata,
+      chain_id, recipient_present: recipient, payload_present: chain_id === 792703809 ? solanaPayload : calldata,
       calldata_bytes: calldataBytes, value: typeof data.value === "string" ? data.value : null,
       permit_endpoint: permitEndpoint, status_endpoint: check,
     });
