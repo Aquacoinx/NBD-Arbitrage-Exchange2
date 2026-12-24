@@ -1,0 +1,209 @@
+import { Connection, PublicKey } from "npm:@solana/web3.js@1.98.4";
+import { DynamicBondingCurveClient, getSwapQuoteTransferFees } from "npm:@meteora-ag/dynamic-bonding-curve-sdk@2.0.1";
+import BN from "npm:bn.js@5.2.1";
+import { decodeFunctionResult, encodeFunctionData, parseAbi } from "npm:viem@2.21.54";
+
+const SOL_RPC = "https://api.mainnet-beta.solana.com";
+const RH_RPC = "https://rpc.mainnet.chain.robinhood.com";
+const DBC_POOL = "3Jt1Eyr3zjoZXFVhHFh1WWTyVtsA1PsTN8jck8PUVSr3";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const NBD = "Cc6a9KAdt4Q4c8bj2NPXBKVPaJ55RUrNAqgrGKqSjupx";
+const CURVE = "0x5a2e89e8b759468c5e87cfb043fe42668fcd277b";
+const NBB = "0xfc786a3d29753aea901020c628e57354a1361690";
+const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
+const WALLET = "0x7d2fdbd9d99287c866f97fa161469ce828f52dfa";
+const curveAbi = parseAbi([
+  "function buy(uint256 quoteIn,uint256 minTokensOut,address recipient) payable returns(uint256 tokensOut)",
+  "function pairToken() view returns(address)",
+  "function token() view returns(address)",
+  "function isNativeQuote() view returns(bool)"
+]);
+const erc20Abi = parseAbi([
+  "function decimals() view returns(uint8)",
+  "function balanceOf(address) view returns(uint256)",
+  "function allowance(address,address) view returns(uint256)"
+]);
+const result: Record<string, unknown> = { checked_at: new Date().toISOString(), read_only: true };
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+async function evm(method: string, params: unknown[] = []) {
+  const response = await fetch(RH_RPC, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(15000)
+  });
+  const body = await response.json();
+  if (!response.ok || body.error) throw new Error(`${method}: ${body.error?.message ?? response.status}`);
+  return body.result;
+}
+async function ethCall(to: string, data: string, from?: string) {
+  return await evm("eth_call", [from ? { to, data, from } : { to, data }, "latest"]);
+}
+async function readDecimals(address: string) {
+  const data = encodeFunctionData({ abi: erc20Abi, functionName: "decimals" });
+  return Number(decodeFunctionResult({ abi: erc20Abi, functionName: "decimals", data: await ethCall(address, data) }));
+}
+async function readUint(address: string, functionName: "balanceOf" | "allowance", args: readonly string[]) {
+  const data = encodeFunctionData({ abi: erc20Abi, functionName, args: args as never });
+  return decodeFunctionResult({ abi: erc20Abi, functionName, data: await ethCall(address, data) }) as bigint;
+}
+async function safeJson(url: string) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { accept: "application/json" } });
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${new URL(url).hostname}`);
+  return await response.json();
+}
+
+const dbcResult: Record<string, unknown> = {};
+try {
+  const connection = new Connection(SOL_RPC, "confirmed");
+  const client = new DynamicBondingCurveClient(connection);
+  const poolKey = new PublicKey(DBC_POOL);
+  const found = await client.state.getPoolWithKind(poolKey);
+  assert(found, "Configured Meteora DBC pool account not found.");
+  const virtualPool = found.virtualPool;
+  const config = await client.state.getPoolConfig(virtualPool.poolState.config);
+  assert(config, "Meteora DBC config account not found.");
+  const baseMint = String(virtualPool.poolState.baseMint);
+  const quoteMint = String(config.quoteMint);
+  assert(baseMint === NBD && quoteMint === USDC, "Meteora DBC pool/base/quote mint identity mismatch.");
+  const slot = await connection.getSlot("confirmed");
+  const blockTime = await connection.getBlockTime(slot);
+  const activationType = Number(config.activationType);
+  const currentPoint = activationType === 0 ? slot : activationType === 1 ? blockTime : null;
+  assert(currentPoint !== null && Number.isSafeInteger(currentPoint) && currentPoint > 0, "Unsupported activationType or unavailable current slot/time.");
+  const activationPoint = Number(virtualPool.activationPoint);
+  assert(Number.isSafeInteger(activationPoint) && activationPoint > 0, "Invalid DBC activationPoint.");
+  assert(currentPoint >= activationPoint, "Meteora DBC pool has not reached its activation point.");
+  const transferFees = await getSwapQuoteTransferFees(connection, config, { baseMint: new PublicKey(NBD) });
+  const inputRaw = 300000n;
+  const quote = client.pool.swapQuote({
+    virtualPool, config, swapBaseForQuote: false, amountIn: new BN(inputRaw.toString()),
+    currentPoint: new BN(String(currentPoint)), slippageBps: 50, ...transferFees
+  });
+  assert(BigInt(String(quote.outputAmount)) > 0n, "Meteora DBC SDK returned non-positive output.");
+  assert(BigInt(String(quote.minimumAmountOut)) > 0n, "Meteora DBC SDK returned non-positive min output.");
+  dbcResult.ok = true;
+  Object.assign(dbcResult, {
+    pool: DBC_POOL, base_mint: baseMint, quote_mint: quoteMint,
+    slot, block_time: blockTime, activation_type: activationType === 0 ? "slot" : "timestamp",
+    activation_type_raw: activationType, activation_point: String(activationPoint), current_point: String(currentPoint),
+    input_raw: inputRaw.toString(), output_raw: String(quote.outputAmount),
+    minimum_output_raw: String(quote.minimumAmountOut), actual_input_raw: String(quote.actualInputAmount),
+    trading_fee_raw: String(quote.tradingFee), protocol_fee_raw: String(quote.protocolFee),
+    referral_fee_raw: String(quote.referralFee), current_epoch: transferFees.currentEpoch?.toString() ?? null,
+    transfer_hook_pool: found.isTransferHookPool
+  });
+} catch (error) {
+  dbcResult.ok = false;
+  dbcResult.error = error instanceof Error ? error.message : String(error);
+}
+result.meteora_dbc = dbcResult;
+
+const ponsResult: Record<string, unknown> = {};
+try {
+  const [chain, block, curveCode, nbbCode, usdgCode] = await Promise.all([
+    evm("eth_chainId"), evm("eth_blockNumber"), evm("eth_getCode", [CURVE, "latest"]),
+    evm("eth_getCode", [NBB, "latest"]), evm("eth_getCode", [USDG, "latest"])
+  ]);
+  assert(Number(BigInt(chain)) === 4663, "Robinhood Chain ID mismatch.");
+  assert(curveCode !== "0x" && nbbCode !== "0x" && usdgCode !== "0x", "Curve/token contract code missing.");
+  const sourceResponse = await fetch(`https://repo.sourcify.dev/4663/${CURVE}/metadata.json`, { signal: AbortSignal.timeout(10000) });
+  let verifiedContractName: string | null = null;
+  if (sourceResponse.ok) {
+    const metadata = await sourceResponse.json();
+    verifiedContractName = metadata?.settings?.compilationTarget ? Object.values(metadata.settings.compilationTarget)[0] as string : null;
+  }
+  const [pairRaw, tokenRaw, nativeRaw, quoteDecimals, tokenDecimals] = await Promise.all([
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "pairToken" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "token" })),
+    ethCall(CURVE, encodeFunctionData({ abi: curveAbi, functionName: "isNativeQuote" })),
+    readDecimals(USDG), readDecimals(NBB)
+  ]);
+  const pairToken = `0x${String(pairRaw).slice(-40)}`;
+  const token = `0x${String(tokenRaw).slice(-40)}`;
+  assert(pairToken.toLowerCase() === USDG.toLowerCase(), "Pons curve pairToken is not the configured USDG token.");
+  assert(token.toLowerCase() === NBB.toLowerCase(), "Pons curve token is not the configured NBB token.");
+  assert(BigInt(nativeRaw) === 0n, "Pons curve reports native quote; configured USDG quote is incorrect.");
+  assert(quoteDecimals === 6 && tokenDecimals === 18, "Pons quote/token decimals mismatch.");
+  assert(!verifiedContractName || verifiedContractName === "PonsV2BondingCurve", "Sourcify contract name is not PonsV2BondingCurve.");
+  const [balance, allowance] = await Promise.all([
+    readUint(USDG, "balanceOf", [WALLET]),
+    readUint(USDG, "allowance", [WALLET, CURVE])
+  ]);
+  const testInput = 1000000n;
+  let buyOutputRaw: string | null = null;
+  let simulationStatus = "blocked_existing_balance_or_allowance_insufficient";
+  if (balance >= testInput && allowance >= testInput) {
+    const buyData = encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [testInput, 0n, WALLET] });
+    const buyResult = await ethCall(CURVE, buyData, WALLET);
+    buyOutputRaw = String(decodeFunctionResult({ abi: curveAbi, functionName: "buy", data: buyResult }));
+    assert(BigInt(buyOutputRaw) > 0n, "Pons V2 buy eth_call returned no positive output.");
+    simulationStatus = "read_only_eth_call_passed";
+  }
+  ponsResult.ok = true;
+  Object.assign(ponsResult, {
+    chain_id: Number(BigInt(chain)), block: BigInt(block).toString(), curve: CURVE,
+    verified_contract_name: verifiedContractName, token: token, pair_token: pairToken,
+    native_quote_flag: String(nativeRaw), quote_decimals: quoteDecimals, token_decimals: tokenDecimals,
+    central_wallet_usdg_balance_raw: balance.toString(), central_wallet_allowance_raw: allowance.toString(),
+    test_input_usdg_raw: testInput.toString(), buy_output_nbb_raw: buyOutputRaw,
+    buy_simulation_status: simulationStatus, state_mutation: false
+  });
+} catch (error) {
+  ponsResult.ok = false;
+  ponsResult.error = error instanceof Error ? error.message : String(error);
+}
+result.pons_v2 = ponsResult;
+
+const market: Record<string, unknown> = {};
+async function dexPrice(chain: string, token: string, excludedPool: string) {
+  const pairs = await safeJson(`https://api.dexscreener.com/token-pairs/v1/${chain}/${token}`);
+  const rows = Array.isArray(pairs) ? pairs : [];
+  return rows.filter((p: any) => String(p?.baseToken?.address ?? "").toLowerCase() === token.toLowerCase()
+    && String(p?.pairAddress ?? "").toLowerCase() !== excludedPool.toLowerCase()
+    && Number(p?.priceUsd) > 0 && Number(p?.liquidity?.usd) > 0)
+    .map((p: any) => ({ source: "dexscreener", pool: p.pairAddress, price_usd: Number(p.priceUsd), liquidity_usd: Number(p.liquidity.usd) }));
+}
+async function geckoPrice(network: string, token: string, excludedPool: string) {
+  const body = await safeJson(`https://api.geckoterminal.com/api/v2/networks/${network}/tokens/${token}/pools`);
+  const rows = Array.isArray(body?.data) ? body.data : [];
+  return rows.filter((p: any) => {
+    const base = String(p?.relationships?.base_token?.data?.id ?? "").split("_").slice(1).join("_");
+    return base.toLowerCase() === token.toLowerCase()
+      && String(p?.attributes?.address ?? "").toLowerCase() !== excludedPool.toLowerCase()
+      && Number(p?.attributes?.base_token_price_usd) > 0 && Number(p?.attributes?.reserve_in_usd) > 0;
+  }).map((p: any) => ({ source: "geckoterminal", pool: p.attributes.address, price_usd: Number(p.attributes.base_token_price_usd), liquidity_usd: Number(p.attributes.reserve_in_usd) }));
+}
+try {
+  const networks = await safeJson("https://api.geckoterminal.com/api/v2/networks");
+  const networkRows = Array.isArray(networks?.data) ? networks.data : [];
+  const rhNetwork = networkRows.find((n: any) => /robinhood/i.test(String(n?.attributes?.name ?? "") + " " + String(n?.id ?? "")))?.id ?? null;
+  const [nbdDex, nbdGecko, nbbDex, nbbGecko] = await Promise.all([
+    dexPrice("solana", NBD, DBC_POOL).catch(() => []),
+    geckoPrice("solana", NBD, DBC_POOL).catch(() => []),
+    dexPrice("robinhood", NBB, CURVE).catch(() => []),
+    rhNetwork ? geckoPrice(rhNetwork, NBB, CURVE).catch(() => []) : Promise.resolve([])
+  ]);
+  const refs = { NBD: [...nbdDex, ...nbdGecko], NBB: [...nbbDex, ...nbbGecko] };
+  const independent = (items: any[]) => items.length >= 2
+    && new Set(items.map(x => x.source)).size >= 2
+    && new Set(items.map(x => String(x.pool).toLowerCase())).size >= 2;
+  market.ok = independent(refs.NBD) && independent(refs.NBB);
+  Object.assign(market, { gecko_robinhood_network: rhNetwork, references: refs,
+    independent_reference_status: market.ok ? "two_sources_and_distinct_external_pools_per_token" : "BLOCKED_TWO_INDEPENDENT_EXTERNAL_POOLS_NOT_FOUND" });
+} catch (error) {
+  market.ok = false;
+  market.error = error instanceof Error ? error.message : String(error);
+}
+result.independent_market_references = market;
+result.overall_ok = dbcResult.ok === true && ponsResult.ok === true && market.ok === true;
+result.execution_authorized = false;
+result.signing_enabled = false;
+result.broadcasting_enabled = false;
+result.approvals_enabled = false;
+result.swaps_enabled = false;
+result.funds_moved = false;
+console.log(JSON.stringify(result, null, 2));
+if (dbcResult.ok !== true || ponsResult.ok !== true) Deno.exit(1);
